@@ -3,6 +3,7 @@ import { analyzeUnifiedDocumentReviewMulti } from "@/lib/ai/multi-ai-core";
 import { runAccountingCopilotForDocument } from "@/lib/ai/accounting-copilot";
 import { assessDocumentInvoiceReadiness } from "@/lib/finance/invoice-intake-readiness";
 import { proposeInvoiceWarehouseReconciliation, type ReconciliationResult } from "@/lib/finance/warehouse-reconciliation";
+import { measureOperation } from "@/lib/observability/measure-operation";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import type { AccountingCopilotRun } from "@/lib/ai/accounting-copilot";
 import type { InvoiceIntakeAssessment } from "@/lib/finance/invoice-intake-readiness";
@@ -118,13 +119,13 @@ export async function runInvoiceIntakeChecks(input: {
   documentId: string;
   actorId: string;
 }): Promise<{ invoiceReadiness: InvoiceIntakeAssessment[]; financeAi: FinanceAiSummary; accounting: AccountingCopilotRun[]; reconciliations: ReconciliationResult[] }> {
-  const invoiceReadiness = await assessDocumentInvoiceReadiness(input);
+  const invoiceReadiness = await measureOperation("finance","invoice_readiness",input.workspaceId,()=>assessDocumentInvoiceReadiness(input));
   // Check reconciliation and independent AI opinions before preparing
   // accounting proposals. A failed provider check is not a clean result.
-  const reconciliations = await proposeInvoiceWarehouseReconciliation(
+  const reconciliations = await measureOperation("finance","warehouse_reconciliation",input.workspaceId,()=>proposeInvoiceWarehouseReconciliation(
     input.workspaceId, invoiceReadiness.map((invoice) => invoice.invoiceId)
-  );
-  const financeAi = await analyzeInvoiceReviews(input.workspaceId, input.documentId);
+  ));
+  const financeAi = await measureOperation("finance","multi_ai_reviews",input.workspaceId,()=>analyzeInvoiceReviews(input.workspaceId, input.documentId));
   if (financeAi.failed > 0) {
     const { error } = await createServiceSupabaseClient().from("documents")
       .update({ ai_status: "review", review_status: "pending" })
@@ -132,7 +133,7 @@ export async function runInvoiceIntakeChecks(input: {
     if (error) throw new Error(`Nie udało się zapisać błędu kontroli Multi-AI: ${error.message}`);
     throw new Error(`Niekompletna kontrola Multi-AI (${financeAi.failed} nieudanych analiz). Dokument wymaga ponowienia lub decyzji człowieka.`);
   }
-  const accounting = await runAccountingCopilotForDocument(input.workspaceId, input.documentId, input.actorId);
+  const accounting = await measureOperation("finance","accounting_copilot",input.workspaceId,()=>runAccountingCopilotForDocument(input.workspaceId, input.documentId, input.actorId));
   if (invoiceReadiness.some((item) => item.requiresReview || item.warehouseReceipt?.requiresHumanReview)
     || reconciliations.some((item) => item.requiresHumanReview)
     || financeAi.requiresHuman > 0

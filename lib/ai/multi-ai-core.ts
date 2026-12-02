@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { planCouncil, strongIndependentAgreement } from "@/lib/intelligence/advanced";
+import { operationalLog } from "@/lib/observability/server-logger";
 import { getMultiAiProviderSecrets } from "@/lib/ai/provider-vault";
 import { analyzeUnifiedDocumentReview } from "@/lib/ai/unified-document-copilot";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
@@ -30,6 +32,7 @@ type Context = {
   lines: Row[];
   candidateLines: Row[];
   projects: Row[];
+  incomplete: boolean;
   counterpartyName: string | null;
   candidateCounterpartyName: string | null;
 };
@@ -87,6 +90,7 @@ async function loadContext(workspaceId: string, reviewId: string): Promise<Conte
     candidateInvoice,
     lines: lines.filter((row) => text(row.invoice_id) === invoiceId).slice(0, 60),
     candidateLines: lines.filter((row) => text(row.invoice_id) === candidateId).slice(0, 60),
+    incomplete: lines.length >= 120 || lines.filter(row => text(row.invoice_id) === invoiceId).length > 60 || lines.filter(row => text(row.invoice_id) === candidateId).length > 60 || (projectResult.data ?? []).length >= 250,
     projects: ((projectResult.data ?? []) as Row[]).filter((row) => !["archived", "cancelled"].includes(text(row.status).toLowerCase())),
     counterpartyName: invoice ? counterpartyMap.get(text(invoice.counterparty_id)) ?? null : null,
     candidateCounterpartyName: candidateInvoice ? counterpartyMap.get(text(candidateInvoice.counterparty_id)) ?? null : null
@@ -303,7 +307,7 @@ function consensus(votes: Vote[]) {
 
 async function persistRun(workspaceId: string, reviewId: string, insightId: string, vote: Vote, promptHash: string) {
   const db = createServiceSupabaseClient();
-  await db.from("ai_model_runs").insert({
+  const { error } = await db.from("ai_model_runs").insert({
     workspace_id: workspaceId,
     review_id: reviewId,
     insight_id: insightId,
@@ -319,30 +323,44 @@ async function persistRun(workspaceId: string, reviewId: string, insightId: stri
     prompt_hash: promptHash,
     metadata: { summary: vote.summary, reasons: vote.reasons, anomalies: vote.anomalies }
   });
+  if (error) throw new Error("Nie udało się zapisać dowodu głosu AI: " + error.message);
 }
 
 export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, reviewId: string) {
+  const started = performance.now();
+  const baseStarted = performance.now();
   const base = await analyzeUnifiedDocumentReview(workspaceId, reviewId);
+  const baseLatency = Math.round(performance.now()-baseStarted);
   const context = await loadContext(workspaceId, reviewId);
-  const providerSecrets = await getMultiAiProviderSecrets(workspaceId);
-  const votes: Vote[] = [baseVote(base)];
+  const votes: Vote[] = base.mode === "gemini" ? [{ ...baseVote(base), latencyMs: baseLatency }] : [];
   const gross = Math.abs(number(context.review.impact_amount ?? context.invoice?.gross_amount));
   const threshold = Math.max(0, Number(process.env.MULTI_AI_ESCALATION_MIN_GROSS ?? 25000) || 25000);
-  const shouldEscalate = base.recommendation === "manual_review" || base.confidence < 0.965 || base.riskScore > 0.18 || gross >= threshold || text(context.review.review_type) === "duplicate_candidate";
-
+  const routing = planCouncil({mode:base.mode,recommendation:base.recommendation,confidence:base.confidence,riskScore:base.riskScore,gross,threshold,reviewType:text(context.review.review_type),incomplete:context.incomplete});
+  const shouldEscalate = routing !== "primary";
   if (shouldEscalate) {
+    const providerSecrets = await getMultiAiProviderSecrets(workspaceId);
     const deepModel = process.env.GEMINI_AGENT_MODEL?.trim() || "gemini-3.6-flash";
-    const [deep, groq, cloudflare] = await Promise.all([
-      callGemini(context, "gemini-deep", deepModel),
-      callGroq(context, providerSecrets.groqApiKey),
-      callCloudflare(context, providerSecrets.cloudflareApiToken, providerSecrets.cloudflareAccountId)
-    ]);
-    if (deep) votes.push(deep);
-    if (groq) votes.push(groq);
-    if (cloudflare) votes.push(cloudflare);
+    if (routing === "independent" && votes.length) {
+      // Prefer an independent family, stop only on strong agreement. Otherwise
+      // retain the full council and its existing human-review safeguards.
+      const independent = providerSecrets.groqApiKey
+        ? await callGroq(context, providerSecrets.groqApiKey)
+        : await callCloudflare(context, providerSecrets.cloudflareApiToken, providerSecrets.cloudflareAccountId);
+      if (independent) votes.push(independent);
+      if (!independent || !strongIndependentAgreement(votes[0],independent)) {
+        const [deep, other] = await Promise.all([callGemini(context,"gemini-deep",deepModel),providerSecrets.groqApiKey
+          ? callCloudflare(context,providerSecrets.cloudflareApiToken,providerSecrets.cloudflareAccountId)
+          : callGroq(context,providerSecrets.groqApiKey)]);
+        if(deep)votes.push(deep); if(other)votes.push(other);
+      }
+    } else {
+      const [deep,groq,cloudflare]=await Promise.all([callGemini(context,"gemini-deep",deepModel),callGroq(context,providerSecrets.groqApiKey),callCloudflare(context,providerSecrets.cloudflareApiToken,providerSecrets.cloudflareAccountId)]);
+      if(deep)votes.push(deep); if(groq)votes.push(groq); if(cloudflare)votes.push(cloudflare);
+    }
   }
-
-  const candidateConsensus = consensus(votes);
+  const candidateConsensus = votes.length ? consensus(votes) : {
+    recommendation:"manual_review" as UnifiedAiRecommendation,recommendedProjectId:null,confidence:0,riskScore:1,agreement:0,requiresHuman:true,summary:"Brak rzeczywistej odpowiedzi modelu AI. Wymagana weryfikacja.",reasons:base.reasons,anomalies:base.anomalies,questions:base.questions
+  };
   // Models may dispute evidence, but cannot manufacture a match. For duplicate
   // merges require hard evidence plus two independent provider families
   // (Gemini and at least Groq or Cloudflare) with no dissenting vote.
@@ -353,7 +371,7 @@ export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, rev
   const providerQuorum = providerFamilies.size >= 2
     && votes.every((vote) => vote.recommendation === "duplicate_same");
   const mayMerge = base.hardDuplicateEvidence && providerQuorum;
-  const selected = isDuplicateReview
+  const selectedByQuorum = isDuplicateReview
     && candidateConsensus.recommendation === "duplicate_same"
     && !mayMerge
     ? {
@@ -378,13 +396,15 @@ export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, rev
           confidence: Math.min(0.6,candidateConsensus.confidence),
           summary: "Brak niezależnej kontroli drugiego dostawcy AI dla niepewnego przypisania inwestycji."
         } : candidateConsensus);
+  const selected = context.incomplete || base.mode === "deterministic" || (shouldEscalate && providerFamilies.size < 2) ? { ...selectedByQuorum, recommendation: "manual_review" as UnifiedAiRecommendation, recommendedProjectId: null, confidence: Math.min(.6,selectedByQuorum.confidence), requiresHuman: true, summary: context.incomplete ? "Niepełny kontekst źródłowy — wymagana kontrola." : "Brak wymaganej niezależnej weryfikacji — wymagana kontrola." } : selectedByQuorum;
   const promptHash = createHash("sha256").update(compactJson(safeContext(context), 40000)).digest("hex");
   // A model decision without persisted evidence cannot be counted as verified.
   await Promise.all(votes.map((vote) => persistRun(workspaceId, reviewId, base.id, vote, promptHash)));
 
   const providers = votes.map((vote) => ({ provider: vote.provider, model: vote.model, recommendation: vote.recommendation, projectId: vote.recommendedProjectId, confidence: vote.confidence, riskScore: vote.riskScore, responseMs: vote.latencyMs }));
   const db = createServiceSupabaseClient();
-  const modelLabel = votes.length > 1 ? `octopus-consensus[${votes.map((vote) => vote.model).join("+")}]` : base.model;
+  const modelLabel = votes.length > 1 ? `octopus-consensus[${votes.map((vote) => vote.model).join("+")}]` : votes[0]?.model ?? base.model;
+  const mode = votes.length ? "gemini" as const : "deterministic" as const;
   const projectName = selected.recommendedProjectId ? text(context.projects.find((project) => text(project.id) === selected.recommendedProjectId)?.name) || null : null;
   const { error: updateError } = await db.from("finance_document_ai_insights").update({
     recommendation: selected.recommendation,
@@ -396,8 +416,8 @@ export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, rev
     anomalies: selected.anomalies,
     questions: selected.questions,
     model: modelLabel,
-    mode: "gemini",
-    evidence: { multiAi: { agreement: selected.agreement, providers, providerFamilies: [...providerFamilies], hardDuplicateEvidence: base.hardDuplicateEvidence, requiresHuman: selected.requiresHuman, escalated: shouldEscalate } },
+    mode,
+    evidence: { ...base.sourceEvidence, multiAi: { agreement: selected.agreement, providers, providerFamilies: [...providerFamilies], hardDuplicateEvidence: base.hardDuplicateEvidence, requiresHuman: selected.requiresHuman, escalated: shouldEscalate, routing, contextIncomplete: context.incomplete, promptHash } },
     updated_at: new Date().toISOString()
   }).eq("workspace_id", workspaceId).eq("id", base.id).eq("status", "active");
   if (updateError) throw new Error(`Nie udało się zapisać konsensusu Multi-AI: ${updateError.message}`);
@@ -417,6 +437,7 @@ export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, rev
   });
   if (consensusAuditError) throw new Error(`Nie udało się zapisać audytu konsensusu AI: ${consensusAuditError.message}`);
 
+  operationalLog("info",{event:"ai.council.completed",module:"finance",workspaceId,durationMs:performance.now()-started,meta:{routing,providers:votes.length,requiresHuman:selected.requiresHuman}});
   return {
     ...base,
     recommendation: selected.recommendation,
@@ -429,7 +450,7 @@ export async function analyzeUnifiedDocumentReviewMulti(workspaceId: string, rev
     anomalies: selected.anomalies,
     questions: selected.questions,
     model: modelLabel,
-    mode: "gemini" as const,
+    mode,
     multiAi: { agreement: selected.agreement, providers, requiresHuman: selected.requiresHuman, escalated: shouldEscalate }
   };
 }

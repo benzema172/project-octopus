@@ -230,8 +230,12 @@ describe("Octopus production stability regression", () => {
     const pipeline = source("lib/finance/document-invoice-finalization.ts");
     expect(pipeline).toContain("if (financeAi.failed > 0)");
     expect(pipeline).toContain("runAccountingCopilotForDocument");
-    expect(pipeline.indexOf("const financeAi = await analyzeInvoiceReviews"))
-      .toBeLessThan(pipeline.indexOf("const accounting = await runAccountingCopilotForDocument"));
+    const review = pipeline.indexOf('"multi_ai_reviews",input.workspaceId,()=>analyzeInvoiceReviews(');
+    const guard = pipeline.indexOf("if (financeAi.failed > 0)");
+    const post = pipeline.indexOf('"accounting_copilot",input.workspaceId,()=>runAccountingCopilotForDocument(');
+    expect(review).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(review);
+    expect(post).toBeGreaterThan(guard);
     expect(pipeline).toContain("item.requiresReview || item.warehouseReceipt?.requiresHumanReview");
     expect(pipeline).toContain("financeAi.requiresHuman > 0");
     expect(pipeline).toContain("accounting.some((item) => item.needsReview)");
