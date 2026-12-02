@@ -9,11 +9,11 @@ import { getCompanyActionCenter, refreshOperationalNotifications } from "@/lib/d
 import { listProjectsForWorkspace } from "@/lib/data/projects";
 import { getWorkspaceForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
-import { groupDashboardActions, dashboardMetric, type DashboardSummary } from "@/lib/company/dashboard-overview";
+import { groupDashboardActions, dashboardMetric, filterDashboardActions, parseDashboardActionFilter, type DashboardActionFilter, type DashboardSummary } from "@/lib/company/dashboard-overview";
 import styles from "./dashboard.module.css";
 
 export const dynamic = "force-dynamic";
-type CompanyDashboardProps = { params: Promise<{ workspaceId: string }> };
+type CompanyDashboardProps = { params: Promise<{ workspaceId: string }>; searchParams: Promise<{ actions?: string | string[] }> };
 type SummaryDomain = "finance" | "hr" | "warehouse" | "fleet";
 
 function actionDomain(domain: string): Domain {
@@ -52,8 +52,9 @@ async function canDisplayPln(workspaceId: string) {
   }
 }
 
-export default async function CompanyDashboard({ params }: CompanyDashboardProps) {
-  const { workspaceId } = await params;
+export default async function CompanyDashboard({ params, searchParams }: CompanyDashboardProps) {
+  const [{ workspaceId }, query] = await Promise.all([params, searchParams]);
+  const filter = parseDashboardActionFilter(query.actions);
   const user = await requireCurrentUser();
   const workspace = await getWorkspaceForUser(user, workspaceId);
   if (!workspace) notFound();
@@ -79,11 +80,14 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
   const projects = allProjects.filter((project) => domainAccessPolicyAllows(accessPolicy, { domain: "investments", level: "read", projectId: project.id }));
   const active = projects.filter((project) => project.status === "active");
   const visibleActions = (actionItems ?? []).filter((item) => domainAccessPolicyAllows(accessPolicy, { domain: actionDomain(item.domain), level: "read", projectId: item.projectId }));
-  const critical = visibleActions.filter((item) => item.severity === "critical").length;
-  const overdue = visibleActions.filter((item) => item.dueAt && item.dueAt.slice(0, 10) < referenceDate).length;
+  const critical = filterDashboardActions(visibleActions, "critical", referenceDate).length;
+  const overdue = filterDashboardActions(visibleActions, "overdue", referenceDate).length;
   const limited = (actionItems?.length ?? 0) >= 250;
   const count = (n: number) => actionItems === null ? "—" : (limited ? "≥ " : "") + number.format(n);
-  const groups = groupDashboardActions(visibleActions);
+  const selectedActions = filterDashboardActions(visibleActions, filter, referenceDate);
+  const groups = groupDashboardActions(selectedActions);
+  const actionHref = (value: DashboardActionFilter) => base + (value === "overview" ? "" : "?actions=" + value) + "#dashboard-actions";
+  const filterLabels: Record<DashboardActionFilter, string> = { overview: "Centrum działań", all: "Wszystkie sprawy do zrobienia", overdue: "Sprawy po terminie", critical: "Sprawy krytyczne" };
   const canSeeProjects = canRead("investments") || projects.length > 0;
   const financeValue = (key: string) => formatMetric(pln ? finance : null, key, true);
   const overview = [
@@ -95,7 +99,7 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
   function renderGroup(group: (typeof groups)[number]) {
     const first = group.items[0];
     const label = domainLabels[first.domain] ?? first.domain;
-    return <details className={styles.actionGroup} key={group.key}>
+    return <details className={styles.actionGroup} key={filter + group.key} open={filter !== "overview" ? true : undefined}>
       <summary><span className={first.severity === "critical" ? styles.dangerIcon : styles.actionIcon}><AlertTriangle size={17} aria-hidden="true" /></span>
         <span className={styles.actionText}><strong>{first.title}</strong><small>{label}{group.items.length > 1 ? " · " + group.items.length + " spraw" : first.dueAt ? " · " + formatDate(first.dueAt) : ""}</small></span>
         <span className={styles.actionCount}>{group.items.length}</span><span className={styles.chevron} aria-hidden="true">⌄</span>
@@ -118,18 +122,19 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
     </header>
     <section className={styles.kpis} aria-label="Najważniejsze informacje">
       {canSeeProjects ? <Link prefetch={false} href={base + "/investments"} className={styles.kpi}><span className={styles.kpiTop}><span>Aktywne inwestycje</span><FolderKanban size={20} /></span><strong>{number.format(active.length)}</strong><small>{number.format(projects.length)} inwestycji w Twoim zakresie <ArrowRight size={14} /></small></Link> : null}
-      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Do zrobienia</span><CalendarClock size={20} /></span><strong>{count(visibleActions.length)}</strong><small>{limited ? "Kolejka ograniczona do 250 pozycji" : "Sprawy wymagające obsługi"} <ArrowRight size={14} /></small></a>
-      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Po terminie</span><CalendarClock size={20} /></span><strong className={overdue ? styles.warn : undefined}>{count(overdue)}</strong><small>Sprawy z przekroczonym terminem <ArrowRight size={14} /></small></a>
-      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Krytyczne</span><AlertTriangle size={20} /></span><strong className={critical ? styles.danger : undefined}>{count(critical)}</strong><small>Najwyższy priorytet <ArrowRight size={14} /></small></a>
+      <Link prefetch={false} href={actionHref("all")} className={styles.kpi} aria-current={filter === "all" ? "true" : undefined}><span className={styles.kpiTop}><span>Do zrobienia</span><CalendarClock size={20} /></span><strong>{count(visibleActions.length)}</strong><small>{limited ? "Kolejka ograniczona do 250 pozycji" : "Sprawy wymagające obsługi"} <ArrowRight size={14} /></small></Link>
+      <Link prefetch={false} href={actionHref("overdue")} className={styles.kpi} aria-current={filter === "overdue" ? "true" : undefined}><span className={styles.kpiTop}><span>Po terminie</span><CalendarClock size={20} /></span><strong className={overdue ? styles.warn : undefined}>{count(overdue)}</strong><small>Sprawy z przekroczonym terminem <ArrowRight size={14} /></small></Link>
+      <Link prefetch={false} href={actionHref("critical")} className={styles.kpi} aria-current={filter === "critical" ? "true" : undefined}><span className={styles.kpiTop}><span>Krytyczne</span><AlertTriangle size={20} /></span><strong className={critical ? styles.danger : undefined}>{count(critical)}</strong><small>Najwyższy priorytet <ArrowRight size={14} /></small></Link>
     </section>
     <div className={styles.mainGrid}>
       <section className={styles.panel} id="dashboard-actions" aria-labelledby="dashboard-actions-title">
-        <div className={styles.sectionHead}><div><p className={styles.eyebrow}>PRIORYTETY</p><h2 id="dashboard-actions-title">Centrum działań</h2></div><span className={styles.pill}>{count(visibleActions.length)} spraw</span></div>
+        <div className={styles.sectionHead}><div><p className={styles.eyebrow}>PRIORYTETY</p><h2 id="dashboard-actions-title">{filterLabels[filter]}</h2></div><span className={styles.pill}>{count(selectedActions.length)} spraw</span></div>
+        <nav className={styles.actionFilters} aria-label="Filtr spraw">{(["overview", "all", "overdue", "critical"] as const).map((value) => <Link key={value} prefetch={false} href={actionHref(value)} aria-current={filter === value ? "true" : undefined}>{value === "overview" ? "Przegląd" : value === "all" ? "Wszystkie (" + count(visibleActions.length) + ")" : value === "overdue" ? "Po terminie (" + count(overdue) + ")" : "Krytyczne (" + count(critical) + ")"}</Link>)}</nav>
         {actionItems === null ? <p className={styles.empty}>Nie udało się odczytać kolejki. Spróbuj odświeżyć widok.</p> : groups.length ? <div className={styles.actionList}>
-          {groups.slice(0, 5).map(renderGroup)}
-          {groups.length > 5 ? <details className={styles.more}><summary>Pozostałe grupy ({groups.length - 5})</summary>{groups.slice(5).map(renderGroup)}</details> : null}
+          {(filter === "overview" ? groups.slice(0, 5) : groups).map(renderGroup)}
+          {filter === "overview" && groups.length > 5 ? <details className={styles.more}><summary>Pozostałe grupy ({groups.length - 5})</summary>{groups.slice(5).map(renderGroup)}</details> : null}
           {limited ? <p className={styles.note}>Widok obejmuje pierwszych 250 pozycji kolejki przed filtrowaniem uprawnień.</p> : null}
-        </div> : <p className={styles.empty}>Brak spraw w dostępnej kolejce.</p>}
+        </div> : <p className={styles.empty}>{filter === "overdue" ? "Brak spraw po terminie." : filter === "critical" ? "Brak spraw krytycznych." : "Brak spraw w dostępnej kolejce."}</p>}
       </section>
       {canRead("finance") ? <section className={styles.panel} aria-labelledby="dashboard-finance-title">
         <div className={styles.sectionHead}><div><p className={styles.eyebrow}>KONTROLA FINANSOWA</p><h2 id="dashboard-finance-title">Finanse firmy</h2></div><Link prefetch={false} href={base + "/finances"} className={styles.textLink}>Finanse <ArrowRight size={15} /></Link></div>
