@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, Filter, Layers3, LoaderCircle, Pencil, RotateCcw, X } from "lucide-react";
 import { HrTimesheetEntryEditor159 } from "./hr-timesheet-entry-editor-159";
@@ -111,7 +111,10 @@ export function HrTimeRecords400({ workspaceId, referenceDate, employees, projec
   const dayStatusRange = useMemo(() => mode === "month" ? calendarMonthRange(anchorDate) : range, [mode, anchorDate, range]);
   const historyPageSize = 250;
 
+  const rangeRequest = useRef(0);
+  const statusRequest = useRef(0);
   const loadRange = useCallback(async () => {
+    const requestId = ++rangeRequest.current;
     const params = new URLSearchParams({ workspaceId, from: range.from, to: range.to });
     if (mode === "history") {
       if (historyEmployeeId) params.set("employeeId", historyEmployeeId);
@@ -120,38 +123,47 @@ export function HrTimeRecords400({ workspaceId, referenceDate, employees, projec
       params.set("offset", String(historyPage * historyPageSize));
       params.set("limit", String(historyPageSize));
     } else {
-      params.set("limit", "1000");
+      params.set("limit", "500");
     }
     setLoading(true);
     setRangeError(null);
     try {
-      const response = await fetch(`/api/company/hr/timesheet-range?${params.toString()}`, { cache: "no-store" });
-      const result = await response.json().catch(() => ({})) as RangeResponse;
-      if (!response.ok) throw new Error(result.error ?? "Nie udało się pobrać ewidencji czasu.");
-      setEntries(result.rows ?? []);
-      setRangeCount(Number(result.count ?? (result.rows ?? []).length));
+      const rows: Row[] = [];
+      let count = 0;
+      for (let page = 0; page < 100; page++) {
+        if (mode !== "history") params.set("offset", String(page * 500));
+        const response = await fetch("/api/company/hr/timesheet-range?" + params.toString(), { cache: "no-store" });
+        const result = await response.json().catch(() => ({})) as RangeResponse;
+        if (requestId !== rangeRequest.current) return;
+        if (!response.ok || !Array.isArray(result.rows)) throw new Error(result.error ?? "Nie udało się pobrać ewidencji czasu.");
+        rows.push(...result.rows);
+        count = Number(result.count ?? rows.length);
+        if (mode === "history" || !result.hasMore) { setEntries(rows); setRangeCount(count); return; }
+      }
+      throw new Error("Niepełna ewidencja. Wybierz krótszy okres.");
     } catch (reason) {
-      setRangeError(reason instanceof Error ? reason.message : "Nie udało się pobrać ewidencji czasu.");
+      if (requestId === rangeRequest.current) { setEntries([]); setRangeCount(0); setRangeError(reason instanceof Error ? reason.message : "Nie udało się pobrać ewidencji czasu."); }
     } finally {
-      setLoading(false);
+      if (requestId === rangeRequest.current) setLoading(false);
     }
   }, [workspaceId, range.from, range.to, mode, historyEmployeeId, historyProjectId, historyStatus, historyPage]);
 
   const loadDayStatuses = useCallback(async () => {
+    const requestId = ++statusRequest.current;
     const params = new URLSearchParams({ workspaceId, from: dayStatusRange.from, to: dayStatusRange.to });
     setDayStatusError(null);
     try {
       const response = await fetch(`/api/company/hr/day-status?${params.toString()}`, { cache: "no-store" });
       const result = await response.json().catch(() => ({})) as DayStatusResponse;
       if (!response.ok) throw new Error(result.error ?? "Nie udało się pobrać statusów dni.");
-      setDayStatuses(result.rows ?? []);
+      if (requestId === statusRequest.current) setDayStatuses(result.rows ?? []);
     } catch (reason) {
-      setDayStatusError(reason instanceof Error ? reason.message : "Nie udało się pobrać statusów dni.");
+      if (requestId === statusRequest.current) { setDayStatuses([]); setDayStatusError(reason instanceof Error ? reason.message : "Nie udało się pobrać statusów dni."); }
     }
   }, [workspaceId, dayStatusRange.from, dayStatusRange.to]);
 
-  useEffect(() => { void loadRange(); }, [loadRange, reloadKey]);
-  useEffect(() => { void loadDayStatuses(); }, [loadDayStatuses, reloadKey]);
+  useEffect(() => { void loadRange(); return () => { rangeRequest.current++; }; }, [loadRange, reloadKey]);
+  useEffect(() => { void loadDayStatuses(); return () => { statusRequest.current++; }; }, [loadDayStatuses, reloadKey]);
 
   const entriesByEmployeeDate = useMemo(() => {
     const map = new Map<string, Row[]>();

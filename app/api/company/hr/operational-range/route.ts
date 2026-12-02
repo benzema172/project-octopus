@@ -25,10 +25,12 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ error: "Brak aktywnej sesji." }, { status: 401 });
   const url = new URL(request.url);
   const workspaceId = url.searchParams.get("workspaceId") ?? "";
+  const employeeId = url.searchParams.get("employeeId")?.trim() ?? "";
   const from = url.searchParams.get("from") ?? "";
   const to = url.searchParams.get("to") ?? "";
-  if (!workspaceId || !isIsoDate(from) || !isIsoDate(to) || from > to || Date.parse(to) - Date.parse(from) > 62 * 86_400_000) {
-    return NextResponse.json({ error: "Podaj zakres od-do (maksymalnie 63 dni)." }, { status: 400 });
+  const maxDays = employeeId ? 3660 : 63;
+  if (!workspaceId || !isIsoDate(from) || !isIsoDate(to) || from > to || Date.parse(to) - Date.parse(from) > (maxDays - 1) * 86_400_000) {
+    return NextResponse.json({ error: `Podaj zakres od-do (maksymalnie ${maxDays} dni).` }, { status: 400 });
   }
   const workspace = await getWorkspaceForUser(user, workspaceId);
   if (!workspace || !await hasDomainAccess({ workspaceId: workspace.id, userId: user.id, domain: "hr", level: "read" })) {
@@ -36,11 +38,15 @@ export async function GET(request: Request) {
   }
   const db = createServiceSupabaseClient();
   try {
+    if (employeeId) {
+      const { data: employee, error } = await db.from("employees").select("id").eq("workspace_id", workspace.id).eq("id", employeeId).maybeSingle();
+      if (error || !employee) return NextResponse.json({ error: "Pracownik nie należy do aktywnej firmy." }, { status: 404 });
+    }
     const [timesheets, leaves, assignments, dayStatuses] = await Promise.all([
-      readAll((a, b) => db.from("timesheets").select("id,employee_id,project_id,team_id,work_date,hours,overtime_hours,status,source,created_at").eq("workspace_id", workspace.id).gte("work_date", from).lte("work_date", to).order("id").range(a, b)),
-      readAll((a, b) => db.from("leave_requests").select("id,employee_id,leave_type,date_from,date_to,days,status").eq("workspace_id", workspace.id).eq("status", "approved").gte("date_to", from).lte("date_from", to).order("id").range(a, b)),
-      readAll((a, b) => db.from("assignments").select("id,employee_id,project_id,source_team_id,date_from,date_to,allocation_percent").eq("workspace_id", workspace.id).lte("date_from", to).or("date_to.is.null,date_to.gte." + from).order("id").range(a, b)),
-      readAll((a, b) => db.from("hr_day_statuses").select("id,employee_id,work_date,status,source").eq("workspace_id", workspace.id).gte("work_date", from).lte("work_date", to).order("id").range(a, b))
+      readAll((a, b) => { const query = db.from("timesheets").select("id,employee_id,project_id,team_id,work_date,hours,overtime_hours,status,source,created_at").eq("workspace_id", workspace.id).gte("work_date", from).lte("work_date", to); return (employeeId ? query.eq("employee_id", employeeId) : query).order("id").range(a, b); }),
+      readAll((a, b) => { const query = db.from("leave_requests").select("id,employee_id,leave_type,date_from,date_to,days,status").eq("workspace_id", workspace.id).eq("status", "approved").gte("date_to", from).lte("date_from", to); return (employeeId ? query.eq("employee_id", employeeId) : query).order("id").range(a, b); }),
+      employeeId ? Promise.resolve([]) : readAll((a, b) => db.from("assignments").select("id,employee_id,project_id,source_team_id,date_from,date_to,allocation_percent").eq("workspace_id", workspace.id).lte("date_from", to).or("date_to.is.null,date_to.gte." + from).order("id").range(a, b)),
+      readAll((a, b) => { const query = db.from("hr_day_statuses").select("id,employee_id,work_date,status,source").eq("workspace_id", workspace.id).gte("work_date", from).lte("work_date", to); return (employeeId ? query.eq("employee_id", employeeId) : query).order("id").range(a, b); })
     ]);
     return NextResponse.json({ timesheets, leaves, assignments, dayStatuses }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

@@ -43,14 +43,21 @@ export async function GET(request: Request) {
   const canRead = await hasDomainAccess({ workspaceId: workspace.id, userId: user.id, domain: "hr", level: "read" });
   if (!canRead) return NextResponse.json({ error: "Brak uprawnienia do odczytu Kadr." }, { status: 403 });
 
+  const [canHrApprove, canFinanceRead] = await Promise.all([
+    hasDomainAccess({ workspaceId: workspace.id, userId: user.id, domain: "hr", level: "approve" }),
+    hasDomainAccess({ workspaceId: workspace.id, userId: user.id, domain: "finance", level: "read" })
+  ]);
+  const canViewPayroll = canHrApprove || canFinanceRead;
+  const baseColumns = "id,employee_id,project_id,team_id,work_date,hours,overtime_hours,status,approved_by,approved_at,source,work_type,wbs_node_id,cost_code,work_scope,started_at,ended_at,break_minutes,quantity,unit,note,created_at";
   const db = createServiceSupabaseClient();
   let query = db.from("timesheets")
-    .select("id,employee_id,project_id,team_id,work_date,hours,overtime_hours,status,approved_by,approved_at,source,work_type,wbs_node_id,cost_code,work_scope,started_at,ended_at,break_minutes,quantity,unit,note,hourly_cost_snapshot,labor_cost_snapshot,cost_snapshot_at,created_at", { count: "exact" })
+    .select(canViewPayroll ? baseColumns + ",hourly_cost_snapshot,labor_cost_snapshot,cost_snapshot_at" : baseColumns, { count: "exact" })
     .eq("workspace_id", workspace.id)
     .gte("work_date", from)
     .lte("work_date", to)
     .order("work_date", { ascending: false })
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
 
   if (employeeId) query = query.eq("employee_id", employeeId);
   if (projectId === "__none__") query = query.is("project_id", null);
@@ -70,5 +77,5 @@ export async function GET(request: Request) {
     offset,
     limit,
     hasMore: offset + rows.length < (count ?? rows.length)
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
