@@ -3,6 +3,7 @@ import { getRequestUser } from "@/lib/auth";
 import { getWorkspaceForUser } from "@/lib/data/workspace";
 import { domainForDocumentCategory, hasDomainAccess } from "@/lib/authorization";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
+import { evidenceSummary } from "@/lib/intelligence/advanced";
 import type { FieldQualityReport } from "@/lib/documents/field-quality";
 
 export const runtime = "nodejs";
@@ -32,6 +33,6 @@ export async function GET(request: Request) {
   const offset = Math.max(0, Math.min(25_000, Number(params.get("offset")) || 0));
   const sorted = report?.fields ? [...report.fields].sort((a, b) => Number(["missing", "conflict"].includes(b.status)) - Number(["missing", "conflict"].includes(a.status))) : [];
   return reply({ report: report ? { ...report, fields: sorted.slice(offset, offset + 50), issues: report.issues.slice(0, 50) } : null,
-    totalFields: sorted.length, offset, visualVerification: extraction?.payload?.visualVerification ?? null,
+    totalFields: sorted.length, evidenceCoverage: report ? evidenceSummary(report.fields ?? []) : null, documentVersionId: document.current_version_id, offset, visualVerification: extraction?.payload?.visualVerification ?? null,
     segmentation: extraction?.payload?.pdfSegmentation ?? null });
 }

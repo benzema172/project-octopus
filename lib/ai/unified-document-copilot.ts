@@ -245,12 +245,13 @@ async function askGeminiForInsight(context: ReviewContext) {
   }
 }
 
-export async function analyzeUnifiedDocumentReview(workspaceId: string, reviewId: string): Promise<UnifiedAiInsight & { hardDuplicateEvidence: boolean }> {
+export async function analyzeUnifiedDocumentReview(workspaceId: string, reviewId: string): Promise<UnifiedAiInsight & { hardDuplicateEvidence: boolean; sourceEvidence: Record<string, unknown> }> {
   const context = await loadReviewContext(workspaceId, reviewId);
   const fallback = deterministicInsight(context);
   const gemini = await askGeminiForInsight(context);
   const selected = gemini ?? { ...fallback, model: "deterministic-v2", mode: "deterministic" as const };
   const contextHash = createHash("sha256").update(compactJson({ review: context.review, invoice: context.invoice, candidate: context.candidateInvoice, inbox: context.inbox, lines: context.invoiceLines, candidateLines: context.candidateLines, sources: context.sources, projects: context.projects.map((row) => [row.id, row.name, row.code, row.updated_at]) }, 50000)).digest("hex");
+  const sourceEvidence = { reviewReasons: context.review.reasons ?? {}, sourceCount: context.sources.length, lineCount: context.invoiceLines.length, hardDuplicateEvidence: hardDuplicateEvidence(context), contextHash };
   const db = createServiceSupabaseClient();
   const { error: supersedeError } = await db.from("finance_document_ai_insights").update({ status: "superseded", updated_at: new Date().toISOString() }).eq("workspace_id", workspaceId).eq("review_id", reviewId).eq("status", "active");
   if (supersedeError) throw new Error(`Nie udało się odświeżyć poprzedniej analizy AI: ${supersedeError.message}`);
@@ -268,7 +269,7 @@ export async function analyzeUnifiedDocumentReview(workspaceId: string, reviewId
     reasons: selected.reasons,
     anomalies: selected.anomalies,
     questions: selected.questions,
-    evidence: { reviewReasons: context.review.reasons ?? {}, sourceCount: context.sources.length, lineCount: context.invoiceLines.length, hardDuplicateEvidence: hardDuplicateEvidence(context) },
+    evidence: sourceEvidence,
     context_hash: contextHash,
     model: selected.model,
     mode: selected.mode,
@@ -279,7 +280,7 @@ export async function analyzeUnifiedDocumentReview(workspaceId: string, reviewId
   return {
     id: text((data as Row).id), reviewId, recommendation: selected.recommendation, recommendedProjectId: selected.recommendedProjectId, recommendedProjectName: projectName,
     confidence: selected.confidence, riskScore: selected.riskScore, summary: selected.summary, nextBestAction: selected.nextBestAction, reasons: selected.reasons, anomalies: selected.anomalies, questions: selected.questions,
-    model: selected.model, mode: selected.mode, status: "active", createdAt: text((data as Row).created_at), hardDuplicateEvidence: hardDuplicateEvidence(context)
+    model: selected.model, mode: selected.mode, status: "active", createdAt: text((data as Row).created_at), hardDuplicateEvidence: hardDuplicateEvidence(context), sourceEvidence
   };
 }
 

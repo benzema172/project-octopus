@@ -12,6 +12,7 @@ const metrics=data??{};
 const report={
  generatedAt:new Date().toISOString(),workspaceId,days,
  analyses:Number(metrics.analyses??0),reviews:Number(metrics.reviews??0),
+ averageLatencyMs:metrics.analyses>0?Number(metrics.averageLatencyMs??0):null,
  averageConfidence:Number(metrics.averageConfidence??0),averageProjectMatch:Number(metrics.averageProjectMatch??0),
  correctionRate:Number(metrics.correctionRate??0),errors:Number(metrics.errors??0),warnings:Number(metrics.warnings??0),
  models:metrics.models??[],categories:metrics.categories??[]

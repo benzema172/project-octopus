@@ -23,6 +23,8 @@ import { buildRevisionImpacts } from "@/lib/documents/revision-radar";
 import { scanDocumentBytes, type MalwareScanResult } from "@/lib/documents/malware-scan";
 import { extractSpreadsheetIntelligence } from "@/lib/documents/spreadsheet-intelligence";
 import { normalizeDocumentSourceModule, sourceModuleLabel, sourceModulePromptHint } from "@/lib/documents/source-module";
+import { measureOperation } from "@/lib/observability/measure-operation";
+import { evidenceSummary } from "@/lib/intelligence/advanced";
 import { recordDocumentPipelineStage } from "@/lib/documents/pipeline-stages";
 
 const MAX_PIPELINE_BYTES = 50 * 1024 * 1024;
@@ -163,7 +165,7 @@ export async function processDocumentVersion(input: {
       workspaceId: input.workspaceId, documentId: version.document_id, versionId: version.id,
       stage: "extract", status: "running"
     });
-    const object = await createR2Client().send(new GetObjectCommand({ Bucket: version.r2_bucket, Key: version.r2_object_key }));
+    const object = await measureOperation("documents","r2_read",input.workspaceId,()=>createR2Client().send(new GetObjectCommand({ Bucket: version.r2_bucket, Key: version.r2_object_key })));
     if (!object.Body) throw new Error("R2 nie zwrócił treści dokumentu.");
     const bytes = Buffer.from(await object.Body.transformToByteArray());
     if (bytes.length !== version.file_size_bytes) throw new Error("Pełna treść pliku ma inny rozmiar niż zatwierdzona intencja uploadu.");
@@ -240,7 +242,7 @@ export async function processDocumentVersion(input: {
     const useFilesApi = !warehouseBinary
       && (version.mime_type === "application/pdf" || version.mime_type.startsWith("image/"))
       && bytes.length > MAX_INLINE_BYTES;
-    const prepared = warehouseBinary || useFilesApi ? {} : await prepareInput(version.file_name, version.mime_type, bytes);
+    const prepared = warehouseBinary || useFilesApi ? {} : await measureOperation("documents","native_extraction",input.workspaceId,()=>prepareInput(version.file_name, version.mime_type, bytes));
 
     const { data: projectRows, error: projectsError } = await supabase.from("projects")
       .select("id,name,code,status,description,investor_name,location")
@@ -291,7 +293,7 @@ export async function processDocumentVersion(input: {
     ];
     await supabase.from("processing_jobs").update({ stage: "analyze" }).eq("job_key", jobKey);
 
-    const analysisResult = businessDocumentSpecialist
+    const analysisResult = await measureOperation("documents","primary_ai",input.workspaceId,async()=>businessDocumentSpecialist
       ? await analyzeWarehouseDocumentWithGemini({
           fileName: version.file_name,
           mimeType: version.mime_type,
@@ -301,7 +303,7 @@ export async function processDocumentVersion(input: {
         })
       : useFilesApi
         ? await analyzeFileWithGemini({ fileName: version.file_name, mimeType: version.mime_type, bytes, projectCatalog })
-        : await analyzeDocumentWithGemini({ fileName: version.file_name, mimeType: version.mime_type, ...prepared, projectCatalog });
+        : await analyzeDocumentWithGemini({ fileName: version.file_name, mimeType: version.mime_type, ...prepared, projectCatalog }));
     // If a general Wrzutnia document turns out to be financial, re-run the
     // structured specialist. The source module is a hint, not a prerequisite.
     // Rerun the specialist when a general AI pass detects business-document
@@ -371,7 +373,7 @@ export async function processDocumentVersion(input: {
     }
     const constructionSource = buildConstructionSource(analysis, effectiveCategory, nativeText, "wordRows" in prepared && Array.isArray(prepared.wordRows) ? prepared.wordRows : undefined);
     let fieldQuality = assessFieldQuality(analysis, { documentId: version.document_id, documentVersionId: version.id, nativeText });
-    const visualVerification = await verifyUncertainVisualFields({ analysis, quality: fieldQuality, bytes, mimeType: version.mime_type });
+    const visualVerification = await measureOperation("documents","visual_verification",input.workspaceId,()=>verifyUncertainVisualFields({ analysis, quality: fieldQuality, bytes, mimeType: version.mime_type }));
     if (visualVerification.attempted > 0) fieldQuality = assessFieldQuality(analysis, { documentId: version.document_id, documentVersionId: version.id, nativeText });
     if (pdfSegmentation?.requiresReview) analysis.warnings.push(pdfSegmentation.reason ?? "Granice PDF wymagają sprawdzenia.");
     const projectMatch = version.project_id ? null : evaluateProjectMatch(analysis.projectHint, projectCandidates);
@@ -415,7 +417,7 @@ export async function processDocumentVersion(input: {
       document_version_id: version.id,
       extraction_type: "document_context",
       schema_version: "document-analysis-v3",
-      payload: { ...analysis, routing, fieldQuality, pdfSegmentation, visualVerification, constructionSource },
+      payload: { ...analysis, routing, fieldQuality, pdfSegmentation, visualVerification, constructionSource, evidenceCoverage: evidenceSummary(fieldQuality.fields) },
       warnings: analysis.warnings,
       confidence: analysis.confidence,
       status: "proposed"
