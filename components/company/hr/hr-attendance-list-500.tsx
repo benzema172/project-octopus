@@ -3,6 +3,8 @@
 import { CalendarDays, CalendarRange, ChevronDown, ChevronRight, Printer, UsersRound, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { isPolishWorkingDay } from "@/lib/hr/polish-work-calendar";
+import { matchesHrEmployee, shiftHrDate } from "@/lib/hr/operational-calendar";
+import { useHrOperationalRange } from "./use-hr-operational-range";
 import type { HrWorkspaceData } from "@/lib/hr/types";
 import styles from "./hr-attendance-list-500.module.css";
 
@@ -132,6 +134,9 @@ function mergeDayStatuses(current: DayStatusRow[], incoming: DayStatusRow[], fro
 
 export function HrAttendanceList500({ workspaceId, data }: Props) {
   const [month, setMonth] = useState(data.referenceDate.slice(0, 7));
+  const [view, setView] = useState<"list" | "matrix">("list");
+  const [query, setQuery] = useState("");
+  const [revision, setRevision] = useState(0);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<string | null>(null);
   const [rangeEmployeeId, setRangeEmployeeId] = useState<string | null>(null);
   const [rangeFrom, setRangeFrom] = useState(`${data.referenceDate.slice(0, 4)}-01-01`);
@@ -147,29 +152,33 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   const monthStart = dates[0] ?? `${month}-01`;
   const monthEnd = dates[dates.length - 1] ?? `${month}-31`;
   const selectedYear = month.slice(0, 4);
+  const { rangeData, error: matrixError, loading: matrixLoading } = useHrOperationalRange(workspaceId, monthStart, monthEnd, revision);
   const employees = useMemo(() => [...data.employees].sort((left, right) => fullName(left).localeCompare(fullName(right), "pl")), [data.employees]);
 
+  const visibleEmployees = employees.filter(employee => matchesHrEmployee(fullName(employee), query));
   const timesheetIndex = useMemo(() => {
     const map = new Map<string, Row[]>();
-    for (const row of data.timesheets) {
+    const source = rangeData ? [...data.timesheets.filter(row => { const date = String(row.work_date).slice(0, 10); return date < monthStart || date > monthEnd; }), ...rangeData.timesheets] : data.timesheets;
+    for (const row of source) {
       if (String(row.status ?? "") === "rejected") continue;
       const key = `${String(row.employee_id)}|${String(row.work_date).slice(0, 10)}`;
       map.set(key, [...(map.get(key) ?? []), row]);
     }
     return map;
-  }, [data.timesheets]);
+  }, [data.timesheets, rangeData, monthStart, monthEnd]);
 
   const leaveIndex = useMemo(() => {
     const map = new Map<string, Row[]>();
-    for (const row of data.leaves) {
+    const source = rangeData ? [...data.leaves.filter(row => String(row.date_to).slice(0, 10) < monthStart || String(row.date_from).slice(0, 10) > monthEnd), ...rangeData.leaves] : data.leaves;
+    for (const row of source) {
       if (String(row.status ?? "") !== "approved") continue;
       const key = String(row.employee_id);
       map.set(key, [...(map.get(key) ?? []), row]);
     }
     return map;
-  }, [data.leaves]);
+  }, [data.leaves, rangeData, monthStart, monthEnd]);
 
-  const dayStatusIndex = useMemo(() => new Map(dayStatuses.map((row) => [dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10)), row])), [dayStatuses]);
+  const dayStatusIndex = useMemo(() => new Map((rangeData ? mergeDayStatuses(dayStatuses, rangeData.dayStatuses, monthStart, monthEnd) : dayStatuses).map((row) => [dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10)), row])), [dayStatuses, rangeData, monthStart, monthEnd]);
 
   const fetchDayStatuses = useCallback(async (from: string, to: string) => {
     const params = new URLSearchParams({ workspaceId, from, to });
@@ -214,7 +223,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
       if (sick) return { date, dayName, status: "Chorobowe", statusKind: "sick", hours: 0 };
       if (leave) {
         const type = String(leave.leave_type ?? "other");
-        return { date, dayName, status: leaveLabels[type] ?? "Nieobecność", statusKind: vacationTypes.has(type) ? "vacation" : "absence", hours: 0 };
+        return { date, dayName, status: leaveLabels[type] ?? "Nieobecność", statusKind: type === "sick" ? "sick" : vacationTypes.has(type) ? "vacation" : "absence", hours: 0 };
       }
       if (hours > 0) return { date, dayName, status: "Praca", statusKind: "work", hours };
       if (!workingDay) return { date, dayName, status: "Dzień wolny", statusKind: "free", hours: 0 };
@@ -248,6 +257,10 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
     setMonth(nextMonth);
   };
 
+  const moveMonth = (direction: -1 | 1) => {
+    const next = direction === -1 ? shiftHrDate(monthStart, -1).slice(0, 7) : shiftHrDate(monthEnd, 1).slice(0, 7);
+    changeMonth(next);
+  };
   const toggleEmployee = (employeeId: string) => {
     const opening = expandedEmployeeId !== employeeId;
     if (opening) {
@@ -364,12 +377,18 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
       <div className={styles.controls}><label><span>Miesiąc listy</span><input type="month" value={month} onChange={(event) => changeMonth(event.target.value)} /></label></div>
     </header>
 
+    <div className={styles.matrixToolbar}><div className={styles.matrixSegments}><button type="button" aria-pressed={view === "list"} onClick={() => { setView("list"); }}>Listy i wydruki</button><button type="button" aria-pressed={view === "matrix"} onClick={() => { closeHeavyViews(); setView("matrix"); }}>Obecności zespołu</button></div><div className={styles.matrixSegments}><button type="button" onClick={() => moveMonth(-1)} aria-label="Poprzedni miesiąc">‹</button><button type="button" onClick={() => changeMonth(data.referenceDate.slice(0, 7))}>Dziś</button><button type="button" onClick={() => moveMonth(1)} aria-label="Następny miesiąc">›</button></div><label>Pracownik <input type="search" value={query} onChange={event => { closeHeavyViews(); setQuery(event.target.value); }} placeholder="Szukaj…" /></label></div>
     <div className={styles.info}><UsersRound size={15} /><span>{employees.length} {employees.length === 1 ? "pracownik" : "pracowników"}</span><b>·</b><span>{monthLabel}</span><b>·</b><span>jeden aktywny widok</span>{dayStatusLoading ? <><b>·</b><span>aktualizacja chorobowego…</span></> : null}{dayStatusError ? <><b>·</b><span className={styles.statusLoadError} role="alert">{dayStatusError}</span></> : null}</div>
 
-    <div className={styles.employeeListWrap}>
+    {matrixLoading ? <p className={styles.empty} role="status">Ładowanie pełnej ewidencji miesiąca…</p> : null}
+    {matrixError ? <p className={styles.empty} role="alert">{matrixError} <button type="button" onClick={() => setRevision(value => value + 1)}>Ponów</button></p> : null}
+    {rangeData && view === "matrix" ? <div className={styles.matrixWrap}><table className={styles.matrixTable} aria-label="Miesięczne obecności całego zespołu"><thead><tr><th>Pracownik</th>{dates.map(date => <th key={date} title={date}>{Number(date.slice(8))}<small>{new Date(date + "T00:00:00Z").toLocaleDateString("pl-PL", { weekday: "short", timeZone: "UTC" })}</small></th>)}<th>Godziny</th></tr></thead><tbody>
+      {visibleEmployees.map(employee => { const rows = attendanceForDates(employee, dates); const total = summarize(rows); return <tr key={String(employee.id)}><th><button type="button" onClick={() => { setView("list"); setExpandedEmployeeId(String(employee.id)); }}>{fullName(employee)}</button></th>{rows.map(row => <td key={row.date}><span className={styles["matrix_" + row.statusKind]} title={row.date + " · " + row.status + (row.hours ? " · " + hoursLabel(row.hours) + " h" : "")}>{row.statusKind === "work" ? hoursLabel(row.hours) : row.statusKind === "vacation" ? "U" : row.statusKind === "sick" ? "Ch" : row.statusKind === "absence" ? "N" : row.statusKind === "conflict" ? "!" : row.statusKind === "missing" ? (row.date > data.referenceDate ? "·" : "—") : "·"}</span></td>)}<td>{hoursLabel(total.totalHours)}</td></tr>; })}
+    </tbody></table><p className={styles.matrixLegend}>Godziny = praca · U = urlop · Ch = chorobowe · N = nieobecność · ! = konflikt · — = brak wpisu · · = dzień wolny / przyszły / poza zatrudnieniem</p>{!visibleEmployees.length ? <p className={styles.empty}>Brak pasujących pracowników.</p> : null}</div> : null}
+    {rangeData && view === "list" ? <div className={styles.employeeListWrap}>
       <table className={styles.employeeList}>
         <thead><tr><th>Pracownik</th><th>Miesiąc</th><th>Urlop</th><th>Chorobowe</th><th>Podsumowania</th></tr></thead>
-        <tbody>{employees.map((employee) => {
+        <tbody>{visibleEmployees.map((employee) => {
           const employeeId = String(employee.id);
           const expanded = expandedEmployeeId === employeeId;
           const monthRows = attendanceForDates(employee, dates);
@@ -397,8 +416,8 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
           </Fragment>;
         })}</tbody>
       </table>
-      {!employees.length ? <div className={styles.empty}>Brak pracowników w firmie.</div> : null}
-    </div>
+      {!visibleEmployees.length ? <div className={styles.empty}>Brak pasujących pracowników.</div> : null}
+    </div> : null}
 
     {printTarget && printEmployee ? <div className={styles.printDocument}>
       {printTarget.kind === "month"
