@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarDays, CalendarRange, ChevronDown, ChevronRight, Printer, UsersRound, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { isPolishWorkingDay } from "@/lib/hr/polish-work-calendar";
 import { matchesHrEmployee, shiftHrDate } from "@/lib/hr/operational-calendar";
 import { useHrOperationalRange } from "./use-hr-operational-range";
@@ -19,7 +19,7 @@ type AttendanceDay = {
   date: string;
   dayName: string;
   status: string;
-  statusKind: "work" | "vacation" | "sick" | "absence" | "missing" | "free" | "outside" | "conflict";
+  statusKind: "work" | "vacation" | "sick" | "absence" | "missing" | "free" | "outside" | "conflict" | "planned";
   hours: number;
 };
 
@@ -36,11 +36,12 @@ type PeriodReport = {
   from: string;
   to: string;
   label: string;
+  rows: AttendanceDay[];
 };
 
 type PrintTarget =
   | { kind: "month"; employeeId: string }
-  | { kind: "report"; employeeId: string; from: string; to: string; label: string };
+  | ({ kind: "report" } & PeriodReport);
 
 const vacationTypes = new Set(["annual", "on_demand", "unpaid"]);
 const leaveLabels: Record<string, string> = {
@@ -122,14 +123,26 @@ function summarize(rows: AttendanceDay[]) {
   };
 }
 
-function mergeDayStatuses(current: DayStatusRow[], incoming: DayStatusRow[], from: string, to: string) {
-  const map = new Map<string, DayStatusRow>();
-  for (const row of current) {
-    const date = String(row.work_date).slice(0, 10);
-    if (date < from || date > to) map.set(dayStatusKey(String(row.employee_id), date), row);
+type AttendanceSource = { timesheets: Row[]; leaves: Row[]; dayStatuses: DayStatusRow[] };
+function indexAttendance(source: AttendanceSource) {
+  const timesheetIndex = new Map<string, Row[]>();
+  const leaveIndex = new Map<string, Row[]>();
+  for (const row of source.timesheets) {
+    if (String(row.status) === "rejected") continue;
+    const key = dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10));
+    const entries = timesheetIndex.get(key) ?? [];
+    entries.push(row);
+    timesheetIndex.set(key, entries);
   }
-  for (const row of incoming) map.set(dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10)), row);
-  return [...map.values()];
+  for (const row of source.leaves) {
+    if (String(row.status) !== "approved") continue;
+    const key = String(row.employee_id);
+    const entries = leaveIndex.get(key) ?? [];
+    entries.push(row);
+    leaveIndex.set(key, entries);
+  }
+  const dayStatusIndex = new Map(source.dayStatuses.map(row => [dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10)), row]));
+  return { timesheetIndex, leaveIndex, dayStatusIndex };
 }
 
 export function HrAttendanceList500({ workspaceId, data }: Props) {
@@ -144,8 +157,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [report, setReport] = useState<PeriodReport | null>(null);
   const [printTarget, setPrintTarget] = useState<PrintTarget | null>(null);
-  const [dayStatuses, setDayStatuses] = useState<DayStatusRow[]>([]);
-  const [dayStatusError, setDayStatusError] = useState<string | null>(null);
+  const reportRequest = useRef<AbortController | null>(null);
   const [dayStatusLoading, setDayStatusLoading] = useState(false);
 
   const dates = useMemo(() => monthDates(month), [month]);
@@ -156,58 +168,11 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   const employees = useMemo(() => [...data.employees].sort((left, right) => fullName(left).localeCompare(fullName(right), "pl")), [data.employees]);
 
   const visibleEmployees = employees.filter(employee => matchesHrEmployee(fullName(employee), query));
-  const timesheetIndex = useMemo(() => {
-    const map = new Map<string, Row[]>();
-    const source = rangeData ? [...data.timesheets.filter(row => { const date = String(row.work_date).slice(0, 10); return date < monthStart || date > monthEnd; }), ...rangeData.timesheets] : data.timesheets;
-    for (const row of source) {
-      if (String(row.status ?? "") === "rejected") continue;
-      const key = `${String(row.employee_id)}|${String(row.work_date).slice(0, 10)}`;
-      map.set(key, [...(map.get(key) ?? []), row]);
-    }
-    return map;
-  }, [data.timesheets, rangeData, monthStart, monthEnd]);
+  const monthIndex = useMemo(() => indexAttendance(rangeData ?? { timesheets: [], leaves: [], dayStatuses: [] }), [rangeData]);
+  useEffect(() => () => reportRequest.current?.abort(), []);
 
-  const leaveIndex = useMemo(() => {
-    const map = new Map<string, Row[]>();
-    const source = rangeData ? [...data.leaves.filter(row => String(row.date_to).slice(0, 10) < monthStart || String(row.date_from).slice(0, 10) > monthEnd), ...rangeData.leaves] : data.leaves;
-    for (const row of source) {
-      if (String(row.status ?? "") !== "approved") continue;
-      const key = String(row.employee_id);
-      map.set(key, [...(map.get(key) ?? []), row]);
-    }
-    return map;
-  }, [data.leaves, rangeData, monthStart, monthEnd]);
-
-  const dayStatusIndex = useMemo(() => new Map((rangeData ? mergeDayStatuses(dayStatuses, rangeData.dayStatuses, monthStart, monthEnd) : dayStatuses).map((row) => [dayStatusKey(String(row.employee_id), String(row.work_date).slice(0, 10)), row])), [dayStatuses, rangeData, monthStart, monthEnd]);
-
-  const fetchDayStatuses = useCallback(async (from: string, to: string) => {
-    const params = new URLSearchParams({ workspaceId, from, to });
-    const response = await fetch(`/api/company/hr/day-status?${params.toString()}`, { cache: "no-store" });
-    const result = await response.json().catch(() => ({})) as { rows?: DayStatusRow[]; error?: string };
-    if (!response.ok) throw new Error(result.error ?? "Nie udało się pobrać statusów Chorobowe.");
-    return result.rows ?? [];
-  }, [workspaceId]);
-
-  const loadDayStatuses = useCallback(async (from: string, to: string) => {
-    setDayStatusLoading(true);
-    setDayStatusError(null);
-    try {
-      const rows = await fetchDayStatuses(from, to);
-      setDayStatuses((current) => mergeDayStatuses(current, rows, from, to));
-      return true;
-    } catch (reason) {
-      setDayStatusError(reason instanceof Error ? reason.message : "Nie udało się pobrać statusów Chorobowe.");
-      return false;
-    } finally {
-      setDayStatusLoading(false);
-    }
-  }, [fetchDayStatuses]);
-
-  useEffect(() => {
-    void loadDayStatuses(monthStart, monthEnd);
-  }, [loadDayStatuses, monthEnd, monthStart]);
-
-  const attendanceForDates = (employee: Row, requestedDates: string[]): AttendanceDay[] => {
+  const attendanceForDates = (employee: Row, requestedDates: string[], index = monthIndex): AttendanceDay[] => {
+    const { timesheetIndex, leaveIndex, dayStatusIndex } = index;
     const id = String(employee.id);
     return requestedDates.map((date) => {
       const dayName = new Date(`${date}T00:00:00Z`).toLocaleDateString("pl-PL", { weekday: "short", timeZone: "UTC" });
@@ -227,6 +192,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
       }
       if (hours > 0) return { date, dayName, status: "Praca", statusKind: "work", hours };
       if (!workingDay) return { date, dayName, status: "Dzień wolny", statusKind: "free", hours: 0 };
+      if (date > data.referenceDate) return { date, dayName, status: "Przyszły dzień", statusKind: "planned", hours: 0 };
       return { date, dayName, status: "Brak wpisu", statusKind: "missing", hours: 0 };
     });
   };
@@ -245,6 +211,8 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   }, [printTarget]);
 
   const closeHeavyViews = () => {
+    reportRequest.current?.abort();
+    setDayStatusLoading(false);
     setExpandedEmployeeId(null);
     setRangeEmployeeId(null);
     setRangeError(null);
@@ -262,6 +230,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
     changeMonth(next);
   };
   const toggleEmployee = (employeeId: string) => {
+    reportRequest.current?.abort(); setDayStatusLoading(false);
     const opening = expandedEmployeeId !== employeeId;
     if (opening) {
       setRangeEmployeeId(null);
@@ -272,6 +241,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   };
 
   const openRange = (employeeId: string) => {
+    reportRequest.current?.abort(); setDayStatusLoading(false);
     if (rangeEmployeeId === employeeId) {
       setRangeEmployeeId(null);
       setRangeError(null);
@@ -285,34 +255,35 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
     setRangeError(null);
   };
 
-  const generateYearReport = async (employeeId: string) => {
-    const from = `${selectedYear}-01-01`;
-    const to = `${selectedYear}-12-31`;
-    setExpandedEmployeeId(null);
-    setRangeEmployeeId(null);
-    setRangeError(null);
-    setReport(null);
-    if (!(await loadDayStatuses(from, to))) return;
-    setReport({ employeeId, from, to, label: `Podsumowanie roczne ${selectedYear}` });
+  const generateReport = async (employeeId: string, from: string, to: string, label: string) => {
+    const employee = employees.find(row => String(row.id) === employeeId);
+    if (!employee) return;
+    if (!from || !to || from > to || Date.parse(to) - Date.parse(from) > 3659 * 86_400_000) {
+      setRangeError("Wybierz prawidłowy okres (maksymalnie 3660 dni)."); return;
+    }
+    reportRequest.current?.abort();
+    const controller = new AbortController();
+    reportRequest.current = controller;
+    setDayStatusLoading(true); setRangeError(null); setReport(null); setExpandedEmployeeId(null);
+    try {
+      const params = new URLSearchParams({ workspaceId, employeeId, from, to });
+      const response = await fetch("/api/company/hr/operational-range?" + params, { cache: "no-store", signal: controller.signal });
+      const payload = await response.json();
+      if (!response.ok || !Array.isArray(payload.timesheets) || !Array.isArray(payload.leaves) || !Array.isArray(payload.dayStatuses)) throw new Error(payload.error ?? "Niepełna ewidencja okresu.");
+      if (controller.signal.aborted) return;
+      const rows = attendanceForDates(employee, datesBetween(from, to), indexAttendance(payload));
+      setRangeEmployeeId(null);
+      setReport({ employeeId, from, to, label, rows });
+    } catch (reason) {
+      if (!controller.signal.aborted) setRangeError(reason instanceof Error ? reason.message : "Nie udało się pobrać pełnej ewidencji okresu.");
+    } finally { if (!controller.signal.aborted) setDayStatusLoading(false); }
   };
-
-  const generateRangeReport = async (employeeId: string) => {
-    if (!rangeFrom || !rangeTo) {
-      setRangeError("Wybierz datę początkową i końcową.");
-      return;
-    }
-    if (rangeFrom > rangeTo) {
-      setRangeError("Data początkowa nie może być późniejsza niż końcowa.");
-      return;
-    }
-    setExpandedEmployeeId(null);
-    if (!(await loadDayStatuses(rangeFrom, rangeTo))) {
-      setRangeError("Nie udało się pobrać statusów Chorobowe dla wybranego okresu.");
-      return;
-    }
+  const generateYearReport = async (employeeId: string) => {
     setRangeEmployeeId(null);
-    setRangeError(null);
-    setReport({ employeeId, from: rangeFrom, to: rangeTo, label: "Podsumowanie od daty do daty" });
+    await generateReport(employeeId, selectedYear + "-01-01", selectedYear + "-12-31", `Podsumowanie roczne ${selectedYear}`);
+  };
+  const generateRangeReport = async (employeeId: string) => {
+    await generateReport(employeeId, rangeFrom, rangeTo, "Podsumowanie od daty do daty");
   };
 
   const renderMonthlySheet = (employee: Row, printOnly = false) => {
@@ -336,8 +307,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
   };
 
   const renderPeriodReport = (employee: Row, currentReport: PeriodReport, printOnly = false) => {
-    const reportDates = datesBetween(currentReport.from, currentReport.to);
-    const reportRows = attendanceForDates(employee, reportDates);
+    const reportRows = currentReport.rows;
     const totals = summarize(reportRows);
     const monthly = new Map<string, AttendanceDay[]>();
     for (const row of reportRows) {
@@ -378,7 +348,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
     </header>
 
     <div className={styles.matrixToolbar}><div className={styles.matrixSegments}><button type="button" aria-pressed={view === "list"} onClick={() => { setView("list"); }}>Listy i wydruki</button><button type="button" aria-pressed={view === "matrix"} onClick={() => { closeHeavyViews(); setView("matrix"); }}>Obecności zespołu</button></div><div className={styles.matrixSegments}><button type="button" onClick={() => moveMonth(-1)} aria-label="Poprzedni miesiąc">‹</button><button type="button" onClick={() => changeMonth(data.referenceDate.slice(0, 7))}>Dziś</button><button type="button" onClick={() => moveMonth(1)} aria-label="Następny miesiąc">›</button></div><label>Pracownik <input type="search" value={query} onChange={event => { closeHeavyViews(); setQuery(event.target.value); }} placeholder="Szukaj…" /></label></div>
-    <div className={styles.info}><UsersRound size={15} /><span>{employees.length} {employees.length === 1 ? "pracownik" : "pracowników"}</span><b>·</b><span>{monthLabel}</span><b>·</b><span>jeden aktywny widok</span>{dayStatusLoading ? <><b>·</b><span>aktualizacja chorobowego…</span></> : null}{dayStatusError ? <><b>·</b><span className={styles.statusLoadError} role="alert">{dayStatusError}</span></> : null}</div>
+    <div className={styles.info}><UsersRound size={15} /><span>{employees.length} {employees.length === 1 ? "pracownik" : "pracowników"}</span><b>·</b><span>{monthLabel}</span><b>·</b><span>jeden aktywny widok</span>{dayStatusLoading ? <><b>·</b><span>pobieranie pełnej ewidencji…</span></> : null}{rangeError && !rangeEmployeeId ? <><b>·</b><span className={styles.statusLoadError} role="alert">{rangeError}</span></> : null}</div>
 
     {matrixLoading ? <p className={styles.empty} role="status">Ładowanie pełnej ewidencji miesiąca…</p> : null}
     {matrixError ? <p className={styles.empty} role="alert">{matrixError} <button type="button" onClick={() => setRevision(value => value + 1)}>Ponów</button></p> : null}
@@ -422,7 +392,7 @@ export function HrAttendanceList500({ workspaceId, data }: Props) {
     {printTarget && printEmployee ? <div className={styles.printDocument}>
       {printTarget.kind === "month"
         ? renderMonthlySheet(printEmployee, true)
-        : renderPeriodReport(printEmployee, { employeeId: printTarget.employeeId, from: printTarget.from, to: printTarget.to, label: printTarget.label }, true)}
+        : renderPeriodReport(printEmployee, printTarget, true)}
     </div> : null}
   </section>;
 }

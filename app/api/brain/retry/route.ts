@@ -24,6 +24,7 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Brak aktywnej sesji." }, { status: 401 });
   let body: { workspaceId?: string; documentId?: string; force?: boolean; stage?: "finance"|"accounting"|"reconciliation" };
   try { body = await request.json() as typeof body; } catch { return NextResponse.json({ error: "Nieprawidłowe dane ponowienia." }, { status: 400 }); }
+  if (body.stage && !["finance", "accounting", "reconciliation"].includes(body.stage)) return NextResponse.json({ error: "Nieprawidłowy etap ponowienia." }, { status: 400 });
   if (!body.documentId) return NextResponse.json({ error: "Brakuje dokumentu." }, { status: 400 });
   const workspace = body.workspaceId ? await getWorkspaceForUser(user, body.workspaceId) : await ensureWorkspaceForUser(user);
   if (!workspace) return NextResponse.json({ error: "Brak dostępu do firmy." }, { status: 403 });
@@ -59,13 +60,11 @@ export async function POST(request: Request) {
       return NextResponse.json({error:"Wybrany dokument nie zawiera faktury do kontroli."},{status:422});
     try {
       const checks = await runInvoiceIntakeChecks({ workspaceId:workspace.id,documentId:document.id,actorId:user.id });
-      await recordPipelineOutcome({
+      const outcome = await recordPipelineOutcome({
         workspaceId:workspace.id,documentId:document.id,versionId:document.current_version_id,
         category:document.category ?? "invoice",routeOk:true,isInvoice:true,checks
       });
-      const requiresReview = checks.invoiceReadiness.some(v=>v.requiresReview||v.warehouseReceipt?.requiresHumanReview)
-        || checks.financeAi.requiresHuman>0 || checks.accounting.some(v=>v.needsReview)
-        || checks.reconciliations.some(v=>v.requiresHumanReview);
+      const requiresReview = outcome.requiresReview;
       return NextResponse.json({ok:true,status:requiresReview?"review":"completed",stage:body.stage,
         message:requiresReview?"Kontrola została odświeżona, decyzje wymagają zatwierdzenia.":"Kontrola etapu została ukończona."});
     } catch (error) {
@@ -117,6 +116,10 @@ export async function POST(request: Request) {
         userId: user.id
       });
 
+      if ("package" in analysis) {
+        await recordPipelineOutcome({workspaceId:workspace.id,documentId:document.id,versionId:document.current_version_id,category:"other",routeOk:true,isInvoice:false});
+        return NextResponse.json({ok:true,status:"package_expanded",jobId:result?.job_id??null,package:{packageId:analysis.package.id,acceptedEntries:analysis.package.accepted,skippedEntries:analysis.package.rejected,queuedVersionIds:analysis.package.queuedVersionIds}});
+      }
       const exactDuplicate = await findExistingExactDuplicate({
         workspaceId: workspace.id, documentId: document.id,
         versionId: document.current_version_id
@@ -173,11 +176,11 @@ export async function POST(request: Request) {
       if (routeOk && isInvoice) {
         pipelineChecks = await runInvoiceIntakeChecks({ workspaceId: workspace.id, documentId: document.id, actorId: user.id });
       }
-      await recordPipelineOutcome({
+      const outcome = await recordPipelineOutcome({
         workspaceId:workspace.id,documentId:document.id,versionId:document.current_version_id,
         category:analysis.effectiveCategory,routeOk,isInvoice,checks:pipelineChecks,failure:routingErrorMessage
       });
-      if (!routeOk) {
+      if (!routeOk || outcome.requiresReview) {
         const { error: reviewError } = await supabase.from("documents")
           .update({ ai_status: "review", review_status: "pending" })
           .eq("workspace_id",workspace.id).eq("id",document.id);

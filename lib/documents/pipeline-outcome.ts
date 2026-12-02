@@ -16,7 +16,7 @@ export async function recordPipelineOutcome(input:{
   workspaceId:string;documentId:string;versionId:string;category:string;
   routeOk:boolean;isInvoice:boolean;checks?:FinancialPipelineChecks|null;
   failure?:string|null;
-}):Promise<void>{
+}){
   const financial = input.isInvoice;
   const warehouse = input.category==="warehouse";
   const checks = input.checks;
@@ -72,4 +72,5 @@ export async function recordPipelineOutcome(input:{
       reconciliationEvidence:matchesForReview?"matched_for_review":"no_matched_document",
       postingApproval:"human_required"}
   })));
+  return { requiresReview: records.some(item => item.status === "review"), stages: records };
 }
