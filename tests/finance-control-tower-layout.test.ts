@@ -9,7 +9,7 @@ describe("Finance Control Tower layout", () => {
     const css = read("app/finance-control-tower-layout-fix.css");
 
     expect(page).toContain('import "../../../../finance-control-tower-layout-fix.css"');
-    expect(css).toMatch(/\.fct-shell\s*\{[^}]*width:\s*100%[^}]*max-width:\s*1600px[^}]*min-width:\s*0[^}]*box-sizing:\s*border-box/s);
+    expect(css).toMatch(/\.fct-shell\s*\{[^}]*width:\s*100%[^}]*max-width:\s*none[^}]*min-width:\s*0[^}]*box-sizing:\s*border-box/s);
     expect(css).toMatch(/\.fct-shell\s*>\s*\*\s*\{[^}]*min-width:\s*0/s);
   });
 
