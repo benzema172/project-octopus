@@ -1,6 +1,6 @@
 .fct-shell {
   width: 100%;
-  max-width: 1600px;
+  max-width: none;
   min-width: 0;
   box-sizing: border-box;
   justify-self: stretch;

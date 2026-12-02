@@ -371,7 +371,7 @@
 .pw-protected-data strong { color: #332b39; }
 .pw-protected-data p { margin: 4px 0 0; }
 .co-main { min-width: 0; padding: clamp(24px, 3vw, 44px); }
-.co-page { width: min(1440px, 100%); margin: 0 auto; }
+.co-page { width: 100%; max-width: none; min-width: 0; margin: 0; box-sizing: border-box; }
 .co-page-heading {
   display: flex;
   align-items: flex-end;
@@ -508,7 +508,7 @@
 .co-ai-input button:disabled { opacity: .4; cursor: default; }
 
 /* Existing investment views inherit the new light company shell without changing the login screen. */
-.co-main .workspace-page { width: min(1440px,100%); min-height: auto; margin: 0 auto; padding: 0; color: var(--text); }
+.co-main .workspace-page { width: 100%; max-width: none; min-width: 0; min-height: auto; margin: 0; padding: 0; box-sizing: border-box; color: var(--text); }
 .co-main .project-shell-heading,
 .co-main .section-band,
 .co-main .create-project,

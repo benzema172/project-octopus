@@ -53,15 +53,22 @@ describe("global authenticated section rhythm", () => {
     expect(css).toContain("padding: 0 !important");
   });
 
-  it("removes the legacy width cap only for the dashboard, investment portfolio and project workspace", () => {
+  it("removes the legacy width cap globally for company and investment module roots", () => {
     const css = read("app/global-section-rhythm.css");
-    const selector = ".octopus-app-light .co-main > :is(.co-dashboard-simplified, .co-investments-page, .project-workspace-v2)";
+    const selector = ".octopus-app-light .co-main > :is(.co-page, .workspace-page, .co-dashboard-simplified, .co-investments-page, .project-workspace-v2, .fct-shell, .finance-source-layer, .route-loading)";
     const rule = css.split(selector)[1]?.split("}")[0] ?? "";
     expect(rule).toContain("width: 100% !important");
     expect(rule).toContain("max-width: none !important");
     expect(rule).toContain("margin-inline: 0 !important");
     expect(rule).toContain("box-sizing: border-box");
     expect(read("app/workspace/companies/[workspaceId]/page.tsx")).toContain("co-page co-dashboard-simplified");
+    expect(read("app/workspace/companies/[workspaceId]/hr/page.tsx")).toContain("co-page");
+    expect(read("app/workspace/companies/[workspaceId]/reports/page.tsx")).toContain("co-page");
+    expect(read("app/workspace/companies/[workspaceId]/settings/page.tsx")).toContain("co-page");
+    expect(read("app/octopus-app.css")).not.toMatch(/\.co-page\s*\{[^}]*width:\s*min\(1440px/);
+    expect(read("app/finance-control-tower.css")).not.toContain("max-width:1600px");
+    expect(read("app/finance-control-tower-layout-fix.css")).not.toContain("max-width: 1600px");
+    expect(rule).not.toContain("100vw");
     expect(read("components/projects/company-investments-view.tsx")).toContain("co-page co-investments-page");
     expect(read("app/workspace/projects/[projectId]/layout.tsx")).toContain("project-workspace-v2");
   });
