@@ -1,21 +1,55 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { after } from "next/server";
-import { UploadCloud } from "lucide-react";
-import { CompanyActionCenter } from "@/components/company/company-action-center";
+import { AlertTriangle, ArrowRight, Boxes, BrainCircuit, CarFront, CalendarClock, FileStack, FolderKanban, UploadCloud, UsersRound, WalletCards } from "lucide-react";
 import { CompanyDashboardLiveRefresh } from "@/components/company/company-dashboard-live-refresh";
 import { requireCurrentUser } from "@/lib/auth";
 import { domainAccessPolicyAllows, loadDomainAccessPolicy, type Domain } from "@/lib/authorization";
 import { getCompanyActionCenter, refreshOperationalNotifications } from "@/lib/data/company-action-center";
 import { listProjectsForWorkspace } from "@/lib/data/projects";
 import { getWorkspaceForUser } from "@/lib/data/workspace";
+import { createServiceSupabaseClient } from "@/lib/supabase/service";
+import { groupDashboardActions, dashboardMetric, type DashboardSummary } from "@/lib/company/dashboard-overview";
+import styles from "./dashboard.module.css";
 
 export const dynamic = "force-dynamic";
 type CompanyDashboardProps = { params: Promise<{ workspaceId: string }> };
+type SummaryDomain = "finance" | "hr" | "warehouse" | "fleet";
 
 function actionDomain(domain: string): Domain {
   if (domain === "finance" || domain === "hr" || domain === "warehouse" || domain === "fleet" || domain === "reports" || domain === "templates" || domain === "settings") return domain;
   return "investments";
+}
+
+const domainLabels: Record<string, string> = { finance: "Finanse", hr: "Kadry", warehouse: "Magazyn", fleet: "Flota", investments: "Inwestycje", reports: "Raporty", templates: "Wzory", settings: "Ustawienia" };
+const number = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 0 });
+const money = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN", maximumFractionDigits: 0 });
+const dateFormat = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Warsaw" });
+function formatMetric(summary: DashboardSummary | null, key: string, currency = false) {
+  const value = dashboardMetric(summary, key);
+  return value === null ? "—" : (currency ? money : number).format(value);
+}
+function formatDate(value: string | null) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : dateFormat.format(date);
+}
+async function loadSummary(workspaceId: string, domain: SummaryDomain, referenceDate: string): Promise<DashboardSummary | null> {
+  try {
+    const { data, error } = await createServiceSupabaseClient().rpc("get_company_operations_summary", { p_workspace_id: workspaceId, p_domain: domain, p_reference_date: referenceDate });
+    if (error || !data || typeof data !== "object" || Array.isArray(data)) return null;
+    return data as DashboardSummary;
+  } catch {
+    return null;
+  }
+}
+async function canDisplayPln(workspaceId: string) {
+  try {
+    const { count, error } = await createServiceSupabaseClient().from("invoices").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).neq("currency", "PLN");
+    return !error && count === 0;
+  } catch {
+    return false;
+  }
 }
 
 export default async function CompanyDashboard({ params }: CompanyDashboardProps) {
@@ -25,55 +59,100 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
   if (!workspace) notFound();
 
   const accessPolicy = await loadDomainAccessPolicy({ workspaceId: workspace.id, userId: user.id });
-  const [allProjects, actionItems] = await Promise.all([
+  const canRead = (domain: Domain) => domainAccessPolicyAllows(accessPolicy, { domain, level: "read", projectId: null });
+  const canUploadCompany = domainAccessPolicyAllows(accessPolicy, { domain: "investments", level: "write", projectId: null });
+  const now = new Date();
+  const referenceDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const summary = (domain: SummaryDomain) => canRead(domain) ? loadSummary(workspace.id, domain, referenceDate) : Promise.resolve(null);
+  const [allProjects, actionItems, finance, hr, warehouse, fleet, pln] = await Promise.all([
     listProjectsForWorkspace(user, workspace.id),
-    getCompanyActionCenter(workspace.id, 250).catch(() => [])
+    getCompanyActionCenter(workspace.id, 250).catch(() => null),
+    summary("finance"), summary("hr"), summary("warehouse"), summary("fleet"),
+    canRead("finance") ? canDisplayPln(workspace.id) : Promise.resolve(false)
   ]);
   after(async () => {
-    try {
-      await refreshOperationalNotifications(workspace.id);
-    } catch (error) {
-      console.error("Project Octopus: operational notification refresh failed", {
-        workspaceId: workspace.id,
-        message: error instanceof Error ? error.message : String(error)
-      });
-    }
+    try { await refreshOperationalNotifications(workspace.id); }
+    catch (error) { console.error("Project Octopus: operational notification refresh failed", { workspaceId: workspace.id, message: error instanceof Error ? error.message : String(error) }); }
   });
 
+  const base = "/workspace/companies/" + workspace.id;
   const projects = allProjects.filter((project) => domainAccessPolicyAllows(accessPolicy, { domain: "investments", level: "read", projectId: project.id }));
-  const visibleActions = actionItems.filter((item) => domainAccessPolicyAllows(accessPolicy, { domain: actionDomain(item.domain), level: "read", projectId: item.projectId }));
-  const activeProjects = projects.filter((project) => project.status === "active").length;
-  const criticalActions = visibleActions.filter((item) => item.severity === "critical").length;
-  const canUploadCompany = domainAccessPolicyAllows(accessPolicy, { domain: "investments", level: "write", projectId: null });
+  const active = projects.filter((project) => project.status === "active");
+  const visibleActions = (actionItems ?? []).filter((item) => domainAccessPolicyAllows(accessPolicy, { domain: actionDomain(item.domain), level: "read", projectId: item.projectId }));
+  const critical = visibleActions.filter((item) => item.severity === "critical").length;
+  const overdue = visibleActions.filter((item) => item.dueAt && item.dueAt.slice(0, 10) < referenceDate).length;
+  const limited = (actionItems?.length ?? 0) >= 250;
+  const count = (n: number) => actionItems === null ? "—" : (limited && n > 0 ? "≥ " : "") + number.format(n);
+  const groups = groupDashboardActions(visibleActions);
+  const canSeeProjects = canRead("investments") || projects.length > 0;
+  const financeValue = (key: string) => formatMetric(pln ? finance : null, key, true);
+  const overview = [
+    { domain: "hr" as const, label: "Kadry", path: "hr", icon: UsersRound, value: formatMetric(hr, "activeEmployees"), caption: "Aktywni pracownicy", secondary: formatMetric(hr, "pendingLeaves"), detail: "Wnioski urlopowe do decyzji" },
+    { domain: "warehouse" as const, label: "Magazyn", path: "warehouse", icon: Boxes, value: formatMetric(warehouse, "activeItems"), caption: "Aktywne kartoteki", secondary: formatMetric(warehouse, "openReservations"), detail: "Otwarte rezerwacje" },
+    { domain: "fleet" as const, label: "Flota", path: "fleet", icon: CarFront, value: formatMetric(fleet, "activeVehicles"), caption: "Aktywne pojazdy", secondary: formatMetric(fleet, "due30"), detail: "Dokumenty z terminem do 30 dni" }
+  ].filter((item) => canRead(item.domain));
 
-  return <main className="co-page co-dashboard-simplified">
+  function renderGroup(group: (typeof groups)[number]) {
+    const first = group.items[0];
+    const label = domainLabels[first.domain] ?? first.domain;
+    return <details className={styles.actionGroup} key={group.key}>
+      <summary><span className={first.severity === "critical" ? styles.dangerIcon : styles.actionIcon}><AlertTriangle size={17} aria-hidden="true" /></span>
+        <span className={styles.actionText}><strong>{first.title}</strong><small>{label}{group.items.length > 1 ? " · " + group.items.length + " spraw" : first.dueAt ? " · " + formatDate(first.dueAt) : ""}</small></span>
+        <span className={styles.actionCount}>{group.items.length}</span><span className={styles.chevron} aria-hidden="true">⌄</span>
+      </summary>
+      <div className={styles.actionDetails}>{group.items.map((item) => <div key={item.itemKey}>
+        <span><strong>{item.title}</strong><small>{[item.detail, formatDate(item.dueAt), projects.find((project) => project.id === item.projectId)?.name].filter(Boolean).join(" · ") || "Oczekuje na obsługę"}</small></span>
+        {item.href ? <Link prefetch={false} href={item.href} aria-label={"Otwórz: " + item.title}>Otwórz <ArrowRight size={14} /></Link> : <small>Brak odnośnika</small>}
+      </div>)}</div>
+    </details>;
+  }
+
+  return <main className={"co-page " + styles.dashboard}>
     <CompanyDashboardLiveRefresh />
-    <header className="co-page-heading co-page-heading--compact">
-      <div>
-        <p className="co-kicker">Pulpit firmy</p>
-        <h1>{workspace.name}</h1>
-      </div>
-      <div className="co-company-address">
-        <strong>{workspace.city || "Firma"}</strong>
-        <span>{workspace.tax_id ? `NIP ${workspace.tax_id}` : "Uzupełnij dane w Ustawieniach"}</span>
-        {canUploadCompany ? <Link href={`/workspace/companies/${workspace.id}/documents?upload=1`} className="co-primary-button"><UploadCloud size={17} aria-hidden="true" /> Wrzutnia</Link> : null}
+    <header className={styles.hero}>
+      <div><p className={styles.eyebrow}>OCTOPUS / CENTRUM ZARZĄDZANIA</p><h1>{workspace.name}</h1><p className={styles.heroSub}>Pulpit operacyjny firmy <span>·</span> {new Intl.DateTimeFormat("pl-PL", { dateStyle: "long", timeZone: "Europe/Warsaw" }).format(now)}</p></div>
+      <div className={styles.heroActions}>
+        {canUploadCompany ? <Link prefetch={false} href={base + "/documents?upload=1"} className={styles.primary}><UploadCloud size={18} /> Wrzutnia</Link> : null}
+        {canRead("investments") ? <Link prefetch={false} href={base + "/documents"} className={styles.secondary}><FileStack size={17} /> Dokumenty</Link> : null}
       </div>
     </header>
-
-    <section className="co-metric-grid co-metric-grid--decision" aria-label="Najważniejsze informacje">
-      <article className="co-metric-card"><span>Aktywne inwestycje</span><strong>{activeProjects}</strong></article>
-      <article className="co-metric-card"><span>Do zrobienia</span><strong>{visibleActions.length}</strong></article>
-      <article className={`co-metric-card${criticalActions ? " co-metric-card--danger" : ""}`}><span>Krytyczne</span><strong>{criticalActions}</strong></article>
+    <section className={styles.kpis} aria-label="Najważniejsze informacje">
+      {canSeeProjects ? <Link prefetch={false} href={base + "/investments"} className={styles.kpi}><span className={styles.kpiTop}><span>Aktywne inwestycje</span><FolderKanban size={20} /></span><strong>{number.format(active.length)}</strong><small>{number.format(projects.length)} inwestycji w Twoim zakresie <ArrowRight size={14} /></small></Link> : null}
+      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Do zrobienia</span><CalendarClock size={20} /></span><strong>{count(visibleActions.length)}</strong><small>{limited ? "Kolejka ograniczona do 250 pozycji" : "Sprawy wymagające obsługi"} <ArrowRight size={14} /></small></a>
+      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Po terminie</span><CalendarClock size={20} /></span><strong className={overdue ? styles.warn : undefined}>{count(overdue)}</strong><small>Sprawy z przekroczonym terminem <ArrowRight size={14} /></small></a>
+      <a href="#dashboard-actions" className={styles.kpi}><span className={styles.kpiTop}><span>Krytyczne</span><AlertTriangle size={20} /></span><strong className={critical ? styles.danger : undefined}>{count(critical)}</strong><small>Najwyższy priorytet <ArrowRight size={14} /></small></a>
     </section>
-
-    <CompanyActionCenter items={visibleActions} />
-
-    <section className="co-section co-section--compact">
-      <div className="co-section-heading">
-        <div><p className="co-kicker">Inwestycje</p><h2>Aktualne realizacje</h2></div>
-        <Link href={`/workspace/companies/${workspace.id}/investments`} className="co-text-link">Wszystkie inwestycje →</Link>
-      </div>
-      {projects.length ? <div className="co-project-strip">{projects.slice(0,6).map((project)=><Link href={`/workspace/projects/${project.id}`} key={project.id}><span>{project.status}</span><strong>{project.name}</strong><small>{project.location || project.investor_name || "Brak lokalizacji"}</small></Link>)}</div> : <div className="co-empty-state"><strong>Nie ma jeszcze inwestycji.</strong></div>}
-    </section>
+    <div className={styles.mainGrid}>
+      <section className={styles.panel} id="dashboard-actions" aria-labelledby="dashboard-actions-title">
+        <div className={styles.sectionHead}><div><p className={styles.eyebrow}>PRIORYTETY</p><h2 id="dashboard-actions-title">Centrum działań</h2></div><span className={styles.pill}>{count(visibleActions.length)} spraw</span></div>
+        {actionItems === null ? <p className={styles.empty}>Nie udało się odczytać kolejki. Spróbuj odświeżyć widok.</p> : groups.length ? <div className={styles.actionList}>
+          {groups.slice(0, 5).map(renderGroup)}
+          {groups.length > 5 ? <details className={styles.more}><summary>Pozostałe grupy ({groups.length - 5})</summary>{groups.slice(5).map(renderGroup)}</details> : null}
+          {limited ? <p className={styles.note}>Widok obejmuje pierwszych 250 pozycji kolejki przed filtrowaniem uprawnień.</p> : null}
+        </div> : <p className={styles.empty}>Brak spraw w dostępnej kolejce.</p>}
+      </section>
+      {canRead("finance") ? <section className={styles.panel} aria-labelledby="dashboard-finance-title">
+        <div className={styles.sectionHead}><div><p className={styles.eyebrow}>KONTROLA FINANSOWA</p><h2 id="dashboard-finance-title">Finanse firmy</h2></div><Link prefetch={false} href={base + "/finances"} className={styles.textLink}>Finanse <ArrowRight size={15} /></Link></div>
+        <div className={styles.financeGrid}>
+          <div className={styles.financeItem}><span>Należności</span><strong>{financeValue("receivablesOpen")}</strong><small>Do otrzymania</small></div>
+          <div className={styles.financeItem}><span>Zobowiązania</span><strong>{financeValue("payablesOpen")}</strong><small>Do zapłaty</small></div>
+          <div className={styles.financeItem}><span>Po terminie</span><strong className={styles.warn}>{financeValue("overduePayables")}</strong><small>{formatMetric(finance, "overduePayablesCount")} faktur zakupowych</small></div>
+          <div className={styles.financeItem}><span>Do 14 dni</span><strong>{financeValue("due14Gross")}</strong><small>Najbliższy odpływ wg Finansów</small></div>
+        </div>
+        <div className={styles.financeFooter}><WalletCards size={17} /><span><strong>{formatMetric(finance, "records")}</strong> faktur w rejestrze firmy</span><Link prefetch={false} href={base + "/finances"} className={styles.textLink}>Zobacz rozrachunki <ArrowRight size={14} /></Link></div>
+        {!finance ? <p className={styles.note}>Podsumowanie jest chwilowo niedostępne.</p> : !pln ? <p className={styles.note}>Kwoty ukryte: nie potwierdzono jednolitej waluty PLN.</p> : null}
+      </section> : null}
+    </div>
+    {canSeeProjects ? <section className={styles.panel} aria-labelledby="dashboard-projects-title">
+      <div className={styles.sectionHead}><div><p className={styles.eyebrow}>REALIZACJA</p><h2 id="dashboard-projects-title">Aktywne inwestycje</h2></div><Link prefetch={false} href={base + "/investments"} className={styles.textLink}>Wszystkie inwestycje <ArrowRight size={15} /></Link></div>
+      {active.length ? <div className={styles.projects}>{active.slice(0, 6).map((project) => {
+        const issues = visibleActions.filter((item) => item.projectId === project.id);
+        return <Link prefetch={false} className={styles.project} href={"/workspace/projects/" + project.id} key={project.id}><span className={styles.projectIcon}><FolderKanban size={22} /></span><span className={styles.projectTitle}><strong>{project.name}</strong><small>{[project.location, project.investor_name].filter(Boolean).join(" · ") || "Brak danych lokalizacyjnych"}</small></span><span className={styles.projectStatus}>W realizacji</span><span className={styles.projectTasks}>{count(issues.length)} spraw</span><ArrowRight size={17} /></Link>;
+      })}</div> : <p className={styles.empty}>Brak aktywnych inwestycji w Twoim zakresie.</p>}
+    </section> : null}
+    {overview.length ? <section aria-label="Działy firmy" className={styles.modules}>
+      {overview.map(({ domain, label, path, icon: Icon, value, caption, secondary, detail }) => <Link prefetch={false} key={domain} href={base + "/" + path} className={styles.module}><div className={styles.moduleHead}><span className={styles.projectIcon}><Icon size={20} /></span><h2>{label}</h2><ArrowRight size={17} /></div><div className={styles.moduleData}><div><strong>{value}</strong><small>{caption}</small></div><div><strong>{secondary}</strong><small>{detail}</small></div></div></Link>)}
+    </section> : null}
+    {canRead("investments") ? <section className={styles.aiStrip}><div className={styles.aiIcon}><BrainCircuit size={25} /></div><div><h2>OctopusAI</h2><p>Przejdź do centrum kontroli dokumentów, analiz i decyzji AI.</p></div><Link prefetch={false} href={base + "/ai-inbox"} className={styles.textLink}>Centrum AI <ArrowRight size={16} /></Link></section> : null}
   </main>;
 }
