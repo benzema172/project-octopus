@@ -22,3 +22,15 @@ export function groupDashboardActions(items: CompanyActionItem[]) {
   }
   return [...groups.values()];
 }
+
+export type DashboardActionFilter = "overview" | "all" | "overdue" | "critical";
+
+export function parseDashboardActionFilter(value: string | string[] | undefined): DashboardActionFilter {
+  return value === "all" || value === "overdue" || value === "critical" ? value : "overview";
+}
+
+export function filterDashboardActions(items: CompanyActionItem[], filter: DashboardActionFilter, referenceDate: string): CompanyActionItem[] {
+  if (filter === "critical") return items.filter((item) => item.severity === "critical");
+  if (filter === "overdue") return items.filter((item) => Boolean(item.dueAt && Number.isFinite(Date.parse(item.dueAt)) && item.dueAt.slice(0, 10) < referenceDate));
+  return items;
+}
