@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {planCouncil,strongIndependentAgreement,assessCompleteness,auditLinks,estimateRisk,evidenceSummary} from "../lib/intelligence/advanced";
+import {planCouncil,strongIndependentAgreement,assessCompleteness,auditLinks,auditInvoiceAllocationTotals,estimateRisk,evidenceSummary} from "../lib/intelligence/advanced";
 import {readFileSync} from "node:fs";
 describe("Octopus advanced intelligence",()=>{
  const base={mode:"gemini" as const,recommendation:"assign_project",confidence:.98,riskScore:.1,gross:100,threshold:25000,reviewType:"project_assignment",incomplete:false};
@@ -19,6 +19,14 @@ describe("Octopus advanced intelligence",()=>{
  it("does not mark a missing source as completed or empty checklist as perfect",()=>{
   expect(assessCompleteness([{id:"a",status:"complete",document_id:"x"}],[],[],[],[]).completed).toBe(0);
   expect(assessCompleteness([],[],[],[],[]).percent).toBeNull();
+ });
+ it("checks explicitly linked material requests and company invoice net totals",()=>{
+  const req={id:"r",requirement_type:"material_application",status:"required"};
+  expect(assessCompleteness([],[],[],[],[req],[{source_requirement_id:"r",status:"draft"}]).unresolvedMaterials[0].reason).toBe("material_request_not_approved");
+  expect(assessCompleteness([],[],[],[],[req],[{source_requirement_id:"r",status:"approved"}]).unresolvedMaterials).toHaveLength(0);
+  const r=auditInvoiceAllocationTotals([{id:"a",source_id:"i",source_line_id:"l",amount:40,allocation_basis:"net",allocation_scope:"unassigned"}],[{id:"i",net_amount:50}],[{id:"l",invoice_id:"i",net_amount:50}]);
+  expect(r.unassignedAllocations).toBe(1);
+  expect(r.findings).toEqual([{code:"net_allocation_difference",entityId:"line:l",difference:-10}]);
  });
  it("does not forecast without verified inputs and marks overdue critical work",()=>{
   const r={budget:1000,actual:600,committed:100,accepted:500,plannedValue:1000,deadline:"2026-12-01",today:"2026-12-02",activities:[{id:"s",planned_finish:"2026-12-01",status:"active",critical:true}],currencyVerified:true};

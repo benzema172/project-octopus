@@ -54,7 +54,10 @@ describe("Accounting Copilot 7.0",()=>{
   it("runs accounting automatically after invoice intake and exposes Księgowość in Finance",()=>{
     expect(brain).toContain("runInvoiceIntakeChecks");
     expect(finalization).toContain("runAccountingCopilotForDocument");
-    expect(finalization.indexOf("proposeInvoiceWarehouseReconciliation(")).toBeLessThan(finalization.indexOf("await runAccountingCopilotForDocument("));
+    const reconcile = finalization.indexOf('"warehouse_reconciliation",input.workspaceId,()=>proposeInvoiceWarehouseReconciliation(');
+    const post = finalization.indexOf('"accounting_copilot",input.workspaceId,()=>runAccountingCopilotForDocument(');
+    expect(reconcile).toBeGreaterThan(-1);
+    expect(post).toBeGreaterThan(reconcile);
     expect(brain).toContain("accounting = checks.accounting");
     expect(finance).toContain('["accounting", "Księgowość"]');
   });

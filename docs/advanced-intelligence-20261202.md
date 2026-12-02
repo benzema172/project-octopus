@@ -4,9 +4,9 @@ No UI or schema changes. The existing document quality response now includes sou
 
 Authenticated read-only diagnostics:
 - GET /api/company/intelligence?workspaceId=...&projectId=... — investment document checklist, outstanding source requirements, links audit and deadline/cost scenario. Finance and warehouse sections are separately permission checked. The check is bounded; incomplete reads fail explicitly. No financial record is changed. Missing BOQ assignment is advisory, not proof of corruption.
-- GET /api/company/intelligence?workspaceId=...&days=30 — observed AI quality metrics with company reports permission.
+- GET /api/company/intelligence?workspaceId=...&days=30 — observed AI quality metrics with company reports permission; company invoice allocation integrity with finance permission. Independently guard each response. Net-only differences are advisory and include unassigned allocation counts. Material requirements are compared with explicit source_requirement_id links, not fuzzy matches.
 
-Cost scenario is a heuristic (accepted value / planned BOQ value), not a physical progress or ML prediction. It is suppressed with unknown currency, incomplete inputs, critical link findings or insufficient progress. Actual source coverage varies with data and permissions. Closeout completeness is based on explicit recorded requirements, not inferred DTR compliance.
+Cost scenario is a heuristic (accepted value / planned BOQ value), not a physical progress or ML prediction. It is suppressed with unknown currency, incomplete inputs, critical link findings or insufficient progress. The denominator uses only active BOQ; commitments use only open/approved rows and require PLN currency, as does the active budget. Actual source coverage varies with data and permissions. Closeout completeness is based on explicit recorded requirements, not inferred DTR compliance.
 
 Quality lab: node scripts/ai-quality-lab.mjs path/to/manifest.json. Each row has documentId, model, humanVerified:true, expected and actual flat field maps, optional requiresHuman, latencyMs and costPln. Strict canonical values required; compare same documents across models. A model requires >=100 distinct verified documents. Synthetic regression cases do not count as real model performance. Cost is null if missing. The existing report:ai-quality script includes observed latency.
 

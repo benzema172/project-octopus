@@ -43,15 +43,19 @@ export function auditLinks(allocations:Row[], invoices:Row[], lines:Row[], boq:R
   }
   return {checkedAllocations:allocations.length,checkedMaterialRequests:materialRequests.length,findings};
 }
-export function assessCompleteness(requirements:Row[], documents:Row[], evidence:Row[], protocols:Row[], projectRequirements:Row[]) {
+export function assessCompleteness(requirements:Row[], documents:Row[], evidence:Row[], protocols:Row[], projectRequirements:Row[], materialRequests:Row[] = []) {
   const docIds=new Set(documents.map(row=>String(row.id)));
   const mandatory=requirements.filter(row=>row.required!==false);
   const completed=mandatory.filter(row=>row.status==="complete" && (!row.document_id || docIds.has(String(row.document_id))));
-  const outstanding=mandatory.filter(row=>!completed.includes(row)).map(row=>({id:row.id,title:row.title,category:row.category,dueAt:row.due_at,reason:row.document_id&&!docIds.has(String(row.document_id))?"source_document_missing":"requirement_open"}));
+  const completedIds=new Set(completed.map(row=>String(row.id)));
+  const outstanding=mandatory.filter(row=>!completedIds.has(String(row.id))).map(row=>({id:row.id,title:row.title,category:row.category,dueAt:row.due_at,reason:row.document_id&&!docIds.has(String(row.document_id))?"source_document_missing":"requirement_open"}));
   const openEvidence=evidence.filter(row=>["missing","submitted"].includes(String(row.status)));
   const openProtocols=protocols.filter(row=>["required","draft"].includes(String(row.status)));
   const openRequirements=projectRequirements.filter(row=>["required","proposed","draft"].includes(String(row.status)));
-  return {required:mandatory.length,completed:completed.length,percent:mandatory.length?100*completed.length/mandatory.length:null,outstanding,openEvidence,openProtocols,openRequirements};
+  const materialByRequirement = new Map<string, Row[]>();
+  for(const row of materialRequests){if(!row.source_requirement_id)continue;const key=String(row.source_requirement_id);const group=materialByRequirement.get(key)??[];group.push(row);materialByRequirement.set(key,group);}
+  const unresolvedMaterials=projectRequirements.filter(row=>row.requirement_type==="material_application"&&!["cancelled","rejected","archived"].includes(String(row.status))).flatMap(row=>{const linked=materialByRequirement.get(String(row.id))??[];return linked.some(item=>item.status==="approved")?[]:[{requirementId:row.id,title:row.title,sourceDocumentId:row.source_document_id??null,linkedRequests:linked.length,reason:linked.length?"material_request_not_approved":"no_explicit_material_request_link"}];});
+  return {required:mandatory.length,completed:completed.length,percent:mandatory.length?100*completed.length/mandatory.length:null,outstanding,openEvidence,openProtocols,openRequirements,unresolvedMaterials};
 }
 export function estimateRisk(input:{budget:number|null;actual:number|null;committed:number|null;accepted:number|null;plannedValue:number|null;deadline:string|null;today:string;activities:Row[];currencyVerified:boolean}) {
   const {budget,actual,committed,accepted,plannedValue}=input;
@@ -63,4 +67,34 @@ export function estimateRisk(input:{budget:number|null;actual:number|null;commit
   const critical=overdue.filter(row=>row.critical===true);
   const deadlinePassed=Boolean(input.deadline&&input.deadline<input.today);
   return {method:"accepted_value_proxy_scenario_not_prediction",progress,budget:input.currencyVerified?budget:null,actual:input.currencyVerified?actual:null,estimateAtCompletion:eac,variance:eac!==null&&budget!==null?eac-budget:null,overdueActivities:overdue.map(row=>({id:row.id,title:row.title,plannedFinish:row.planned_finish,critical:row.critical===true})),criticalOverdue:critical.length,deadlinePassed,currencyVerified:input.currencyVerified,financialEstimateAvailable:eac!==null};
+}
+
+/** Compare explicitly net-based approved allocations in one workspace. Never
+ * sum unlike bases or silently assign partial amounts. Findings are advisory. */
+export function auditInvoiceAllocationTotals(allocations:Row[], invoices:Row[], lines:Row[]) {
+ const invoiceMap=new Map(invoices.map(row=>[String(row.id),row]));
+ const lineMap=new Map(lines.map(row=>[String(row.id),row]));
+ const findings:Array<{code:string;entityId:string;difference?:number}>=[];
+ const groups=new Map<string,Row[]>();
+ const invoiceKinds=new Map<string,Set<string>>();
+ for(const row of allocations){
+   const invoiceId=String(row.source_id), lineId=row.source_line_id?String(row.source_line_id):null;
+   if(!invoiceMap.has(invoiceId)){findings.push({code:"invoice_source_missing",entityId:String(row.id)});continue;}
+   if(lineId&&(!lineMap.has(lineId)||String(lineMap.get(lineId)?.invoice_id)!==invoiceId)){findings.push({code:"invoice_line_mismatch",entityId:String(row.id)});continue;}
+   const kinds=invoiceKinds.get(invoiceId)??new Set<string>();kinds.add(lineId?"line":"header");invoiceKinds.set(invoiceId,kinds);
+   const key=lineId?"line:"+lineId:"invoice:"+invoiceId;
+   const group=groups.get(key)??[];group.push(row);groups.set(key,group);
+ }
+ for(const [id,kinds] of invoiceKinds)if(kinds.size>1)findings.push({code:"header_and_line_allocations_need_review",entityId:id});
+ let compared=0,skipped=0;
+ for(const [key,rows] of groups){
+   const source=rows[0].source_line_id?lineMap.get(String(rows[0].source_line_id)):invoiceMap.get(String(rows[0].source_id));
+   const expected=numeric(source?.net_amount), amounts=rows.map(row=>numeric(row.amount));
+   if(expected===null||rows.some(row=>row.allocation_basis!=="net")||amounts.some(value=>value===null)){skipped++;continue;}
+   const sum=amounts.reduce<number>((total,value)=>total+(value??0),0);
+   const difference=Math.round((sum-expected)*100)/100;
+   compared++;
+   if(Math.abs(difference)>.02)findings.push({code:"net_allocation_difference",entityId:key,difference});
+ }
+ return {checkedAllocations:allocations.length,unassignedAllocations:allocations.filter(row=>row.allocation_scope==="unassigned").length,comparedSources:compared,skippedSources:skipped,findings};
 }
