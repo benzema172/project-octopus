@@ -82,7 +82,7 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
   const critical = visibleActions.filter((item) => item.severity === "critical").length;
   const overdue = visibleActions.filter((item) => item.dueAt && item.dueAt.slice(0, 10) < referenceDate).length;
   const limited = (actionItems?.length ?? 0) >= 250;
-  const count = (n: number) => actionItems === null ? "—" : (limited && n > 0 ? "≥ " : "") + number.format(n);
+  const count = (n: number) => actionItems === null ? "—" : (limited ? "≥ " : "") + number.format(n);
   const groups = groupDashboardActions(visibleActions);
   const canSeeProjects = canRead("investments") || projects.length > 0;
   const financeValue = (key: string) => formatMetric(pln ? finance : null, key, true);
@@ -107,7 +107,7 @@ export default async function CompanyDashboard({ params }: CompanyDashboardProps
     </details>;
   }
 
-  return <main className={"co-page " + styles.dashboard}>
+  return <main className={"co-page co-dashboard-simplified " + styles.dashboard}>
     <CompanyDashboardLiveRefresh />
     <header className={styles.hero}>
       <div><p className={styles.eyebrow}>OCTOPUS / CENTRUM ZARZĄDZANIA</p><h1>{workspace.name}</h1><p className={styles.heroSub}>Pulpit operacyjny firmy <span>·</span> {new Intl.DateTimeFormat("pl-PL", { dateStyle: "long", timeZone: "Europe/Warsaw" }).format(now)}</p></div>
