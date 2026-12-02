@@ -91,9 +91,10 @@
   }
 }
 
-/* Dashboard and investment workspaces use the entire available company content
-   column, not the legacy 1440px page cap. Keep co-main's responsive padding. */
-.octopus-app-light .co-main > :is(.co-dashboard-simplified, .co-investments-page, .project-workspace-v2) {
+/* Every authenticated workspace module uses the available company content column.
+   Target page roots only; keep modal, drawer, form and sidebar dimensions intact. */
+.octopus-app-light .co-main > :is(.co-page, .workspace-page, .co-dashboard-simplified, .co-investments-page, .project-workspace-v2, .fct-shell, .finance-source-layer, .route-loading),
+.octopus-app-light .co-main :is(.co-page, .workspace-page) > :is(.ops-workspace, .fct-shell, .project-tab-content, .pw-module-page) {
   width: 100% !important;
   max-width: none !important;
   min-width: 0;
