@@ -2,6 +2,7 @@
 
 import {useEffect,useState,type FormEvent} from "react";
 import styles from "./TenderLoop.module.css";
+import valueStyles from "./TenderValue.module.css";
 import {classifyTenderValue,parseTenderValue,parseValueThresholds,positivePln,VALUE_KIND_LABELS,valueBasisLabel,valueThresholds,VALUE_MAX_PLN,type StoredValueThresholds,type TenderValue,type ValueInput,type ValueThresholds} from "@/lib/tenders/value";
 
 const currency=(n:unknown)=>{const amount=positivePln(n);return amount===null?"—":amount.toLocaleString("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:2});};
@@ -16,11 +17,11 @@ export function TenderValueSettings({settings,canEdit,busy,onSave}:{settings?:St
   }
   return <section className={styles.panel} aria-labelledby="value-thresholds-title">
     <h3 id="value-thresholds-title">Wielkość zamówień na mapie</h3>
-    <div className={styles.facts} role="list" aria-label="Aktualna legenda wielkości">
-      <div role="listitem"><small>$ · mały</small><strong>do {currency(thresholds.value_low_max_pln)}</strong></div>
-      <div role="listitem"><small>$$ · średni</small><strong>powyżej {currency(thresholds.value_low_max_pln)} do {currency(thresholds.value_mid_max_pln)}</strong></div>
-      <div role="listitem"><small>$$$ · duży</small><strong>powyżej {currency(thresholds.value_mid_max_pln)}</strong></div>
-    </div>
+    <dl className={valueStyles.legend} aria-label="Aktualna legenda wielkości">
+      <div data-tier="small"><dt>$ · mały</dt><dd>do {currency(thresholds.value_low_max_pln)}</dd></div>
+      <div data-tier="medium"><dt>$$ · średni</dt><dd>powyżej {currency(thresholds.value_low_max_pln)} do {currency(thresholds.value_mid_max_pln)}</dd></div>
+      <div data-tier="large"><dt>$$$ · duży</dt><dd>powyżej {currency(thresholds.value_mid_max_pln)}</dd></div>
+    </dl>
     <p className={styles.muted}>Symbole oznaczają skalę zamówienia w PLN, nie dolary. Progi dotyczą udokumentowanej kwoty tak, jak ją podano. Pokazujemy netto lub brutto; nie przeliczamy VAT bez danych. Brak wartości lub dowodu oznacza „nieznana”.</p>
     {canEdit&&<form key={`${thresholds.value_low_max_pln}:${thresholds.value_mid_max_pln}`} className={styles.stack} onSubmit={submit}>
       <div className={styles.facts}>

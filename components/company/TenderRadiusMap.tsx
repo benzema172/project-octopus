@@ -3,6 +3,8 @@ import {useEffect,useId,useMemo,useRef,useState,type CSSProperties,type Keyboard
 import {MAP_HEIGHT,MAP_WIDTH,MIN_MAP_ZOOM,MAX_MAP_ZOOM,radiusMap,fitRadiusView,fitMapLocations,mapProjection,panMapView,zoomMapView,type MapView,type MapPixel} from "@/lib/tenders/radius-map";
 import styles from "./TenderRadiusMap.module.css";
 import shared from "./TenderLoop.module.css";
+import TenderOfflineBasemap from "./TenderOfflineBasemap";
+import {localMapIncludes} from "@/lib/tenders/basemap";
 import {PHASES,type Phase,hasCoordinates,type Coordinates} from "./tender-loop-view";
 import {mapDeadline,valueInfo,VALUE_TIER_LEGEND,type TenderMapInfo} from "./tender-map-info";
 export type MapTender=Coordinates & TenderMapInfo & {id:string;title:string;status:Phase;work_location?:string|null};
@@ -22,6 +24,8 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   const view=override?.key===key?override.view:fitted;
   const model=useMemo(()=>radiusMap(lat,lon,radius,view),[lat,lon,radius,view]);
   const [unavailable,setUnavailable]=useState(false);
+  const [tilePreference,setTilePreference]=useState<"osm"|"offline">("offline");
+  const useOnlineTiles=showTiles&&tilePreference==="osm"&&!unavailable;
   const [openPin,setOpenPin]=useState<string|null>(null);
   const [hoverPin,setHoverPin]=useState<string|null>(null);
   const [focusPin,setFocusPin]=useState<string|null>(null);
@@ -111,18 +115,19 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
     <div className={styles.controls}>
       <div className={styles.zoomGroup}><button type="button" aria-label="Powiększ mapę" disabled={view.zoom>=MAX_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom+1))}>+</button><button type="button" aria-label="Pomniejsz mapę" disabled={view.zoom<=MIN_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom-1))}>−</button></div>
       <button type="button" onClick={reset}>◎ Promień</button>{tenders&&<button type="button" onClick={fitPins}>⌖ Wszystkie punkty</button>}
+      {showTiles&&<div className={styles.basemapControl} aria-label="Wybór podkładu mapy"><button type="button" aria-pressed={useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("osm");}}>OSM</button><button type="button" aria-pressed={!useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("offline");}}>Offline</button></div>}
       <button type="button" aria-pressed={scrollZoom} onClick={()=>setScrollZoom(value=>!value)}>Scroll: {scrollZoom?"mapa":"strona"}</button>
     </div>
     <div ref={viewportRef} tabIndex={0} role="region" aria-label="Interaktywna mapa. Przeciągnij, użyj strzałek, plus, minus lub Home. Ctrl i kółko myszy powiększa mapę." className={styles.viewport} data-dragging={dragging}
       onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} onKeyDown={keyboard}>
-      {showTiles&&model.tiles.map(tile=>
+      <TenderOfflineBasemap view={view}/>
+      {useOnlineTiles&&model.tiles.map(tile=>
         // Visible OSM tiles only; no prefetch. Native browser cache and referrer.
         // eslint-disable-next-line @next/next/no-img-element
         <img key={tile.key} src={tile.url} alt="" draggable={false} referrerPolicy="strict-origin-when-cross-origin" onLoad={event=>{event.currentTarget.style.visibility="visible"}} onError={event=>{event.currentTarget.style.visibility="hidden";setUnavailable(true)}} style={{left:`${100*tile.x/MAP_WIDTH}%`,top:`${100*tile.y/MAP_HEIGHT}%`,width:`${25600/MAP_WIDTH}%`,height:`${25600/MAP_HEIGHT}%`}} />
       )}
       <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className={styles.ring} aria-hidden="true">
         <polygon points={model.ring} fill="#6452cf" fillOpacity=".15" stroke="#4834ae" strokeWidth="2.5" strokeLinejoin="round"/>
-        {(!showTiles||unavailable)&&model.labels.map(label=><g key={label.name}><circle cx={label.x} cy={label.y} r="2.5" fill="#334155"/><text x={label.x+5} y={label.y-5} fontSize="11" fill="#334155" stroke="#f8fafc" strokeWidth="2.2" paintOrder="stroke">{label.name}</text></g>)}
         <circle cx={model.origin.x} cy={model.origin.y} r="8" fill="#5330b1" stroke="white" strokeWidth="3" />
       </svg>
       {groups.map(group=>{
@@ -135,9 +140,10 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
       {hovered&&<div id={tooltipId} role="tooltip" className={styles.tooltip} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*hovered.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(42,100*hovered.y/MAP_HEIGHT-20))}%`} as CSSProperties}>
         {hovered.items.length>1&&<b>{hovered.items.length} postępowań · kliknij, by otworzyć klaster</b>}{hovered.items.slice(0,hovered.items.length>1?2:1).map(item=><PinInfo item={item} key={item.id}/>)}{hovered.items.length>2&&<small>+ {hovered.items.length-2} kolejnych</small>}
       </div>}
-      {(!showTiles||unavailable)&&<span className={styles.mapStatus}>{!showTiles?"Podgląd zasięgu bez podkładu mapy":"Podkład częściowo niedostępny"}</span>}
-      <span className={styles.mapAttribution}>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</span>
+      {!useOnlineTiles&&<span className={styles.mapStatus}>{unavailable?"Mapa offline · podkład OSM niedostępny":"Mapa offline · dane ogólne"}{!localMapIncludes(view.lat,view.lon)?" · ograniczony zakres":""}</span>}
+      <span className={styles.mapAttribution}>{useOnlineTiles?<>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</>:<><a href="https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/" target="_blank" rel="noopener noreferrer">GUGiK PRG 2026</a> · <a href="https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-ogolnogeograficznych-bdoo/" target="_blank" rel="noopener noreferrer">BDOO 2026</a></>}</span>
     </div>
+    {!useOnlineTiles&&<p className={styles.offlineNote}>Mapa przeglądowa GUGiK: granice Polski, powiaty, główne drogi i wody w ośmiu województwach wokół Wągrowca. Nie pokazuje dokładnego przebiegu ulic ani adresów.</p>}
     <p className={styles.help}>Przeciągnij mapę · dwoma palcami przybliż / oddal · Ctrl + kółko lub włącz scroll mapy. Przyciski +/− działają też klawiaturą.</p>
     {tenders&&<><div className={styles.legend} aria-label="Legenda statusów postępowań">{Object.entries(PHASES).map(([phase,label])=><span key={phase} data-phase={phase}><i/>{label}</span>)}<span className={styles.mixedLegend}><i/>Kilka statusów</span></div>
       <div className={styles.metrics}><b>{tenders.length-unknown-offscreen} na mapie</b><span>{unknown} bez współrzędnych</span><span>{offscreen} poza widocznym obszarem</span></div>

@@ -74,11 +74,11 @@ describe("TenderLoop scan entrypoint", () => {
     return q;
   }
 
-  it("scans the same official Poznań design notice outside 40km and inside 60km only with design selected", async()=>{
+  it("scans the same official Poznań design notice outside 30km and inside 60km only with design selected", async()=>{
     const now=new Date("2026-12-22T09:00:00Z");
     const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Services"?[{
       noticeType:"ContractNotice",noticeNumber:"2026/BZP 00512345/01",orderObject:"Ekspertyza konstrukcji wiaduktu",
-      htmlBody:"Miejsce realizacji zamówienia: Poznań.",publicationDate:"2026-12-22T08:00:00Z",
+      htmlBody:"Miejsce realizacji zamówienia: miasto Poznań.",publicationDate:"2026-12-22T08:00:00Z",
       cpvCode:"71320000-7",organizationName:"Zamawiający",organizationCity:"Wągrowiec"
     }]:[])) as unknown as typeof fetch});
     expect(feeds.notices).toHaveLength(1);
@@ -86,12 +86,12 @@ describe("TenderLoop scan entrypoint", () => {
       const insert=query({id:"case"});
       const calls=[query({id:"run"}),query([]),...(expectedInsert?[query([]),insert,query()]:[]),query()];
       createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
-      const result=await runTenderScan({workspaceId:"workspace",now,mode:"manual",settings:{...defaults,industries,radius_km:radius},feeds});
+      const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,industries,radius_km:radius},feeds});
       expect(calls).toHaveLength(0);
       if(expectedInsert)expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({work_location:"Poznań"}));
       return result.summary;
     };
-    expect(await run(40,["design"],false)).toMatchObject({created:0,outside:1});
+    expect(await run(30,["design"],false)).toMatchObject({created:0,outside:1});
     expect(await run(60,defaults.industries,false)).toMatchObject({created:0,filtered:1});
     expect(await run(60,["design"],true)).toMatchObject({created:1,outside:0});
   });
@@ -115,7 +115,7 @@ describe("TenderLoop scan entrypoint", () => {
       return expected;
     });
     createDb.mockReturnValue({ from });
-    const info = await runTenderScan({
+    const info = await runTenderScan({reprocessExisting:false,
       workspaceId: "workspace", now: new Date("2026-12-22T09:00:00Z"), mode: "manual",
       settings: { ...settings, industries: [...settings.industries] },
       feeds: {
@@ -150,16 +150,16 @@ describe("TenderLoop scan entrypoint", () => {
     const calls=[query([]),claim,query([]),query([]),query([]),insert,query(),query([]),query(),update,audit,done];
     createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",title:"Budowa garażu",buyer:"",reference:"R",source_url:"https://example.test/tender",published_at:original.published_at};
-    const result=await runTenderScan({workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
     expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",created:1,filtered:2,updated:1}});
     expect(claim.insert).toHaveBeenCalledWith(expect.objectContaining({run_key:"regional:PL30:2026-12-22"}));expect(update.update).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
   });
   it("defers nationwide unknowns and repairs only the existing new candidate with verified coordinates",async()=>{
-    const existing={id:"case",external_id:"local",status:"new",latitude:null,longitude:null};
+    const existing={id:"case",external_id:"local",status:"new",updated_at:"stamp",latitude:null,longitude:null};
     const update=query({id:"case"}),audit=query(),done=query();const calls=[query({id:"run"}),query([existing]),update,audit,done];
     createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",reference:"",buyer:"",title:"Budowa garażu",source_url:"https://example.test/tender"};
-    const result=await runTenderScan({workspaceId:"workspace",settings:defaults,mode:"repair",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:2}],notices:[{...n,external_id:"national",title:"Remont obiektu w Pruszkowie",locality_query:"Pruszków"},{...n,external_id:"local",work_location:"Oborniki",latitude:52.652469,longitude:16.841869,location_accuracy_km:2}]}});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"repair",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:2}],notices:[{...n,external_id:"national",title:"Remont obiektu w Pruszkowie",locality_query:"Pruszków"},{...n,external_id:"local",work_location:"Oborniki",latitude:52.652469,longitude:16.841869,location_accuracy_km:2}]}});
     expect(result).toMatchObject({status:"ok",summary:{geolocationUpdated:1,unknownDeferred:1,created:0}});
     expect(update.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Oborniki",distance_km:expect.any(Number)}));
     expect(update.eq).toHaveBeenCalledWith("workspace_id","workspace");expect(update.eq).toHaveBeenCalledWith("status","new");

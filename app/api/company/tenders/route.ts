@@ -242,7 +242,7 @@ export async function POST(request:Request){
       const location_accuracy_km=num(x.accuracy_km??2,0,150,"niepewność lokalizacji");
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
       const range=distanceKm(settings.center_lat,settings.center_lon,latitude,longitude),locationState=tenderScanDistance(range,settings.radius_km,location_accuracy_km);
-      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
       await insertEvent(db,workspaceId,tenderId,user.id,"location_user_verified",{work_location,source_url,latitude,longitude,location_accuracy_km,location_state:locationState,previous:{work_location:tender.work_location,latitude:tender.latitude,longitude:tender.longitude}});
       return reply({ok:true,tender:updated,message:"Zapisano wskazane miejsce robót, bez zmiany etapu udziału."});
     }
@@ -338,7 +338,7 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
-      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null});}
+      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
       if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
       if("status" in x){

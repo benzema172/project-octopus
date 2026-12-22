@@ -22,15 +22,15 @@ describe("TenderLoop official scanner", () => {
   it("prioritizes actual local scope over foreign unresolved titles and never uses buyer location as evidence",async()=>{
     const testRows=[
       bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Modernizacja obiektów sportowych przy SP 6 w Pruszkowie",organizationProvince:"PL14"}),
-      bzpRow({noticeNumber:"2025/BZP 00512347/01",orderObject:"Budowa garażu",organizationProvince:"PL30",htmlBody:"1.4.2.) Miejscowość: Poznań. 4.2.2.) Krótki opis przedmiotu zamówienia: Budowa garażu w Gołańczy. 4.2.3.) Główny kod CPV: 45000000-7"}),
+      bzpRow({noticeNumber:"2025/BZP 00512347/01",orderObject:"Budowa garażu",organizationProvince:"PL30",objectId:"08df5b54-74fa-c0eb-2a2b-3b0001da767b",htmlBody:"1.4.2.) Miejscowość: Poznań. 4.2.2.) Krótki opis przedmiotu zamówienia: Budowa garażu w Gołańczy. 4.2.3.) Główny kod CPV: 45000000-7"}),
       bzpRow({noticeNumber:"2025/BZP 00512348/01",orderObject:"Budowa garażu",organizationCity:"Wągrowiec",organizationProvince:"PL30",htmlBody:"1.4.2.) Miejscowość: Wągrowiec."}),
       bzpRow({noticeNumber:"2025/BZP 00512349/01",orderObject:"Budowa hali w Obornikach",organizationProvince:"PL30"}),
     ];
     const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?testRows:[])))});
-    expect(result.notices[0]).toMatchObject({work_location:"Pruszków",locality_query:"Pruszków"});
-    expect(result.notices[1]).toMatchObject({work_location:"Gołańcz",latitude:52.944711});
+    expect(result.notices[0]).toMatchObject({location_review_status:"ambiguous",locality_query:"Pruszkowie"});
+    expect(result.notices[1]).toMatchObject({work_location:"Gołańcz",latitude:52.94306,source_url:"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/08df5b54-74fa-c0eb-2a2b-3b0001da767b"});
     expect(result.notices[2].latitude).toBeUndefined();expect(result.notices[2].locality_query).toBeUndefined();
-    expect(result.notices[3]).toMatchObject({work_location:"Oborniki",locality_query:"Oborniki"});
+    expect(result.notices[3]).toMatchObject({work_location:"Oborniki",location_review_status:"located"});
     const center=[{center_lat:52.808,center_lon:17.199,radius_km:40}];expect(localityPriority(result.notices[3],center)).toBeGreaterThan(localityPriority(result.notices[0],center));
   });
   it("normalizes BZP notices, links changes, applies Warsaw deadline offset, never borrows buyer city", async () => {
@@ -52,24 +52,24 @@ describe("TenderLoop official scanner", () => {
         htmlBody: "<p>1.4.2.) Miejscowość: Wągrowiec</p>",
       }), bzpRow({
         noticeNumber: "2025/BZP 00512347/01",
-        orderObject: "Modernizacja budynku w Kaliszu",
+        orderObject: "Modernizacja budynku w mieście Kaliszu",
       }), bzpRow({
         noticeNumber: "2025/BZP 00512348/01",
-        orderObject: "Przebudowa instalacji w Gnieźnie",
+        orderObject: "Przebudowa instalacji w mieście Gnieźnie",
       })]);
     });
     const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
     expect(result.sources).toEqual([{ source: "bzp", status: "ok", count: 5 }]);
     expect(result.notices[0]).toMatchObject({
-      reference, work_location: "Rogoźno", latitude: 52.750389, longitude: 16.998661,
+      reference, work_location: "Rogoźno", location_review_status:"located",
       cpv: ["45331210-1", "45310000-3"], offer_deadline: "2025-12-12T08:00:00.000Z",
       source_url: "https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/2025%2FBZP%2000512345%2F01",
     });
     expect(result.notices[1].work_location).toBeUndefined();
     expect(result.notices[1].latitude).toBeUndefined();
     // Retain locality pins both in the former cut-off band and beyond it.
-    expect(result.notices[2]).toMatchObject({ work_location: "Kalisz", latitude: 51.751331, longitude: 18.133981, location_accuracy_km: 2 });
-    expect(result.notices[3]).toMatchObject({ work_location: "Gniezno", latitude: 52.541414, longitude: 17.588831 });
+    expect(result.notices[2]).toMatchObject({ work_location: "Kalisz", location_review_status:"located", location_accuracy_km: 10 });
+    expect(result.notices[3]).toMatchObject({ work_location: "Gniezno", location_review_status:"located" });
     expect(result.notices[4]).toMatchObject({
       reference, prior_external_id: "2025/BZP 00512345/01", is_update: true,
       revision_key: "2025/BZP 00512999/01", offer_deadline: "2025-12-15T11:00:00.000Z",

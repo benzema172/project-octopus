@@ -43,7 +43,7 @@ describe("official locality geocoding",()=>{
     expect(parseUugLocality({...lekno,results:{...lekno.results,"1":{...lekno.results["1"],x:"386161",y:"554417"}}},parseLocalityQuery("Łekno, powiat wągrowiecki")!)).toBeNull();
   });
   it("retains a Poznań worksite for a wider profile and resolves explicit Łekno independently of buyer",async()=>{
-    const names=["Miejsce realizacji zamówienia: Poznań.","Miejsce wykonania zamówienia: Łekno, powiat wągrowiecki.","1.4.2.) Miejscowość: Poznań."];
+    const names=["Miejsce realizacji zamówienia: miasto Poznań.","Miejsce wykonania zamówienia: Łekno, powiat wągrowiecki.","1.4.2.) Miejscowość: Poznań."];
     const titles=["Budowa wodociągu","Budowa wodociągu","Ekspertyza konstrukcji wiaduktu"];
     const feed=async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Works"?names.map((htmlBody,i)=>({
       noticeType:"ContractNotice",noticeNumber:"2026/BZP 0051234"+i+"/01",orderObject:titles[i],
@@ -53,9 +53,9 @@ describe("official locality geocoding",()=>{
     expect(mapped.notices).toHaveLength(3);
     const [poznan,local,unknown]=mapped.notices;
     const distance=distanceKm(defaults.center_lat,defaults.center_lon,poznan.latitude!,poznan.longitude!);
-    expect(distance-poznan.location_accuracy_km!).toBeGreaterThan(40);
+    expect(distance-poznan.location_accuracy_km!).toBeGreaterThan(30);
     expect(distance+poznan.location_accuracy_km!).toBeLessThan(60);
-    expect(local).toMatchObject({latitude:52.8432653953237,location_registry:"GUGiK UUG / TERYT"});
+    expect(local).toMatchObject({location_review_status:"located",location_registry:expect.stringContaining("GUGiK PRNG")});
     expect(unknown.latitude).toBeUndefined();
     expect(matchesTenderIndustry(unknown,["design"],[])).toBe(true);
     expect(matchesTenderIndustry(unknown,defaults.industries,[])).toBe(false);

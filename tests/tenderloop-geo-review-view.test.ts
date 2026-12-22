@@ -1,0 +1,3 @@
+import {describe,expect,it} from "vitest";
+import {geoReviewCounts,geoReviewLabel} from "../components/company/tender-geo-review-view";
+describe("TenderLoop source review display",()=>{it("keeps multi-site and ambiguity visible, never treats them as located",()=>{expect(geoReviewCounts([{location_review_status:"multi_site"},{location_review_status:"multi_site"},{location_review_status:"ambiguous"},{}])).toEqual([["Wiele miejsc robót",2],["Niejednoznaczna miejscowość",1],["Do sprawdzenia",1]]);});it("renders unknown/new states conservatively",()=>expect(geoReviewLabel("bad")).toBe("Do sprawdzenia"));});
