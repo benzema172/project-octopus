@@ -1,0 +1,141 @@
+import { describe, expect, it, vi } from "vitest";
+import { fetchTenderFeeds } from "../lib/tenders/scanner";
+
+const now = new Date("2025-12-03T19:00:00Z");
+const reference = "ocds-148610-12345678-2222-3333-4444-123456789abc";
+const bzpRow = (overrides = {}) => ({
+  noticeType: "ContractNotice",
+  noticeNumber: "2025/BZP 00512345/01",
+  tenderId: reference,
+  objectId: "cursor1",
+  orderObject: "Przebudowa instalacji wentylacji w Rogoźnie, powiat obornicki",
+  organizationName: "Zamawiający z Poznania",
+  organizationCity: "Poznań",
+  publicationDate: "2025-12-03T09:30:01.1234567Z",
+  submittingOffersDate: "2025-12-12T08:00:00Z",
+  cpvCode: "45331210-1 (Wentylacja), 45310000-3 (Instalacje)",
+  ...overrides,
+});
+const typed = (stub: ReturnType<typeof vi.fn>) => stub as unknown as typeof fetch;
+
+describe("TenderLoop official scanner", () => {
+  it("normalizes BZP notices, links changes, applies Warsaw deadline offset, never borrows buyer city", async () => {
+    const fetchImpl = vi.fn(async (input: URL) => {
+      expect(input.origin + input.pathname).toBe("https://ezamowienia.gov.pl/mo-board/api/v1/notice");
+      expect(input.searchParams.get("PublicationDateFrom")).toBe("2025-12-02T07:00:00.000Z");
+      const update = input.searchParams.get("NoticeType") === "NoticeUpdateNotice";
+      return Response.json(update ? [bzpRow({
+        noticeType: "NoticeUpdateNotice",
+        noticeNumber: "2025/BZP 00512999/01",
+        orderObject: "Zmiana warunku",
+        cpvCode: "",
+        submittingOffersDate: null,
+        htmlBody: "<p>3.2.) Numer zmienianego ogłoszenia w BZP: 2025/BZP 00512345</p><p>3.3.) Identyfikator ostatniej wersji zmienianego ogłoszenia: 01</p><p>Termin składania ofert&nbsp; Przed zmianą: 2025-12-12 09:00 Po zmianie: 2025-12-15 12:00</p>",
+      })] : [bzpRow(), bzpRow({
+        noticeNumber: "2025/BZP 00512346/01",
+        orderObject: "Przebudowa instalacji dla urzędu w Wągrowcu",
+        organizationCity: "Wągrowiec",
+        htmlBody: "<p>1.4.2.) Miejscowość: Wągrowiec</p>",
+      }), bzpRow({
+        noticeNumber: "2025/BZP 00512347/01",
+        orderObject: "Modernizacja budynku w Kaliszu",
+      })]);
+    });
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
+    expect(result.sources).toEqual([{ source: "bzp", status: "ok", count: 3 }]);
+    expect(result.notices[0]).toMatchObject({
+      reference, work_location: "Rogoźno", latitude: 52.750389, longitude: 16.998661,
+      cpv: ["45331210-1", "45310000-3"], offer_deadline: "2025-12-12T08:00:00.000Z",
+      source_url: "https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/2025%2FBZP%2000512345%2F01",
+    });
+    expect(result.notices[1].work_location).toBeUndefined();
+    expect(result.notices[1].latitude).toBeUndefined();
+    expect(result.notices[2]).toMatchObject({
+      reference, prior_external_id: "2025/BZP 00512345/01", is_update: true,
+      revision_key: "2025/BZP 00512999/01", offer_deadline: "2025-12-15T11:00:00.000Z",
+    });
+  });
+  it("uses SearchAfter last ObjectId, handles duplicates and preserves partial results", async () => {
+    const page = Array.from({ length: 100 }, (_, i) => bzpRow({
+      noticeNumber: `2025/BZP ${String(51_000 + i).padStart(8, "0")}/01`,
+      objectId: `cursor-${i}`,
+    }));
+    const fetchImpl = vi.fn(async (input: URL, init: RequestInit) => {
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      if (input.searchParams.get("NoticeType") === "NoticeUpdateNotice") return Response.json({ error: "test" }, { status: 429 });
+      return Response.json(input.searchParams.has("SearchAfter") ? [page[0]] : page);
+    });
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
+    expect(fetchImpl.mock.calls[1][0].searchParams.get("SearchAfter")).toBe("cursor-99");
+    expect(result.notices).toHaveLength(100);
+    expect(result.sources[0]).toMatchObject({ status: "partial", message: expect.stringContaining("HTTP 429") });
+  });
+  it("joins localized TED performance and revision fields; never invents deadlines among lots", async () => {
+    const fetchImpl = vi.fn(async (input: string, init: RequestInit) => {
+      expect(input).toBe("https://api.ted.europa.eu/v3/notices/search");
+      expect(init.method).toBe("POST");
+      expect(init.redirect).toBe("error");
+      const payload = JSON.parse(String(init.body));
+      expect(payload.query).toContain("place-of-performance IN (POL)");
+      expect(payload.page).toBe(1);
+      return Response.json({ timedOut: false, totalNoticeCount: 1, notices: [{
+        "title-proc": { pol: "Roboty instalacyjne" },
+        "buyer-name": { pol: ["Zamawiający"] },
+        "publication-number": "793015-2025",
+        "publication-date": "2025-12-03+01:00",
+        "place-of-performance-city-proc": ["Chodzież"],
+        "place-of-performance-city-lot": ["Margonin"],
+        "deadline-receipt-tender-date-lot": ["2025-12-22+01:00", "2025-12-23+01:00"],
+        "deadline-receipt-tender-time-lot": ["12:00:00+01:00", "09:00:00+01:00"],
+        "change-notice-version-identifier": "721360-2025",
+        "procedure-identifier": "12345678-2222-3333-4444-123456789abc",
+        "main-classification-proc": ["45310000"],
+      }] });
+    });
+    const result = await fetchTenderFeeds({ now, sources: ["ted"], fetchImpl: typed(fetchImpl) });
+    expect(result.sources[0]).toMatchObject({ status: "ok" });
+    expect(result.notices[0]).toMatchObject({
+      work_location: "Chodzież, Margonin", is_update: true, prior_external_id: "721360-2025",
+      published_at: "2025-12-02T23:00:00.000Z",
+    });
+    expect(result.notices[0].latitude).toBeUndefined();
+    expect(result.notices[0].offer_deadline).toBeUndefined();
+  });
+  it("distinguishes official empty results from HTTP failures, repeated pages, and unsupported sources", async () => {
+    const mixed = await fetchTenderFeeds({ now, sources: ["TED", "bzp", "other"], fetchImpl: (async (input) =>
+      String(input).includes("api.ted") ? Response.json({}, { status: 503 }) : Response.json([])) as typeof fetch });
+    expect(mixed.sources).toEqual([
+      { source: "ted", status: "error", message: "HTTP 503", count: 0 },
+      { source: "bzp", status: "ok", count: 0 },
+      { source: "other", status: "error", message: "brak obsługi tego źródła", count: 0 },
+    ]);
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: (async () =>
+      Response.json(Array.from({ length: 100 }, () => bzpRow()))) as typeof fetch });
+    expect(result.sources[0]).toMatchObject({ status: "partial", message: expect.stringContaining("brak kolejnego kursora") });
+  });
+  it("retries the same read-only cursor only on transient failures and not on rate limits", async () => {
+    const fetchImpl = vi.fn(async (input: URL) => {
+      if (fetchImpl.mock.calls.length === 1) return Response.json({}, { status: 503 });
+      if (input.searchParams.get("OrderType") === "Services") return Response.json({}, { status: 429 });
+      return Response.json([]);
+    });
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(String(fetchImpl.mock.calls[0][0])).toBe(String(fetchImpl.mock.calls[1][0]));
+    expect(result.sources[0]).toMatchObject({ status: "partial", message: expect.stringContaining("HTTP 429") });
+  });
+  it("rejects a short TED final page with an inconsistent official total", async () => {
+    const result = await fetchTenderFeeds({ now, sources: ["ted"], fetchImpl: async () => Response.json({
+      notices: [], timedOut: false, totalNoticeCount: 1,
+    }) });
+    expect(result.sources[0]).toMatchObject({ status: "partial", message: expect.stringContaining("niespójna") });
+  });
+  it("preserves explicitly unknown work sites, even when a local city appears in the title", async () => {
+    const fetchImpl = vi.fn(async (input: URL) => Response.json(input.searchParams.get("NoticeType") === "ContractNotice"
+      ? [bzpRow({ orderObject: "Przebudowa instalacji w Wągrowcu", htmlBody: "<p>Miejsce realizacji zamówienia: Inna miejscowość.</p>" })]
+      : []));
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
+    expect(result.notices[0]).toMatchObject({ work_location: "Inna miejscowość" });
+    expect(result.notices[0].latitude).toBeUndefined();
+  });
+});
