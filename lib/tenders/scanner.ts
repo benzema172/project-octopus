@@ -6,6 +6,7 @@
  */
 import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
+import { isBzpProvince,REGIONAL_WINDOW_DAYS,type BzpProvince } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
   external_id: string;
@@ -31,7 +32,7 @@ export type TenderFeedNotice = {
 };
 type FeedStatus = { source: string; status: "ok" | "partial" | "error"; message?: string; count?: number };
 type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[]; geocoding?: Awaited<ReturnType<typeof enrichLocalities>> };
-type FeedOptions = { now?: Date; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number };
+type FeedOptions = { now?: Date; regionalProvince?: BzpProvince; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number };
 type JsonRecord = Record<string, unknown>;
 type BzpType = "ContractNotice" | "NoticeUpdateNotice";
 const BZP = "https://ezamowienia.gov.pl/mo-board/api/v1/notice";
@@ -49,6 +50,13 @@ const BZP_STREAMS = [
   { type: "ContractNotice", order: "Works", pages: 8 },
   { type: "ContractNotice", order: "Services", pages: 8 },
   { type: "NoticeUpdateNotice", order: undefined, pages: 10 },
+] as const;
+// Separate regional runs are capped at 14 requests plus 2 transient retries;
+// do not extend the nationwide daily source window or provider rate budget.
+const BZP_REGIONAL_STREAMS = [
+  {type:"ContractNotice",order:"Works",pages:4},
+  {type:"ContractNotice",order:"Services",pages:4},
+  {type:"NoticeUpdateNotice",order:undefined,pages:6},
 ] as const;
 const BZP_NUMBER = /^\d{4}\/BZP \d{8}\/\d{2}$/;
 const OCID = /^ocds-148610-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -355,11 +363,11 @@ function addMapped(state: Collector, raw: unknown[], map: (r: JsonRecord) => Ten
   if (malformed && !state.failures.includes("niepełne lub niepoprawne rekordy")) state.failures.push("niepełne lub niepoprawne rekordy");
 }
 
-async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch) {
+async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch, province?:BzpProvince) {
   const state = collect();
   const stop = AbortSignal.timeout(FEED_MS);
   const budget = { remaining: RETRY_BUDGET };
-  for (const { type, order, pages } of BZP_STREAMS) {
+  for (const { type, order, pages } of (province?BZP_REGIONAL_STREAMS:BZP_STREAMS)) {
     const streamStop = AbortSignal.any([stop, AbortSignal.timeout(BZP_STREAM_MS)]);
     try {
       const cursors = new Set<string>();
@@ -369,6 +377,7 @@ async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch) {
         url.search = new URLSearchParams({
           NoticeType: type,
           ...(order && { OrderType: order }),
+          ...(province && { OrganizationProvince:province }),
           PublicationDateFrom: from.toISOString(),
           PublicationDateTo: now.toISOString(),
           PageSize: String(PAGE_SIZE),
@@ -428,12 +437,14 @@ async function readTed(from: Date, now: Date, fetchImpl: typeof fetch) {
 
 export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedResult> {
   const now = options.now ?? new Date();
-  const from = new Date(now.getTime() - WINDOW_HOURS * 3600000);
+  const regional=options.regionalProvince;
+  if(regional!==undefined&&!isBzpProvince(regional))throw new Error("Nieprawidłowe województwo BZP");
+  const from = new Date(now.getTime() - (regional?REGIONAL_WINDOW_DAYS*24:WINDOW_HOURS) * 3600000);
   const fetchImpl = options.fetchImpl ?? fetch;
-  const requested = uniq((options.sources ?? ["bzp", "ted"]).map((x) => x.toLowerCase().trim()));
+  const requested = regional?["bzp"]:uniq((options.sources ?? ["bzp", "ted"]).map((x) => x.toLowerCase().trim()));
   const reads = await Promise.all(requested.map(async (source): Promise<{ rows: TenderFeedNotice[]; status: FeedStatus }> => {
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
-    const state = await (source === "bzp" ? readBzp(from, now, fetchImpl) : readTed(from, now, fetchImpl));
+    const state = await (source === "bzp" ? readBzp(from, now, fetchImpl,regional) : readTed(from, now, fetchImpl));
     const dedupe = new Map(state.notices.map((row) => [row.external_id, row]));
     const rows = [...dedupe.values()];
     return {

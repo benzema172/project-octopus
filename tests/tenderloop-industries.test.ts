@@ -66,11 +66,11 @@ describe("TenderLoop scan entrypoint", () => {
   function query(data: unknown = null) {
     const response = { data, error: null };
     const q = {
-      insert: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), in: vi.fn(), is:vi.fn(), order: vi.fn(), limit: vi.fn(),
+      insert: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), in: vi.fn(), is:vi.fn(), gte:vi.fn(), order: vi.fn(), limit: vi.fn(),
       single: vi.fn().mockResolvedValue(response), maybeSingle: vi.fn().mockResolvedValue(response),
       returns: vi.fn().mockResolvedValue(response), then: vi.fn().mockImplementation(resolve => resolve(response)),
     };
-    for (const step of [q.insert, q.update, q.select, q.eq, q.in, q.is, q.order, q.limit]) step.mockReturnValue(q);
+    for (const step of [q.insert, q.update, q.select, q.eq, q.in, q.is, q.gte, q.order, q.limit]) step.mockReturnValue(q);
     return q;
   }
 
@@ -143,6 +143,16 @@ describe("TenderLoop scan entrypoint", () => {
     expect(updateCase.update).toHaveBeenCalledWith(expect.objectContaining({ revision_key: "V2" }));
     expect(changeEvent.insert).toHaveBeenCalledWith(expect.objectContaining({ kind: "source_change", tender_id: tracked.id }));
     expect(apply).toHaveLength(0);
+  });
+  it("regional backfill keeps only verified future deadlines and applies linked extension",async()=>{
+    const original={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:null,status:"new",offer_deadline:"2026-12-21T09:00:00Z",published_at:"2026-12-10T09:00:00Z"};
+    const claim=query({id:"run"}),insert=query(original),update=query({id:"case"}),audit=query(),done=query();
+    const calls=[query([]),claim,query([]),query([]),query([]),insert,query(),query([]),query(),update,audit,done];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const n={source:"bzp",title:"Budowa garażu",buyer:"",reference:"R",source_url:"https://example.test/tender",published_at:original.published_at};
+    const result=await runTenderScan({workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
+    expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",created:1,filtered:2,updated:1}});
+    expect(claim.insert).toHaveBeenCalledWith(expect.objectContaining({run_key:"regional:PL30:2026-12-22"}));expect(update.update).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
   });
   it("defers nationwide unknowns and repairs only the existing new candidate with verified coordinates",async()=>{
     const existing={id:"case",external_id:"local",status:"new",latitude:null,longitude:null};

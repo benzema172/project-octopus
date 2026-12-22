@@ -11,6 +11,7 @@ import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM,
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
 import { isIndustry } from "@/lib/tenders/industries";
+import { isBzpProvince,BZP_PROVINCES } from "@/lib/tenders/bzp-regions";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
 
 export const runtime = "nodejs";
@@ -190,12 +191,15 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources,industries:row.industries,radius_km:row.radius_km});
       return reply({ok:true,settings});
     }
-    if(action==="scan"){
+    if(action==="scan"||action==="regionalScan"){
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>());
       if(!settings?.enabled)throw new InputError("Włącz i zapisz profil skanera przed uruchomieniem.");
-      const scan=await runTenderScan({workspaceId,settings,mode:"manual"});
-      const summary=object(scan.summary);const message=scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
-      return reply({ok:scan.status!=="error",scan:{...scan,message}});
+      const regional=action==="regionalScan";
+      const province=b.province;
+      if(regional&&(!settings.sources.includes("bzp")||!isBzpProvince(province)))throw new InputError("Włącz BZP i wybierz województwo zamawiającego.");
+      const scan=await runTenderScan({workspaceId,settings,mode:regional?"regional":"manual",...(regional&&isBzpProvince(province)&&{regionalProvince:province})});
+      const summary=object(scan.summary);const message=scan.status==="skipped"?"Skan pominięty: odczekaj 2 minuty od ostatniego skanu i nie uruchamiaj go w godzinie 20:00–20:59.":scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
+      return reply({ok:scan.status!=="error",scan:{...scan,message:regional&&isBzpProvince(province)?`Uzupełnienie BZP (14 dni, zamawiający: ${BZP_PROVINCES[province]}). ${message}`:message}});
     }
     if(action==="create"){
       const data=normalizePatch(b.tender);

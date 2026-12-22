@@ -75,6 +75,18 @@ describe("TenderLoop official scanner", () => {
       revision_key: "2025/BZP 00512999/01", offer_deadline: "2025-12-15T11:00:00.000Z",
     });
   });
+  it("backfills only the selected buyer province with a bounded 14-day BZP scope",async()=>{
+    const fetchImpl=vi.fn(async(input:URL)=>{
+      expect(input.searchParams.get("OrganizationProvince")).toBe("PL30");
+      expect(input.searchParams.get("PublicationDateFrom")).toBe(new Date(now.getTime()-14*86400000).toISOString());
+      expect(input.searchParams.get("PageSize")).toBe("100");
+      if(input.searchParams.get("NoticeType")==="NoticeUpdateNotice")expect(input.searchParams.has("OrderType")).toBe(false);
+      return Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({orderObject:"Modernizacja dla urzędu",organizationProvince:"PL30",organizationCity:"Wągrowiec",htmlBody:"<p>Miejscowość: Wągrowiec</p>"})]:[]);
+    });
+    const result=await fetchTenderFeeds({now,regionalProvince:"PL30",sources:["ted"],fetchImpl:typed(fetchImpl)});
+    expect(fetchImpl).toHaveBeenCalledTimes(3);expect(result.sources).toEqual([{source:"bzp",status:"ok",count:1}]);
+    expect(result.notices[0]).toMatchObject({region_hint:"PL30"});expect(result.notices[0].latitude).toBeUndefined();
+  });
   it("preserves normalized notices for workspace-specific custom keyword selection", async () => {
     const fetchImpl = vi.fn(async (input: URL) => Response.json(input.searchParams.get("OrderType") === "Services"
       ? [bzpRow({ orderObject: "Ochrona zabytków", cpvCode: "92522000-6", orderType: "Services" })] : []));
