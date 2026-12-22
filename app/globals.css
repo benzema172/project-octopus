@@ -222,6 +222,21 @@ body {
   pointer-events: none;
 }
 
+/* The original logo layer stays as a no-canvas fallback. The 3D canvas uses
+   the exact same board inset; the login form and hit targets are untouched. */
+.v27-living-logo {
+  position: absolute;
+  inset: var(--v27-board-pad);
+  width: calc(100% - var(--v27-board-pad) * 2);
+  height: calc(100% - var(--v27-board-pad) * 2);
+  z-index: 2;
+  pointer-events: none;
+  filter: drop-shadow(0 0 5px rgba(138, 43, 226, .28));
+}
+.v27-living-logo[data-ready="true"] + .v27-logo-layer {
+  display: none;
+}
+
 .v27-grid-shimmer {
   position: absolute;
   inset: var(--v27-board-pad);
