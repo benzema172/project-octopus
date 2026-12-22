@@ -4,6 +4,7 @@ import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } fr
 import { matchesTenderIndustry } from "./industries";
 import { fetchTenderFeeds,localityPriority } from "./scanner";
 import { isBzpProvince,type BzpProvince } from "./bzp-regions";
+import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
@@ -47,13 +48,14 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   }
   if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
   const runId = claim.data.id as string;
-  let created=0, updated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
+  let created=0, updated=0, valueUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   let geocoding:Feeds["geocoding"];
   let status:"ok"|"partial"|"error"="error";
   try {
     const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
+    try{valueUpdated=await enrichStoredTenderValues(db,workspaceId,feeds.notices,now);}catch{failed++;}
     const validLink=(u?:string)=>u?externalLink(u):null;
     const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
       (Date.parse(a.published_at ?? "") || 0)-(Date.parse(b.published_at ?? "") || 0));
@@ -164,7 +166,8 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(cross.error) throw cross.error;
           if(cross.data?.length){duplicate++;continue;}
         }
-        const insert=await db.from("tender_cases").insert({workspace_id:workspaceId,title:n.title.trim().slice(0,350),
+        const officialValue=noticeValuePatch(n,now);
+        const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
           latitude:complete?latitude:null,longitude:complete?longitude:null,location_accuracy_km:accuracy,distance_km:acceptedDistance,offer_deadline:due,published_at:asDate(n.published_at),
@@ -172,7 +175,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(insert.error?.code==="23505"){duplicate++;continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(mode==="regional"&&{discovery:"regional",province})});
+          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",province})});
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
         created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
@@ -181,7 +184,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, ...(province&&mode==="regional"&&{province}), day:warsawSlot(now).date};
+  const summary={created,updated,valueUpdated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, ...(province&&mode==="regional"&&{province}), day:warsawSlot(now).date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

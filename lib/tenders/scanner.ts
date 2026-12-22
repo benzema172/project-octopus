@@ -6,6 +6,7 @@
  */
 import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
+import { tedProcedureEstimate } from "./ted-value";
 import { isBzpProvince,REGIONAL_WINDOW_DAYS,type BzpProvince } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
@@ -23,6 +24,7 @@ export type TenderFeedNotice = {
   locality_query?: string;
   /** Buyer province may only prioritize review; never confirms worksite. */
   region_hint?: string;
+  official_value_pln?:number;
   offer_deadline?: string;
   published_at?: string;
   cpv?: string[];
@@ -276,6 +278,7 @@ const TED_FIELDS = [
   "procedure-identifier", "change-notice-version-identifier", "main-classification-proc",
   "additional-classification-proc", "main-classification-lot", "place-of-performance-city-proc",
   "place-of-performance-city-lot", "deadline-receipt-tender-date-lot", "deadline-receipt-tender-time-lot",
+  "estimated-value-proc", "estimated-value-cur-proc",
 ];
 const TZ_DATE = /^(\d{4}-\d{2}-\d{2})(?:[+-]\d{2}:\d{2}|Z)?$/;
 const TED_NUMBER = /^\d{1,9}-\d{4}$/;
@@ -287,6 +290,7 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   const prior = str(raw["change-notice-version-identifier"]);
   if (!TED_NUMBER.test(external_id) || !title || !pub) return undefined;
   const is_update = Boolean(prior) || str(raw["form-type"]) === "change";
+  const officialValue=is_update?null:tedProcedureEstimate(raw);
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
   // Scope matching belongs to the individual workspace, not a shared feed.
   const geo = location(title, uniq([...arr(raw["place-of-performance-city-proc"]), ...arr(raw["place-of-performance-city-lot"])]));
@@ -300,6 +304,7 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   return {
     source: "ted",
     external_id,
+    ...(officialValue!==null&&{official_value_pln:officialValue}),
     reference: UUID.test(procedure) ? procedure : (TED_NUMBER.test(prior) ? prior : external_id),
     title,
     buyer: localized(raw["buyer-name"]),
