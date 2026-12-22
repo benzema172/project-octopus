@@ -5,10 +5,11 @@ import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
 import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
-import { validateEstimate } from "@/lib/tenders/estimates";
+import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
 import { canTransitionTender, defaults, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
+import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
 import { isIndustry } from "@/lib/tenders/industries";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
 
@@ -118,6 +119,11 @@ export async function GET(request:Request){
         const map=new Map(titles.map(x=>[x.id,x.title]));
         return reply({rates:rates.filter(x=>map.has(x.tenderId)).map(x=>({...x,tenderTitle:map.get(x.tenderId)})),limit:RATE_HISTORY_LIMIT});
       }
+      if(format==="market-comparison"){
+        const kinds=["hypothetical_price_frozen","market_opening_logged","market_award_logged"] as const;
+        const records=await Promise.all(kinds.map(kind=>db.from("tender_events").select("id,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle()));
+        return reply({benchmark:checked(records[0]),opening:checked(records[1]),award:checked(records[2])});
+      }
       if(format==="estimate"||format==="xlsx"){
         const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)
           .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(2))??[];
@@ -162,7 +168,7 @@ export async function POST(request:Request){
     catch(e){if(e instanceof InputError)throw e;throw new InputError("Nieprawidłowy JSON.");}
     const workspaceId=uuid(b.workspaceId,"firma");
     const action=trim(b.action,35);
-    const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
+    const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
     const user=await auth(request,workspaceId,approvalAction?"approve":action==="settings"?"admin":"write");
     const db=createServiceSupabaseClient();
     if(action==="settings"){
@@ -198,10 +204,49 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="freezeHypotheticalPrice"){
+      if(!["detailed","priced"].includes(tender.status as string))throw new InputError("Cena hipotetyczna wymaga dopuszczonej analizy szczegółowej.",409);
+      if(!tender.offer_deadline||Date.parse(tender.offer_deadline)<=Date.now())throw new InputError("Wzorzec ceny zapisuj tylko przed potwierdzonym terminem ofert.",409);
+      const x=object(b.benchmark),revision=num(x.revision,1,1000000,"rewizja");
+      if(!Number.isSafeInteger(revision))throw new InputError("Nieprawidłowa rewizja kosztorysu.");
+      const [revisionResult,outcomes]=await Promise.all([
+        db.from("tender_estimate_revisions").select("snapshot,revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle(),
+        db.from("tender_events").select("id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).in("kind",["market_opening_logged","market_award_logged"]).limit(1),
+      ]);
+      if((checked(outcomes)??[]).length)throw new InputError("Zarejestrowano już wynik. Nie można ustalać ceny odniesienia po poznaniu ofert.",409);
+      const current=checked(revisionResult);
+      if(!current||current.revision!==revision)throw new InputError("Odśwież najnowszą wersję kosztorysu.",409);
+      const cost=calculateEstimates(current.snapshot).variants.full.directCost;
+      const benchmark=makeHypotheticalPrice({directCost:cost,overhead:num(x.overhead,0,100,"narzut"),profit:num(x.profit,0,100,"zysk"),vatRate:num(x.vatRate,0,100,"VAT"),source:"Wariant FULL · rewizja "+revision,estimateRevision:revision});
+      if(!benchmark)throw new InputError("Niekompletny kosztorys FULL lub błędna kwota / procent.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"hypothetical_price_frozen",{...benchmark,offer_deadline:tender.offer_deadline,not_submitted:true});
+      return reply({ok:true,message:"Zapisano niezmienną cenę hipotetyczną. Nie złożono oferty."},201);
+    }
+    if(action==="logMarketOpening"||action==="logMarketAward"){
+      // Recording published outcomes is never a submission or an external action.
+      const x=object(b.observation),sourceUrl=url(x.sourceUrl),publishedAt=timestamp(x.publishedAt);
+      if(!sourceUrl||!publishedAt||Date.parse(publishedAt)>Date.now())throw new InputError("Podaj adres źródła i faktyczną datę publikacji.");
+      if(action==="logMarketOpening"){
+        if(!tender.offer_deadline||Date.parse(publishedAt)<Date.parse(tender.offer_deadline))throw new InputError("Informacja z otwarcia musi być po terminie ofert.");
+        if(!Array.isArray(x.offers)||x.offers.length>100)throw new InputError("Maksymalnie 100 ofert.");
+        const budget=x.budgetGross===null?null:money(x.budgetGross);
+        if(x.budgetGross!==null&&budget===null)throw new InputError("Podaj budżet brutto lub pozostaw nieznany.");
+        const offers:MarketOffer[]=x.offers.map(value=>{const row=object(value),price=money(row.gross);if(price===null||price<=0)throw new InputError("Cena brutto musi być dodatnia i mieć maksymalnie dwa miejsca po przecinku.");return {bidder:requiredText(row.bidder,250,"Wykonawca"),gross:price/100};});
+        await insertEvent(db,workspaceId,tenderId,user.id,"market_opening_logged",{sourceUrl,publishedAt,budgetGross:budget===null?null:budget/100,offers});
+      }else{
+        if(x.outcome!=="selected"&&x.outcome!=="cancelled")throw new InputError("Wybierz wynik postępowania.");
+        if(x.outcome==="selected"){
+          if(!tender.offer_deadline||Date.parse(publishedAt)<Date.parse(tender.offer_deadline))throw new InputError("Wybór oferty musi być po terminie składania.");
+          const price=money(x.gross);if(price===null||price<=0)throw new InputError("Podaj dodatnią cenę zwycięską brutto.");
+          await insertEvent(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,bidder:requiredText(x.bidder,250,"Wykonawca"),gross:price/100,note:trim(x.note,3000)});
+        }else await insertEvent(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,note:requiredText(x.note,3000,"Uzasadnienie unieważnienia")});
+      }
+      return reply({ok:true,message:"Zapisano nową obserwację rynku; cena odniesienia bez zmian."},201);
+    }
     if(action==="saveEstimate"){
       if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Wycena wymaga zatwierdzenia analizy szczegółowej.",409);
       const data=object(b.estimate);

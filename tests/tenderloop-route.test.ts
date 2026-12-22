@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
   from: vi.fn(),
 }));
 
+vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: mock.user }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: mock.access }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: mock.membership }));

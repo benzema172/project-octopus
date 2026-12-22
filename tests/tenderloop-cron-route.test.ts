@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ env: vi.fn(), service: vi.fn(), fetchFeeds: vi.fn(), scan: vi.fn() }));
@@ -5,11 +6,12 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/tenders/cron", () => import("../lib/tenders/cron"));
 vi.mock("@/lib/env", () => ({ getOptionalEnv: mock.env }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: mock.service }));
-vi.mock("@/lib/tenders/scanner", () => ({ fetchTenderFeeds: mock.fetchFeeds }));
-vi.mock("@/lib/tenders/run-scan", () => ({ runTenderScan: mock.scan }));
+vi.mock("../lib/tenders/scanner", () => ({ fetchTenderFeeds: mock.fetchFeeds }));
+vi.mock("../lib/tenders/run-scan", () => ({ runTenderScan: mock.scan, isTenderRelevant: vi.fn(() => true) }));
 
 import { GET as summer } from "../app/api/cron/tenderloop-summer/route";
 import { GET as winter } from "../app/api/cron/tenderloop-winter/route";
+import { POST as scheduled } from "../app/api/cron/tenderloop-scheduled/route";
 
 describe("TenderLoop production cron entry points", () => {
   afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
@@ -22,6 +24,31 @@ describe("TenderLoop production cron entry points", () => {
     expect((await handler(new Request("https://tender.test/cron",{headers:{authorization:"Bearer synthetic-secret"}}))).status).toBe(401);
     expect(mock.service).not.toHaveBeenCalled();
     expect(mock.fetchFeeds).not.toHaveBeenCalled();
+  });
+  it("uses only its own credential, permits a same-day catch-up, and shares the feed lazily", async () => {
+    vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T21:15:00Z"));
+    mock.env.mockImplementation((key:string)=>key==="TENDERLOOP_CRON_SECRET"?"dedicated-secret":"global-secret");
+    const request=(secret:string,age=0)=>{
+      const issued=Math.floor(Date.now()/1000)-age;
+      const mac=createHmac("sha256",secret).update(`tenderloop:daily:v1:${issued}`).digest("hex");
+      return new Request("https://tender.test/api/cron/tenderloop-scheduled",{method:"POST",headers:{authorization:`TenderLoop v1:${issued}:${mac}`}});
+    };
+    expect((await scheduled(request("global-secret"))).status).toBe(401);
+    expect((await scheduled(request("dedicated-secret",301))).status).toBe(401);
+    expect((await scheduled(request("dedicated-secret",-31))).status).toBe(401);
+    const settings=[{workspace_id:"w1",sources:["bzp"],keywords:[]},{workspace_id:"w2",sources:["ted"],keywords:[]}];
+    const query={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),order:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),returns:vi.fn().mockResolvedValue({data:settings,error:null})};
+    mock.service.mockReturnValue({from:vi.fn().mockReturnValue(query)});
+    mock.fetchFeeds.mockResolvedValue({notices:[{source:"bzp"},{source:"ted"}],sources:[{source:"bzp",status:"ok"},{source:"ted",status:"ok"}]});
+    mock.scan.mockImplementation(async ({loadFeeds,settings}: {loadFeeds:()=>Promise<{notices:{source:string}[]}>;settings:{sources:string[]}})=>{
+      const feed=await loadFeeds();expect(feed.notices.map(n=>n.source)).toEqual(settings.sources);return {status:"ok"};
+    });
+    const response=await scheduled(request("dedicated-secret"));
+    expect(response.status).toBe(200);const result=await response.json();expect(result).toMatchObject({ok:true,workspaces:2,day:"2026-12-22"});expect(result).not.toHaveProperty("results");
+    expect(mock.fetchFeeds).toHaveBeenCalledTimes(1);expect(mock.scan).toHaveBeenCalledTimes(2);
+    mock.fetchFeeds.mockClear();mock.scan.mockResolvedValue({status:"running",deduplicated:true});
+    const duplicate=await scheduled(request("dedicated-secret"));
+    expect(duplicate.status).toBe(207);expect(mock.fetchFeeds).not.toHaveBeenCalled();
   });
   it("skips a valid invocation outside the Warsaw hour without touching the service", async () => {
     vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T18:45:00Z"));

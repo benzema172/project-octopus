@@ -6,6 +6,7 @@ import { GET, POST } from "../app/api/company/tenders/route";
 import { calculateEstimates } from "../lib/tenders/estimates";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
+vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: async () => ({ id: "30000000-0000-4000-8000-000000000001" }) }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: async () => "owner" }));
@@ -86,7 +87,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222200000_tenderloop_market_comparison.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);
@@ -117,6 +118,12 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const first = { rows, labor_rate: 30, overhead: 0, profit: 0, revision: 0,scope_checks:{sanitary_test:{state:"included",note:"Syntetyczna próba rozliczona w D1",row_ids:["D1"]}} };
     const saved = await post("saveEstimate", { estimate: first }, 201);
     expect(saved.revision).toBe(1);
+    await post("freezeHypotheticalPrice",{benchmark:{revision:1,overhead:0,profit:20,vatRate:23}},409);
+    await post("update",{patch:{offer_deadline:new Date(Date.now()+3600000).toISOString()}},200);
+    await post("freezeHypotheticalPrice",{benchmark:{revision:1,overhead:0,profit:20,vatRate:23}},201);
+    await post("freezeHypotheticalPrice",{benchmark:{revision:1,overhead:0,profit:30,vatRate:23}},409);
+    const frozen=(await (await get("market-comparison")).json()).benchmark;
+    expect(frozen.detail).toMatchObject({directCost:1890,net:2268,gross:2789.64,not_submitted:true,estimateRevision:1});
     const question = await post("saveQuestion", { question: { title: "Długość sieci", body: "Prosimy potwierdzić długość sieci." } }, 201);
     const questionId = question.question.id;
     const approved = await post("approveQuestion", { questionId, version: 1 }, 200);
@@ -146,6 +153,14 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect(cost.previousEstimate.revision).toBe(1);
     expect(calculateEstimates(cost.estimates).variants.full.directCost).toBe(2280);
     expect(calculateEstimates(cost.previousEstimate).variants.full.directCost).toBe(1890);
+    await post("update",{patch:{offer_deadline:new Date(Date.now()-3600000).toISOString()}},200);
+    const publishedAt=new Date(Date.now()-60000).toISOString();
+    await post("logMarketOpening",{observation:{sourceUrl:"https://example.test/actual",publishedAt,budgetGross:3000,offers:[{bidder:"Test A",gross:2000},{bidder:"Test B",gross:3000}]}},201);
+    await post("logMarketAward",{observation:{sourceUrl:"https://example.test/award",publishedAt,outcome:"selected",bidder:"Test B",gross:3000}},201);
+    const market=await (await get("market-comparison")).json();
+    expect(market.benchmark).toEqual(frozen);
+    expect(market.opening.detail.offers).toHaveLength(2);
+    expect(market.award.detail).toMatchObject({bidder:"Test B",gross:3000});
     const response = await get("xlsx");
     expect(response.status).toBe(200);
     const book = read(await response.arrayBuffer(), { type: "array" });
