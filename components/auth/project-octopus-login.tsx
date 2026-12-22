@@ -23,6 +23,7 @@ export function ProjectOctopusLogin({ configReady }: ProjectOctopusLoginProps) {
   const router = useRouter();
   const loginInputRef = useRef<HTMLInputElement>(null);
   const activeDrag = useRef<ActiveDrag | null>(null);
+  const handleRefs = useRef(new Map<string, HTMLButtonElement>());
   const hideTimer = useRef<number | null>(null);
   const focusTimer = useRef<number | null>(null);
   const logo = useMemo(() => buildLogo(), []);
@@ -222,7 +223,7 @@ export function ProjectOctopusLogin({ configReady }: ProjectOctopusLoginProps) {
 
           <div className="v27-grid-layer" aria-hidden="true" />
 
-          <OctopusLivingLogo points={logo.points} drag={drag} paused={paused} />
+          <OctopusLivingLogo points={logo.points} handles={logo.handles} handleRefs={handleRefs} drag={drag} paused={paused} />
           <div className="v27-logo-layer" aria-hidden="true">
             {logo.points.map((point) => {
               const isDragged = point.tentacleId && drag?.tentacleId === point.tentacleId;
@@ -260,6 +261,7 @@ export function ProjectOctopusLogin({ configReady }: ProjectOctopusLoginProps) {
             {logo.handles.map((handle) => (
               <button
                 key={handle.id}
+                ref={(button) => { if (button) handleRefs.current.set(handle.id, button); else handleRefs.current.delete(handle.id); }}
                 type="button"
                 className="v27-tentacle-handle"
                 aria-label={handle.id === "upper-left" ? "Otwórz logowanie" : `Pociągnij mackę ${handle.id.replaceAll("-", " ")}, aby otworzyć logowanie`}

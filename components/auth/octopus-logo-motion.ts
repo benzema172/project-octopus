@@ -63,3 +63,11 @@ export function projectVertex(vertex:Vertex,camera:Camera):Projected {
 export function shadeHex(rgb:readonly number[],factor:number):string {
   return `rgb(${rgb.map(value=>Math.round(clamp(value*factor,0,255))).join(",")})`;
 }
+
+export function projectedHandle(handle:{id:string;x:number;y:number},point:MotionPoint,seconds:number,drag:LogoDrag,width:number,height:number,reducedMotion=false) {
+  const p=voxelPosition(point,seconds,drag,width/logoGrid.cols,height/logoGrid.rows,reducedMotion);
+  const projected=projectVertex([p.x-(logoGrid.cols-1)/2,p.y-(logoGrid.rows-1)/2,p.z],voxelCamera(seconds,reducedMotion));
+  // Retain original positions on a malformed model rather than moving controls off-board.
+  const left=width/2+projected.x*width/logoGrid.cols,top=height/2+projected.y*height/logoGrid.rows;
+  return {left:Number.isFinite(left)?clamp(left/width*100,1,99):(handle.x+.5)/logoGrid.cols*100,top:Number.isFinite(top)?clamp(top/height*100,1,99):(handle.y+.5)/logoGrid.rows*100};
+}
