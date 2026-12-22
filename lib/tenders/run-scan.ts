@@ -2,6 +2,7 @@ import "server-only";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
+import { parseWorksiteSet,worksiteRanges,worksiteSetImproves } from "./worksite-set";
 import { enrichLocalities,validAddressQuery } from "./geocode";
 import { addressKey } from "./worksite-address";
 import { fetchTenderFeeds,localityPriority } from "./scanner";
@@ -61,6 +62,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
     runId=claim.data.id as string;
   }
+  let multiComplete=0,multiPartial=0,multiMixed=0,multiEnriched=0;
   let created=0, updated=0, valueUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   let geocoding:Feeds["geocoding"];
@@ -100,10 +102,10 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     }
     // Existing unlocated NEW cases can be promoted when a later official feed
     // resolves their worksite. Query only exact source IDs with coordinates.
-    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null;location_accuracy_km?:number|null;work_location?:string|null;location_review_address?:unknown;location_review_reason?:string|null;location_review_next_at?:string|null}>();
-    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&(n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.source))]){
-      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&(n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.external_id.trim().slice(0,200)))];
-      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_accuracy_km,work_location,location_review_attempts,location_review_source,location_review_address,location_review_reason,location_review_next_at").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
+    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null;location_accuracy_km?:number|null;work_location?:string|null;location_review_address?:unknown;location_review_reason?:string|null;location_review_next_at?:string|null;worksite_set?:unknown}>();
+    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.source))]){
+      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.external_id.trim().slice(0,200)))];
+      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_accuracy_km,work_location,location_review_attempts,location_review_source,location_review_address,location_review_reason,location_review_next_at,worksite_set").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
     }
     // Resolve address candidates after checking persisted exact points and
     // cooldowns. Shared public feeds remain unmodified between workspaces.
@@ -183,7 +185,10 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const range = complete?distanceKm(settings.center_lat,settings.center_lon,latitude,longitude):null;
         const accuracy = complete && typeof n.location_accuracy_km==="number" &&
           Number.isFinite(n.location_accuracy_km) && n.location_accuracy_km>=0 ? n.location_accuracy_km : null;
-        const locationState=tenderScanDistance(range,settings.radius_km,accuracy);
+        const siteSet=worksiteRanges(n.worksite_set,settings),siteRange=siteSet.worksite_range;
+        const hasMulti=Boolean(siteSet.worksite_set);
+        const pointLocal=siteSet.worksite_point_ranges.some(p=>p.range==="inside"||p.range==="borderline");
+        const locationState=hasMulti?siteRange==="all_inside"?"inside":siteRange==="all_outside"?"outside":siteRange==="borderline"?"borderline":"unknown":tenderScanDistance(range,settings.radius_km,accuracy);
         const acceptedDistance=locationState==="inside"?range:null;
         const old=existingGeo.get(`${source}:${ext}`);
         if(old){
@@ -192,6 +197,20 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           const upgraded=previousPoint&&(old.location_accuracy_km??0)>0.1&&accuracy===0.1;
           const sameAddress=validAddressQuery(old.location_review_address)&&validAddressQuery(n.address_query)&&addressKey(old.location_review_address)===addressKey(n.address_query);
           const dueReview=!old.location_review_next_at||Date.parse(old.location_review_next_at)<=now.valueOf();
+          if(old.status==="new"&&old.updated_at&&!manual&&hasMulti&&worksiteSetImproves(old.worksite_set,n.worksite_set)&&(!previousPoint||((old.location_accuracy_km??0)>0.1&&Boolean(siteSet.worksite_set?.points.length)&&(siteSet.worksite_set?.completeness==="complete"||n.location_review_source==="opisy poszczególnych części BZP"||n.location_review_source==="miejsce wskazane w ogłoszeniu")))){
+            // Replace an earlier approximate single point only when the
+            // original official notice independently enumerates multiple
+            // actual sites. Never touch a manual/precise point or case stage.
+            const multiEvidence={...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined};
+            const update=db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,...reviewPatch(multiEvidence,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at);
+            const change=await (previousPoint?update.eq("latitude",old.latitude).eq("longitude",old.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();
+            if(change.error)throw change.error;
+            if(change.data){multiEnriched++;await event(db,workspaceId,old.id,"location_enriched",{source_url:sourceUrl,origin:"multiple_worksites",worksite_range:siteRange,worksite_set:siteSet.worksite_set});}
+            duplicate++;continue;
+          }
+          // Do not degrade a previously verified set to one apparent locality
+          // when a later incomplete source repeats only a portion of the scope.
+          if(parseWorksiteSet(old.worksite_set)){duplicate++;continue;}
           if(old.status==="new"&&old.updated_at&&!manual&&complete&&accuracy!==null&&(!previousPoint||upgraded)){
             const update=db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude,longitude,location_accuracy_km:accuracy,distance_km:acceptedDistance,...reviewPatch(n,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at);
             const change=await (previousPoint?update.eq("latitude",old.latitude).eq("longitude",old.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();
@@ -209,7 +228,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         // Do not turn a nationwide unresolved notice into a local opportunity.
         // Only a candidate with a plausible locality hint can join review.
         // The dashboard separates these from verified in-radius results.
-        if(locationState==="unknown"&&((!n.address_query&&!n.locality_query&&n.location_review_status!=="multi_site"&&n.location_review_status!=="area")||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
+        if(locationState==="unknown"&&!pointLocal&&((!n.address_query&&!n.locality_query&&n.location_review_status!=="multi_site"&&n.location_review_status!=="area")||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
         const ref=n.reference?.trim().slice(0,200) || null;
         if(ref&&n.buyer){
           const cross=await db.from("tender_cases").select("id").eq("workspace_id",workspaceId).eq("reference",ref)
@@ -221,16 +240,16 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
-          latitude:complete?latitude:null,longitude:complete?longitude:null,location_accuracy_km:accuracy,distance_km:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),
-          status:"new",...reviewPatch(n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
+          latitude:!hasMulti&&complete?latitude:null,longitude:!hasMulti&&complete?longitude:null,location_accuracy_km:hasMulti?null:accuracy,distance_km:hasMulti?null:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),
+          status:"new",...reviewPatch(hasMulti?{...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined}:n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
         if(insert.error?.code==="23505"){duplicate++;continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
+          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
         if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
+        created++; if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
     }
     // Resolve older, previously unlocated records from this same workspace;
@@ -242,7 +261,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,valueUpdated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={created,updated,valueUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

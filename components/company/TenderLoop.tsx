@@ -15,14 +15,14 @@ import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
-import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesPhase} from "./tender-loop-view";
+import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesPhase, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, type WorksiteFields} from "./tender-loop-view";
 type Tender = {
   id: string; title: string; reference?: string | null; buyer?: string | null; work_location?: string | null;
   latitude?: number | null; longitude?: number | null; distance_km?: number | null; location_accuracy_km?: number | null; source?: string | null;
   source_url?: string | null; procedure_url?: string | null; status: Phase; offer_deadline?: string | null;
   questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
   notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
-} & TenderValue & GeoReviewFields;
+} & TenderValue & GeoReviewFields & WorksiteFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
 type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
 type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
@@ -362,6 +362,18 @@ function OfferReviewPanel({detail,busy,canApprove,mutate}:{detail:Detail;busy:bo
   </details>;
 }
 
+function WorksiteDetails({tender,profile}:{tender:Tender;profile:Settings}){
+  const summary=worksiteSummary(tender);
+  if(!summary)return null;
+  const sites=tenderMapSites(tender);
+  return <section className={styles.reviewCard} aria-label="Miejsca realizacji postępowania">
+    <div className={styles.toolbar}><h3>Miejsca robót ({summary.known}{summary.expected!=null?`/${summary.expected}`:""})</h3><span className={styles.worksiteBadge} data-complete={summary.complete}>{summary.complete?"Pełny zestaw":"Niepełny zestaw"}</span></div>
+    <p className={styles.muted}>{currentLocation(tender,profile).label}. Każde miejsce ma własny punkt; nie uśredniamy współrzędnych.</p>
+    {sites.map(site=>{const range=pointLocation(site,profile);return <div className={styles.worksiteRow} data-location={range.bucket} key={site.key}><div><b>{site.label}</b><small>{range.label}</small></div><div><small>{site.registry??"Rejestr nieustalony"}{site.source?` · ${site.source}`:""}</small><small>Dokładność ±{site.location_accuracy_km} km</small></div></div>})}
+    {summary.unresolved.length>0&&<div className={styles.notice}><b>Do ustalenia ({summary.unresolved.length})</b><ul>{summary.unresolved.map((label,i)=><li key={i}>{label}</li>)}</ul></div>}
+    {!summary.complete&&<p className={styles.muted}>Nie można zakwalifikować całego postępowania jako wewnątrz lub poza promieniem, dopóki zestaw nie będzie kompletny.</p>}
+  </section>;
+}
 function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profile:Settings;busy:boolean;mutate:Mutate}) {
   const [formError,setFormError]=useState("");
   const location=currentLocation(tender,profile);
@@ -410,7 +422,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
   return <div className={styles.stack}>
     <section className={`${styles.panel} ${workspaceStyles.detailSummary}`} aria-label="Wybrane postępowanie">
       <div className={styles.toolbar}><h2>{tender.title}</h2><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status] ?? tender.status}</span></div>
-      <div className={workspaceStyles.detailContext}><span>{tender.reference || "Brak numeru"}</span><span>{tender.work_location || "Nieustalone miejsce robót"}</span><span>Oferty: {displayDate(tender.offer_deadline)}</span><span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span></div>
+      <div className={workspaceStyles.detailContext}><span>{tender.reference || "Brak numeru"}</span><span>{tender.worksite_set?currentLocation(tender,profile).label:tender.work_location||"Nieustalone miejsce robót"}</span><span>Oferty: {displayDate(tender.offer_deadline)}</span><span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span></div>
       <div className={styles.actions}>
         {sourceLink(tender.source_url, "Ogłoszenie źródłowe")}
         {sourceLink(tender.procedure_url, "Otwórz platformę postępowania")}
@@ -424,13 +436,14 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
         <Fact title="Numer referencyjny">{tender.reference}</Fact><Fact title="Zamawiający">{tender.buyer}</Fact>
-        <Fact title="Miejsce robót">{tender.work_location}</Fact><Fact title="Odległość od środka profilu">{currentLocation(tender,profile).label}</Fact>
+        <Fact title="Miejsce robót">{tender.worksite_set?tenderMapSites(tender).map(site=>site.label).join(" · "):tender.work_location}</Fact><Fact title="Odległość od środka profilu">{currentLocation(tender,profile).label}</Fact>
         <Fact title="Źródło">{tender.source}</Fact><Fact title="Wadium">{tender.wadium != null ? new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN" }).format(Number(tender.wadium)) : null}</Fact>
         <Fact title="Termin ofert · czas polski">{displayDate(tender.offer_deadline)} <span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span></Fact>
         <Fact title="Termin pytań · czas polski">{displayDate(tender.questions_deadline)}</Fact>
         <Fact title="Wizja lokalna · czas polski">{displayDate(tender.site_visit_at)}</Fact>
         <Fact title="Ostatnia aktualizacja rekordu">{displayDate(tender.updated_at)}</Fact>
       </dl>
+      <WorksiteDetails tender={tender} profile={profile}/>
       {tender.notes && <p className={styles.body}>{tender.notes}</p>}
       <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
       <p className={styles.phase}>Nowe → Bierz 1 (analiza formalna) → Bierz 2 (analiza szczegółowa) → wycena. Obserwacja nie wydaje zgody na analizę.</p>
@@ -443,7 +456,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       </div>}
       <GeoReviewHint tender={tender}/>
       {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
-      {canWrite&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
+      {canWrite&&!tender.worksite_set&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
       <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,value},"Zapisano wartość.")}/>
       {canWrite && <details><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
@@ -492,8 +505,8 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
-    <small>{[tender.reference,tender.work_location].filter(Boolean).join(" · ")||"Brak numeru lub miejsca robót"}</small>
-    <small>{currentLocation(tender,profile).label}</small><GeoReviewHint tender={tender}/>
+    <small>{[tender.reference,tender.worksite_set?null:tender.work_location].filter(Boolean).join(" · ")||(tender.worksite_set?"Brak numeru":"Brak numeru lub miejsca robót")}</small>
+    <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
@@ -552,6 +565,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const [locationFilter, setLocationFilter] = useState<LocationFilter>("all");
   const [mapPhase,setMapPhase]=useState("active");
   const [mapLocation,setMapLocation]=useState<LocationFilter>("inside");
+  const [mapSyncLocation,setMapSyncLocation]=useState(false);
   const [previewRadius,setPreviewRadius]=useState<number|null>(null);
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -615,13 +629,14 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const effectiveProfile={...profile,radius_km:previewRadius??Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(Number(profile.radius_km))))};
   const radiusChanged=effectiveProfile.radius_km!==Number(profile.radius_km);
   const tenderRows=index?.tenders??[];
-  const filtered = useMemo(() => (index?.tenders ?? []).filter(tender=>matchesPhase(tender.status,filter)&&(!phrase.trim()||[tender.title,tender.reference,tender.buyer,tender.work_location].join(" ").toLocaleLowerCase("pl-PL").includes(phrase.trim().toLocaleLowerCase("pl-PL")))),[index,filter,phrase]);
+  const filtered = useMemo(() => (index?.tenders ?? []).filter(tender=>matchesPhase(tender.status,filter)&&(!phrase.trim()||[tender.title,tender.reference,tender.buyer,tender.work_location,...(tender.worksite_set?.points??[]).map(site=>site.label),...(tender.worksite_set?.unresolved??[])].join(" ").toLocaleLowerCase("pl-PL").includes(phrase.trim().toLocaleLowerCase("pl-PL")))),[index,filter,phrase]);
   const mapTenders=tenderRows.filter(tender=>matchesPhase(tender.status,mapPhase));
-  const countLocations=(rows:Tender[])=>{const counts={inside:0,borderline:0,unknown:0,outside:0};for(const tender of rows)counts[currentLocation(tender,effectiveProfile).bucket]++;return counts;};
+  const countLocations=(rows:Tender[])=>{const counts={inside:0,borderline:0,mixed:0,unknown:0,outside:0};for(const tender of rows)counts[currentLocation(tender,effectiveProfile).bucket]++;return counts;};
   const locationCounts=countLocations(filtered),mapCounts=countLocations(mapTenders);
-  const unknownBreakdown=geoReviewCounts(mapTenders.filter(tender=>currentLocation(tender,effectiveProfile).bucket==="unknown"));
-  const visible=filtered.filter(tender=>locationFilter==="all"||locationFilter===currentLocation(tender,effectiveProfile).bucket).sort((a,b)=>compareOfferDeadline(a,b,now));
-  const mapVisible=mapTenders.filter(tender=>mapLocation==="all"||mapLocation===currentLocation(tender,effectiveProfile).bucket).sort((a,b)=>compareOfferDeadline(a,b,now));
+  const partialCount=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,"partial")).length,multiCount=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,"multi")).length;
+  const unknownBreakdown=geoReviewCounts(mapTenders.filter(tender=>tenderMapSites(tender).length===0));
+  const visible=filtered.filter(tender=>matchesLocation(tender,effectiveProfile,locationFilter)).sort((a,b)=>compareOfferDeadline(a,b,now));
+  const mapVisible=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,mapLocation)).sort((a,b)=>compareOfferDeadline(a,b,now));
   const counts = tenderRows.reduce((value, tender) => ({ ...value, [tender.status]: (value[tender.status] ?? 0) + 1 }), {} as Partial<Record<Phase, number>>);
   const upcomingCount=deadlineAgenda(tenderRows,now).upcoming.length;
   const quickChange=(tender:Tender,status:Phase)=>{
@@ -654,16 +669,18 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <PhaseSelect value={mapPhase} onChange={setMapPhase}/>
           </section>
           <div className={styles.mapDashboard}>
-            <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} {...{onRadiusChange:(km:number)=>setPreviewRadius(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(km))))}}/>
+            <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapSyncLocation?mapVisible:mapTenders} selected={selected} onSelect={selectTender} {...{onRadiusChange:(km:number)=>setPreviewRadius(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(km))))}}/>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
-              <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknij kategorię, aby przejrzeć krótką listę pod mapą. Wszystkie znane punkty z wybranego etapu pozostają na mapie.</p></div>
-              {(["inside","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={mapLocation===bucket} onClick={()=>setMapLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Zgodne z bieżącym promieniem",borderline:"Sprawdź dokładny adres",unknown:"Brak potwierdzonych współrzędnych",outside:"Znane miejsce poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts[bucket]}</strong></button>)}
+              <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknij kategorię, aby filtrować listę. Każde postępowanie liczymy tylko raz, nawet jeśli ma wiele miejsc robót.</p></div>
+              {(["inside","mixed","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={mapLocation===bucket} onClick={()=>setMapLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Wszystkie znane miejsca i pełny zestaw",mixed:"Pełny zestaw: część w zasięgu, część poza nim",borderline:"Sprawdź dokładność miejsc",unknown:"Brak punktów lub niepełny zestaw",outside:"Wszystkie miejsca poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts[bucket]}</strong></button>)}
+              <label className={styles.check}><input type="checkbox" checked={mapSyncLocation} onChange={event=>setMapSyncLocation(event.target.checked)}/> Filtruj również punkty na mapie</label>
               <button type="button" className={styles.button} aria-pressed={mapLocation==="all"} onClick={()=>setMapLocation("all")}>Wszystkie miejsca ({mapTenders.length})</button>
+              {(partialCount>0||multiCount>0)&&<div className={styles.worksiteFilters}><small>Filtry dodatkowe (podzbiory, nie nowe postępowania)</small><button type="button" className={styles.button} aria-pressed={mapLocation==="partial"} onClick={()=>setMapLocation("partial")}>Niepełne zestawy ({partialCount})</button><button type="button" className={styles.button} aria-pressed={mapLocation==="multi"} onClick={()=>setMapLocation("multi")}>Wiele miejsc ({multiCount})</button></div>}
               {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Dlaczego nie ma pinezki?</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p>
             </section>
           </div>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[mapLocation]} ({mapVisible.length})</h2><p>Do 6 postępowań, najbliższe terminy ofert na początku.</p></div><button type="button" className={styles.primary} onClick={()=>openCases(mapPhase,mapLocation)}>Pełna lista ({mapVisible.length}) →</button></div>
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[mapLocation]} ({mapVisible.length})</h2><p>Do 6 postępowań, najbliższe terminy ofert na początku. Miejsca jednego postępowania nie powielają karty.</p></div><button type="button" className={styles.primary} onClick={()=>openCases(mapPhase,mapLocation)}>Pełna lista ({mapVisible.length}) →</button></div>
             {mapVisible.length?<TenderCards {...cardProps} tenders={mapVisible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji lub przejdź do pełnej listy. Nieustalone miejsca nie są automatycznie uznawane za lokalne.</p>{mapCounts.unknown>0&&<button type="button" className={styles.button} onClick={()=>setMapLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts.unknown})</button>}</div>}
           </section>
         </>}
@@ -680,7 +697,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
               <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>setLocationFilter(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select></Field>
             </div>
             {radiusChanged&&<p className={styles.notice}>Filtr lokalizacji korzysta z podglądu {effectiveProfile.radius_km} km, nie zapisanego promienia skanera ({profile.radius_km} km).</p>}
-            {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót. Otwórz szczegóły i sprawdź adres w dokumentach przed decyzją.</p>}
+            {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc. Otwórz szczegóły i sprawdź adres w dokumentach przed decyzją.</p>}
             <CaseRows key={filter+":"+locationFilter+":"+phrase+":"+effectiveProfile.radius_km} {...cardProps} tenders={visible}/>
             {!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań w tym widoku</h3><p>Nie kwalifikujemy przetargów bez potwierdzonej lokalizacji do wybranego obszaru.</p>{locationCounts.unknown>0&&<button type="button" className={styles.primary} onClick={()=>setLocationFilter("unknown")}>Sprawdź nieustalone miejsca ({locationCounts.unknown})</button>}{locationCounts.borderline>0&&<button type="button" className={styles.button} onClick={()=>setLocationFilter("borderline")}>Sprawdź graniczne ({locationCounts.borderline})</button>}</div>}
           </section>

@@ -4,9 +4,10 @@
  * not a precise construction address. Ambiguity and multi-site stay unpinned.
  */
 import {foldPlace,lookupRegistry,registryHasAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
+import {makeWorksiteSet,type WorksitePoint,type WorksiteSet} from "./worksite-set";
 import {extractAddressQueries,type AddressQuery} from "./worksite-address";
 export type LocationReviewStatus="pending"|"located"|"ambiguous"|"multi_site"|"area"|"missing"|"provider_error";
-export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;address_query?:AddressQuery;
+export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;address_query?:AddressQuery;worksite_set?:WorksiteSet;
   location_review_status:LocationReviewStatus;location_review_reason:string;location_review_source?:string;location_review_candidates?:number;};
 type SourceKind="miejsce wskazane w ogłoszeniu"|"tytuł ogłoszenia"|"opis przedmiotu zamówienia"|"zapisane miejsce z ogłoszenia";
 type Mention={alias:string;label:string;q:PlaceQualifiers;source:SourceKind;plural?:boolean};
@@ -82,6 +83,10 @@ function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},forc
    // single point when the source explicitly states a multi-place list.
    const plural=/^\s*(?:,\s*)?(?:i|oraz|lub|i okolicach)\s+(?:miejscowości\s+)?\p{Lu}/u.test(tail)||/^\s*(?:i|oraz)\s+okolicach\b/iu.test(tail);
    matches.push({alias:hit,label:hit,q,source,plural});
+   if(plural){
+      const another=/^\s*(?:,\s*)?(?:i|oraz|lub)\s+(?:miejscowości\s+)?([\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*){0,3})/u.exec(tail)?.[1];
+      if(another&&registryHasAlias(another))matches.push({alias:another,label:another,q,source});
+   }
  }
  // A locality immediately followed by a street name in a stated object
  // address (e.g. "– Potasze ul. Sosnowa 2/2") is also direct evidence.
@@ -101,18 +106,57 @@ function located(row:RegistryPlace,source:SourceKind):WorksiteEvidence {
    location_review_source:`${source} + GUGiK PRNG, SIMC ${row[1]}`};
 }
 function missing(reason="W tytule i opisie nie znaleziono potwierdzonej miejscowości robót. Sprawdź oficjalną dokumentację."):WorksiteEvidence{return{location_review_status:"missing",location_review_reason:reason};}
-function area(value:string,source:SourceKind):WorksiteEvidence{return{work_location:clean(value).slice(0,250),location_review_status:"area",location_review_reason:"Zakres obszarowy lub liniowy; wymaga ustalenia odcinka/adresu, bez pojedynczej pinezki.",location_review_source:source};}
-function multi(names:string[],source:SourceKind):WorksiteEvidence{return{work_location:unique(names).join(", ").slice(0,250),location_review_status:"multi_site",location_review_reason:"Ogłoszenie wskazuje kilka miejsc robót. Sprawdź wszystkie odcinki/części; jedna pinezka byłaby myląca.",location_review_source:source};}
-function decision(mentions:Mention[]):WorksiteEvidence|undefined {
+function area(value:string,source:SourceKind,worksite_set?:WorksiteSet|null):WorksiteEvidence{return{work_location:clean(value).slice(0,250),location_review_status:"area",location_review_reason:"Zakres obszarowy lub liniowy; wymaga ustalenia odcinka/adresu, bez pojedynczej pinezki.",location_review_source:source,...(worksite_set&&{worksite_set})};}
+function multi(names:string[],source:SourceKind,worksite_set?:WorksiteSet|null):WorksiteEvidence{return{work_location:unique(names).join(", ").slice(0,250),location_review_status:"multi_site",location_review_reason:worksite_set?.completeness==="complete"?"Wszystkie wymienione miejscowości robót potwierdzone w urzędowym rejestrze; każda ma oddzielny punkt przybliżony.":worksite_set?.points.length?"Potwierdzono część miejsc robót. Pozostałe wymagają weryfikacji; zakres nie jest w pełni rozpoznany.":"Ogłoszenie wskazuje kilka miejsc robót. Sprawdź wszystkie odcinki/części; jedna pinezka byłaby myląca.",location_review_source:source,...(worksite_set&&{worksite_set})};}
+function pointFromRegistry(row:RegistryPlace,source:SourceKind):WorksitePoint|null{
+ if(row[6]===null||row[7]===null||source==="zapisane miejsce z ogłoszenia")return null;
+ return {label:row[0]+", pow. "+row[4],latitude:row[6],longitude:row[7],accuracy_km:row[2]==="miasto"?10:5,simc:row[1],registry:"GUGiK PRNG "+PRNG_METADATA.exportDate+"; SIMC "+row[1],source};
+}
+function multiFromMentions(mentions:Mention[],labels:string[],completeEvidence:boolean):WorksiteEvidence{
+ const points:WorksitePoint[]=[],unresolved:string[]=[];
+ for(const m of mentions){
+  const r=lookupRegistry(m.alias,m.q);
+  const p=r.matching.length===1&&!r.outsideCollision?pointFromRegistry(r.matching[0],m.source):null;
+  if(p)points.push(p);else unresolved.push([m.label,m.q.county&&"pow. "+m.q.county,m.q.commune&&"gm. "+m.q.commune].filter(Boolean).join(", "));
+  if(m.plural){completeEvidence=false;unresolved.push(m.label+" – pozostałe miejsca nieustalone");}
+ }
+ return multi(labels,mentions[0].source,makeWorksiteSet(points,unresolved,completeEvidence));
+}
+/** BZP sections are independent lots; all must identify a locality before a
+ * complete set can be claimed. Unknown or area lots remain unresolved. */
+export function combineWorksiteLots(lots:WorksiteEvidence[]):WorksiteEvidence|undefined{
+ if(lots.length<2)return undefined;
+ const points:WorksitePoint[]=[],unresolved:string[]=[],names:string[]=[];
+ let complete=true;
+ for(let i=0;i<lots.length;i++){
+  const lot=lots[i];
+  if(lot.work_location)names.push(lot.work_location);
+  if(lot.worksite_set){points.push(...lot.worksite_set.points);unresolved.push(...lot.worksite_set.unresolved);if(lot.worksite_set.completeness!=="complete")complete=false;continue;}
+  const simc=/SIMC (\d{7})/.exec(lot.location_registry??"")?.[1];
+  if(lot.location_review_status==="located"&&simc&&typeof lot.latitude==="number"&&typeof lot.longitude==="number"&&typeof lot.location_accuracy_km==="number"&&lot.location_registry&&lot.location_review_source){
+   points.push({label:lot.work_location??"Miejscowość",simc,latitude:lot.latitude,longitude:lot.longitude,accuracy_km:lot.location_accuracy_km,registry:lot.location_registry,source:"Część "+(i+1)+" – "+lot.location_review_source});continue;
+  }
+  unresolved.push(lot.work_location??"Część "+(i+1)+" – miejsce nieustalone");complete=false;
+ }
+ const distinct=unique(names.map(foldPlace));
+ if(distinct.length<2&&new Set(points.map(p=>p.simc)).size<2&&!unresolved.length)return undefined;
+ if(distinct.length<2&&new Set(points.map(p=>p.simc)).size<2&&!points.length)return undefined;
+ // A source with multiple lots and at least one independently identified
+ // site is partial where the remaining lot is missing/area/ambiguous.
+ const set=makeWorksiteSet(points,unresolved,complete);
+ const result=multi(unique(names.length?names:["Części zamówienia"]), "opis przedmiotu zamówienia",set);
+ return {...result,location_review_source:"opisy poszczególnych części BZP"};
+}
+function decision(mentions:Mention[],completeEvidence=false):WorksiteEvidence|undefined {
  if(!mentions.length)return undefined;
  const mapped=mentions.map(m=>({m,...lookupRegistry(m.alias,m.q)}));
  const labels=unique(mapped.map(a=>{const names=unique((a.matching.length?a.matching:a.all).map(r=>r[0]));return names.length===1?names[0]:a.m.label;}));
- if(mapped.some(a=>a.m.plural)||unique(labels.map(foldPlace)).length>1)return multi(labels,mentions[0].source);
+ if(mapped.some(a=>a.m.plural)||unique(labels.map(foldPlace)).length>1)return multiFromMentions(mentions,labels,completeEvidence);
  // Repeated same-name evidence can add qualifications, but not silently
  // choose between conflicting qualifications.
  const candidates=mapped.filter(x=>x.matching.length===1&&!x.outsideCollision);
  const ids=unique(candidates.map(x=>x.matching[0][1]));
- if(ids.length>1)return multi(labels,mentions[0].source);
+ if(ids.length>1)return multiFromMentions(mentions,labels,completeEvidence);
  const hit=candidates[0];
  if(hit&&mapped.every(x=>(!x.all.length&&!Object.keys(x.m.q).length)||x.matching.some(r=>r[1]===hit.matching[0][1]))&&hit.matching[0][6]!==null&&hit.matching[0][7]!==null)return located(hit.matching[0],hit.m.source);
  const chosen=mapped.slice().sort((a,b)=>Object.keys(b.m.q).length-Object.keys(a.m.q).length)[0],name=labels[0];
@@ -127,7 +171,7 @@ function decision(mentions:Mention[]):WorksiteEvidence|undefined {
    location_review_reason:known?`Nazwa nie wskazuje jednej urzędowej miejscowości (${candidateCount||"brak pasującej"}${chosen.outsideCollision?", w tym homonimy poza indeksem":""}). Potrzebna gmina/powiat lub oficjalny adres.`:"Brak ścisłego dopasowania w lokalnym indeksie PRNG. Weryfikacja nazwą i kwalifikatorem w rejestrze GUGiK.",
    location_review_source:chosen.m.source,location_review_candidates:candidateCount||undefined};
 }
-function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];scope?:string;worksiteNuts?:string[];storedLocation?:string|null}):WorksiteEvidence {
+function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];scope?:string;worksiteNuts?:string[];officialPlacesComplete?:boolean;storedLocation?:string|null}):WorksiteEvidence {
  const title=input.title.replace(/\\"/g,'"').slice(0,4000),scope=(input.scope??"").replace(/\\"/g,'"').slice(0,24000);
  const nuts=qualifiersFromNuts(input.worksiteNuts??[]);
  // A cadastral identifier in procurement scope encodes the official TERC
@@ -136,13 +180,33 @@ function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];sc
  const cadastral=cadastralCodes.length===1?qualifiersFromTerc(cadastralCodes[0]):{};
  const q=mergeQualifiers(nuts,cadastral);
 
+ const ftitle=foldPlace(title);
+ const broad=/\b(?:na terenie (?:powiatu|gminy|wojewodztwa)|na terenie dzialania|obwodnic\w*\s+[^;]{0,70}\s+i\s+|od\s+m\.?\s+[^;]{0,100}\bdo\b)/u.test(ftitle);
  const places=unique((input.officialPlaces??[]).map(clean).filter(Boolean));
- if(places.length){const explicit=places.map(p=>explicitMention(p,"miejsce wskazane w ogłoszeniu",q));if(explicit.some(p=>p===null))return area(places.join(", "),"miejsce wskazane w ogłoszeniu");
-  const ms=explicit.flatMap(p=>p??[]);const result=decision(ms);if(result)return result;
+ if(broad){
+  const ms=places.flatMap(p=>explicitMention(p,"miejsce wskazane w ogłoszeniu",q)??[]);
+  const set=ms.length?multiFromMentions(ms,places,false).worksite_set:undefined;
+  return area(title,"tytuł ogłoszenia",set?makeWorksiteSet(set.points,[...set.unresolved,"Geometria obszaru lub odcinka niezweryfikowana"],false):undefined);
+ }
+
+ if(places.length){const explicit=places.map(p=>explicitMention(p,"miejsce wskazane w ogłoszeniu",q));
+ if(explicit.some(p=>p===null)){
+   const ms=explicit.flatMap(p=>p??[]);
+   if(!ms.length)return area(places.join(", "),"miejsce wskazane w ogłoszeniu");
+   const partial=multiFromMentions(ms,places,false);
+   const sets=partial.worksite_set;
+   return multi(places,"miejsce wskazane w ogłoszeniu",makeWorksiteSet(sets?.points??[],[...(sets?.unresolved??[]),...places.filter((_,i)=>explicit[i]===null)],false));
+ }
+
+  const ms=explicit.flatMap(p=>p??[]);
+  if(input.officialPlacesComplete===false&&ms.length){
+    const partial=multiFromMentions(ms,places,false),set=partial.worksite_set;
+    return multi(places,"miejsce wskazane w ogłoszeniu",makeWorksiteSet(set?.points??[],[...(set?.unresolved??[]),"Nie wszystkie części mają wskazaną miejscowość wykonania"],false));
+  }
+  const result=decision(ms,true);if(result)return result;
  }
  // An explicitly broad object with multiple roads/areas has no one point.
- const ftitle=foldPlace(title);
- if(/\b(?:na terenie (?:powiatu|gminy|wojewodztwa)|na terenie dzialania|obwodnic\w*\s+[^;]{0,70}\s+i\s+|od\s+m\.?\s+[^;]{0,100}\bdo\b)/u.test(ftitle))return area(title,"tytuł ogłoszenia");
+
  if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored===null)return area(input.storedLocation,"zapisane miejsce z ogłoszenia");const remembered=decision(stored);if(remembered?.location_review_status==="multi_site")return remembered;}
  const titles=textMentions(title,"tytuł ogłoszenia",q);
  // Explicit locality-and-house-number syntax on the object being renovated
@@ -169,6 +233,9 @@ function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];sc
  const wide=/\b(?:sieci wodociągowej|sieci kanalizacyjnej|sieci drogowej|infrastruktury)\s+miasta\s+([\p{Lu}][\p{L}-]+(?: [\p{Lu}][\p{L}-]+){0,2})/u.exec(scope)?.[1];
  if(wide)return area("miasto "+wide,"opis przedmiotu zamówienia");
  const fromScope=decision(scopes);if(fromScope)return fromScope;
+ if(/\blokal[ei] mieszkaln/u.test(ftitle)&&/\b(?:w poszczegolnych lokalach|w lokalach mieszkalnych)\b/u.test(foldPlace(scope))){
+  return area("Lokale mieszkalne – brak wykazu adresów","opis przedmiotu zamówienia",makeWorksiteSet([],["Adresy poszczególnych lokali wymagają weryfikacji w dokumentach zamówienia"],false));
+ }
  if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored===null)return area(input.storedLocation,"zapisane miejsce z ogłoszenia");const result=decision(stored);if(result)return result;}
  return missing(nuts.province?`Wskazano wyłącznie region wykonania (${nuts.province}); brak miejscowości. Sprawdź zakres robót.`:undefined);
 }
@@ -183,7 +250,12 @@ export function extractWorksite(input:Parameters<typeof extractLocalityWorksite>
  const raw=extractAddressQueries({title:input.title,scope:input.scope??"",officialPlaces:input.officialPlaces??[]},q);
  const simc=/SIMC (\d{7})/.exec(base.location_registry??"")?.[1];
  const candidates=raw.filter(c=>simc?c.simcs.includes(simc):!base.work_location||lookupRegistry(base.work_location.split(",")[0]).matching.some(r=>c.simcs.includes(r[1])));
- if(candidates.length>1)return multi(candidates.map(c=>[c.city,c.street,c.number].join(" ")),candidates[0].source);
+ if(candidates.length>1){
+  const names=candidates.map(c=>[c.city,c.street,c.number].join(" "));
+  // Two addresses in the same locality cannot be represented by duplicate
+  // approximate locality points. Keep distinct explicit addresses unresolved.
+  return multi(names,candidates[0].source,makeWorksiteSet([],names,false));
+ }
  if(candidates.length===1)return {...base,address_query:candidates[0],...(!base.latitude&&{location_review_status:"pending",location_review_reason:"Ogłoszenie wskazuje pełny adres robót; oczekuje na ścisłą weryfikację w rejestrze PRG."})};
  return base;
 }

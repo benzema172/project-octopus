@@ -18,6 +18,7 @@ vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: mock.membershi
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: mock.service }));
 vi.mock("@/lib/tenders/estimates", () => import("../lib/tenders/estimates"));
 vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"));
+vi.mock("@/lib/tenders/worksite-set", () => import("../lib/tenders/worksite-set"));
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));

@@ -96,6 +96,37 @@ describe("TenderLoop scan entrypoint", () => {
     expect(await run(60,["design"],true)).toMatchObject({created:1,outside:0});
   });
 
+  it("keeps a single multi-site tender and excludes only a complete all-outside set",async()=>{
+    const now=new Date("2026-12-22T09:00:00Z");
+    const feeds=await fetchTenderFeeds({now,sources:["ted"],fetchImpl:(async()=>Response.json({totalNoticeCount:1,timedOut:false,notices:[{
+      "publication-number":"793015-2025","publication-date":"2026-12-22+01:00","title-proc":{pol:"Roboty budowlane"},
+      "buyer-name":{pol:["Zamawiający"]},"main-classification-proc":["45000000"],
+      "place-of-performance-city-proc":["miasto Gołańcz","miasto Kalisz"]
+    }]})) as typeof fetch});
+    const notice=feeds.notices[0];expect(notice.worksite_set?.completeness).toBe("complete");
+    const current=query({id:"case"}),calls=[query({id:"run"}),query([]),query([]),current,query(),query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:defaults,feeds});
+    expect(result.summary).toMatchObject({created:1,multiComplete:1,multiMixed:1,confirmedInside:0});
+    expect(current.insert).toHaveBeenCalledWith(expect.objectContaining({latitude:null,longitude:null,location_review_status:"multi_site",worksite_set:notice.worksite_set}));
+    const outsideCalls=[query({id:"run"}),query([]),query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=outsideCalls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const outside=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,center_lat:54.1,center_lon:19.2},feeds});
+    expect(outside.summary).toMatchObject({created:0,outside:1});expect(outsideCalls).toHaveLength(0);
+    const old={id:"old",external_id:notice.external_id,status:"new",updated_at:now.toISOString(),latitude:52.9,longitude:17.2,location_accuracy_km:10,location_review_source:"tytuł ogłoszenia + GUGiK PRNG",worksite_set:null};
+    const update=query({id:"old"}),upgradeCalls=[query({id:"run"}),query([old]),update,query(),query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=upgradeCalls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const upgraded=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:defaults,feeds});
+    expect(upgraded.summary).toMatchObject({multiEnriched:1,created:0});expect(upgradeCalls).toHaveLength(0);
+    expect(update.eq).toHaveBeenCalledWith("updated_at",now.toISOString());expect(update.eq).toHaveBeenCalledWith("latitude",old.latitude);
+    expect(update.update).toHaveBeenCalledWith(expect.objectContaining({latitude:null,longitude:null,worksite_set:notice.worksite_set}));
+    const manualCalls=[query({id:"run"}),query([{...old,location_review_source:"ręczna weryfikacja użytkownika"}]),query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=manualCalls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const manual=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:defaults,feeds});
+    expect(manual.summary).toMatchObject({multiEnriched:0,created:0});expect(manualCalls).toHaveLength(0);
+
+  });
+
   it("preserves borderline coordinates and processes amendments before today’s sector and radius filters", async () => {
     const settings = { ...defaults, center_lat: 53, center_lon: 17, radius_km: 40, industries: ["electrical"] as const };
     const tracked = {

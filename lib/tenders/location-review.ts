@@ -1,13 +1,14 @@
 import "server-only";
 import type { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { distanceKm,tenderScanDistance } from "./policy";
+import { parseWorksiteSet } from "./worksite-set";
 import { extractWorksite,type LocationReviewStatus } from "./worksite";
 import { enrichLocalities,validAddressQuery } from "./geocode";
 import type {TenderFeedNotice} from "./scanner";
 import type {ScanSettings} from "./run-scan";
 
 type Db=ReturnType<typeof createServiceSupabaseClient>;
-type ReviewFields=Pick<TenderFeedNotice,"address_query"|"address_attempted"|"address_resolution"|"work_location"|"latitude"|"longitude"|"location_accuracy_km"|"location_registry"|"locality_query"|"location_review_status"|"location_review_reason"|"location_review_source"|"location_review_candidates">;
+type ReviewFields=Pick<TenderFeedNotice,"worksite_set"|"address_query"|"address_attempted"|"address_resolution"|"work_location"|"latitude"|"longitude"|"location_accuracy_km"|"location_registry"|"locality_query"|"location_review_status"|"location_review_reason"|"location_review_source"|"location_review_candidates">;
 export type LocationReviewSummary={checked:number;located:number;inside:number;borderline:number;outside:number;ambiguous:number;multi_site:number;area:number;missing:number;pending:number;provider_error:number;failed:number;geocoding?:Awaited<ReturnType<typeof enrichLocalities>>};
 export const EMPTY_LOCATION_REVIEW:LocationReviewSummary={checked:0,located:0,inside:0,borderline:0,outside:0,ambiguous:0,multi_site:0,area:0,missing:0,pending:0,provider_error:0,failed:0};
 export function reviewPatch(n:ReviewFields,now:Date,priorAttempts=0){
@@ -24,7 +25,7 @@ export function reviewPatch(n:ReviewFields,now:Date,priorAttempts=0){
   const reason=exhausted?"Limit automatycznych prób ustalenia miejscowości; sprawdź oficjalny adres robót.":n.location_review_reason??(coordinates?"Urzędowy punkt miejscowości; lokalizacja przybliżona.":"Oczekuje na ścisłą weryfikację miejscowości robót.");
   return {location_review_status:status,location_review_reason:reason.slice(0,600),location_review_source:(n.location_review_source??n.location_registry??"").slice(0,350)||null,
     location_review_candidates:typeof n.location_review_candidates==="number"&&Number.isInteger(n.location_review_candidates)&&n.location_review_candidates>=0?n.location_review_candidates:null,
-    location_review_address:address,location_review_attempts:attempts,location_review_checked_at:now.toISOString(),location_review_next_at:retryMs===null?null:new Date(now.valueOf()+retryMs).toISOString()};
+    worksite_set:!coordinates&&["multi_site","area"].includes(status)?parseWorksiteSet(n.worksite_set):null,location_review_address:address,location_review_attempts:attempts,location_review_checked_at:now.toISOString(),location_review_next_at:retryMs===null?null:new Date(now.valueOf()+retryMs).toISOString()};
 }
 type PendingRow={id:string;title:string;source:string;external_id:string;work_location:string|null;source_url:string|null;updated_at:string;location_review_attempts:number;location_review_source:string|null;location_review_address:unknown;latitude:number|null;longitude:number|null;location_accuracy_km:number|null;location_review_reason:string|null};
 export async function reviewPendingLocations(input:{db:Db;workspaceId:string;settings:ScanSettings;now:Date;notices:TenderFeedNotice[];geocodeFetch?:typeof fetch;maxRows?:number;maxLookups?:number;maxAddressLookups?:number}):Promise<LocationReviewSummary>{

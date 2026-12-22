@@ -7,6 +7,7 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
+import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
 import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
@@ -141,14 +142,15 @@ export async function GET(request:Request){
         return reply({estimates:current?{...current.snapshot,revision:current.revision}:{rows:[],overhead:0,profit:0,labor_rate:30,revision:0},
           previousEstimate:previous?{...previous.snapshot,revision:previous.revision}:null});
       }
-      const [docs,questions,events,estimateRef,pendingClarifications]=await Promise.all([
+      const [docs,questions,events,estimateRef,pendingClarifications,siteSettings]=await Promise.all([
         db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75),
         db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).limit(150),
         db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(50),
         db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle(),
         pendingClarificationsForCase(db,workspaceId,tenderId),
+        parseWorksiteSet(tender.worksite_set)?db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle():Promise.resolve({data:null,error:null}),
       ]);
-      return reply({tender,documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
+      return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
     }
     const [cases,settings,runs] = await Promise.all([
       db.from("tender_cases").select("*").eq("workspace_id",workspaceId).order("updated_at",{ascending:false}).limit(250),
@@ -156,7 +158,7 @@ export async function GET(request:Request){
       db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
     ]);
     const profile=checked(settings)??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
-    return reply({tenders:(checked(cases)??[]).map(row=>withTenderValueTier(row,thresholds)),settings:{...profile,...thresholds},runs:checked(runs)??[]});
+    return reply({tenders:(checked(cases)??[]).map(row=>({...withTenderValueTier(row,thresholds),...worksiteRanges(row.worksite_set,profile)})),settings:{...profile,...thresholds},runs:checked(runs)??[]});
   }catch(e){return recover(e);}
 }
 export async function POST(request:Request){
@@ -240,13 +242,14 @@ export async function POST(request:Request){
     if(action==="verifyLocation"){
       const x=object(b.location);
       if(x.confirmed!==true)throw new InputError("Potwierdź, że współrzędne dotyczą miejsca robót zgodnego ze źródłem.");
+      if(["multi_site","area"].includes(tender.location_review_status)||parseWorksiteSet(tender.worksite_set))throw new InputError("Postępowanie obejmuje kilka miejsc lub obszar. Pojedyncza pinezka nie zastąpi zakresu robót. Skoryguj opis miejsca tylko jeśli oficjalne źródło potwierdza jedno miejsce.",409);
       const work_location=requiredText(x.work_location,250,"Miejsce robót"),source_url=url(x.source_url);
       if(!source_url)throw new InputError("Wymagany jest odnośnik HTTPS do źródła lokalizacji.");
       const latitude=num(x.latitude,49,55,"szerokość geograficzna w Polsce"),longitude=num(x.longitude,14,25,"długość geograficzna w Polsce");
       const location_accuracy_km=num(x.accuracy_km??2,0,150,"niepewność lokalizacji");
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
       const range=distanceKm(settings.center_lat,settings.center_lon,latitude,longitude),locationState=tenderScanDistance(range,settings.radius_km,location_accuracy_km);
-      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_address:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
       await insertEvent(db,workspaceId,tenderId,user.id,"location_user_verified",{work_location,source_url,latitude,longitude,location_accuracy_km,location_state:locationState,previous:{work_location:tender.work_location,latitude:tender.latitude,longitude:tender.longitude}});
       return reply({ok:true,tender:updated,message:"Zapisano wskazane miejsce robót, bez zmiany etapu udziału."});
     }
@@ -342,7 +345,7 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
-      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,location_review_attempts:0});}
+      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
       if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
       if("status" in x){
