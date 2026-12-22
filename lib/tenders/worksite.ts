@@ -4,8 +4,9 @@
  * not a precise construction address. Ambiguity and multi-site stay unpinned.
  */
 import {foldPlace,lookupRegistry,registryHasAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
+import {extractAddressQueries,type AddressQuery} from "./worksite-address";
 export type LocationReviewStatus="pending"|"located"|"ambiguous"|"multi_site"|"area"|"missing"|"provider_error";
-export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;
+export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;address_query?:AddressQuery;
   location_review_status:LocationReviewStatus;location_review_reason:string;location_review_source?:string;location_review_candidates?:number;};
 type SourceKind="miejsce wskazane w ogłoszeniu"|"tytuł ogłoszenia"|"opis przedmiotu zamówienia"|"zapisane miejsce z ogłoszenia";
 type Mention={alias:string;label:string;q:PlaceQualifiers;source:SourceKind;plural?:boolean};
@@ -126,7 +127,7 @@ function decision(mentions:Mention[]):WorksiteEvidence|undefined {
    location_review_reason:known?`Nazwa nie wskazuje jednej urzędowej miejscowości (${candidateCount||"brak pasującej"}${chosen.outsideCollision?", w tym homonimy poza indeksem":""}). Potrzebna gmina/powiat lub oficjalny adres.`:"Brak ścisłego dopasowania w lokalnym indeksie PRNG. Weryfikacja nazwą i kwalifikatorem w rejestrze GUGiK.",
    location_review_source:chosen.m.source,location_review_candidates:candidateCount||undefined};
 }
-export function extractWorksite(input:{title:string;officialPlaces?:string[];scope?:string;worksiteNuts?:string[];storedLocation?:string|null}):WorksiteEvidence {
+function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];scope?:string;worksiteNuts?:string[];storedLocation?:string|null}):WorksiteEvidence {
  const title=input.title.replace(/\\"/g,'"').slice(0,4000),scope=(input.scope??"").replace(/\\"/g,'"').slice(0,24000);
  const nuts=qualifiersFromNuts(input.worksiteNuts??[]);
  // A cadastral identifier in procurement scope encodes the official TERC
@@ -170,4 +171,19 @@ export function extractWorksite(input:{title:string;officialPlaces?:string[];sco
  const fromScope=decision(scopes);if(fromScope)return fromScope;
  if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored===null)return area(input.storedLocation,"zapisane miejsce z ogłoszenia");const result=decision(stored);if(result)return result;}
  return missing(nuts.province?`Wskazano wyłącznie region wykonania (${nuts.province}); brak miejscowości. Sprawdź zakres robót.`:undefined);
+}
+
+/** Full exact address evidence is carried separately from the approximate
+ * locality result. Do not convert a multi-site or area notice into one pin.
+ */
+export function extractWorksite(input:Parameters<typeof extractLocalityWorksite>[0]):WorksiteEvidence{
+ const base=extractLocalityWorksite(input);
+ if(["area","multi_site"].includes(base.location_review_status))return base;
+ const q=qualifiersFromNuts(input.worksiteNuts??[]);
+ const raw=extractAddressQueries({title:input.title,scope:input.scope??"",officialPlaces:input.officialPlaces??[]},q);
+ const simc=/SIMC (\d{7})/.exec(base.location_registry??"")?.[1];
+ const candidates=raw.filter(c=>simc?c.simcs.includes(simc):!base.work_location||lookupRegistry(base.work_location.split(",")[0]).matching.some(r=>c.simcs.includes(r[1])));
+ if(candidates.length>1)return multi(candidates.map(c=>[c.city,c.street,c.number].join(" ")),candidates[0].source);
+ if(candidates.length===1)return {...base,address_query:candidates[0],...(!base.latitude&&{location_review_status:"pending",location_review_reason:"Ogłoszenie wskazuje pełny adres robót; oczekuje na ścisłą weryfikację w rejestrze PRG."})};
+ return base;
 }

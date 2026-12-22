@@ -22,4 +22,22 @@ describe("durable worksite review",()=>{
   expect(net).not.toHaveBeenCalled();expect(read.eq).toHaveBeenCalledWith("workspace_id","tenant");expect(write.eq).toHaveBeenCalledWith("workspace_id","tenant");expect(write.eq).toHaveBeenCalledWith("updated_at",now.toISOString());
   expect(write.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Gołańcz",location_review_status:"located",location_review_source:expect.stringMatching(/^ręczna /)}));expect(result).toMatchObject({checked:1,located:1,inside:1});
  });
+ it("persists scope-only address and upgrades an existing approximate point atomically",async()=>{
+  const address={city:"Poznań",street:"Zamenhofa",number:"142",simcs:["0969400"],source:"opis przedmiotu zamówienia" as const};
+  const base={location_review_status:"located" as const,address_query:address,latitude:52.4,longitude:16.9,location_accuracy_km:10};
+  expect(reviewPatch(base,now,0)).toMatchObject({location_review_address:address,location_review_next_at:"2026-12-23T01:00:00.000Z"});
+  expect(reviewPatch({...base,address_attempted:true,address_resolution:"provider_error"},now,0)).toMatchObject({location_review_status:"located",location_review_next_at:"2026-12-23T05:00:00.000Z"});
+  expect(reviewPatch({...base,address_attempted:true,address_resolution:"rejected"},now,0)).toMatchObject({location_review_next_at:null});
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","in","or","order","limit","select"])read[k]=vi.fn(()=>read);
+  read.returns=vi.fn(async()=>({data:[{id:"case",source:"bzp",external_id:"test",title:"Przebudowa szkoły w Poznaniu",work_location:"Poznań",location_review_source:"tytuł ogłoszenia + GUGiK PRNG",location_review_address:address,latitude:52.4,longitude:16.9,location_accuracy_km:10,updated_at:now.toISOString(),location_review_attempts:1}],error:null}));
+  const write:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","update","select"])write[k]=vi.fn(()=>write);write.maybeSingle=vi.fn(async()=>({data:{id:"case"},error:null}));
+  const event={insert:vi.fn(async()=>({error:null}))},db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(write).mockReturnValueOnce(event)};
+  const net=vi.fn(async()=>Response.json({type:"address","only exact numbers":1,"found objects":15,"returned objects":1,results:{"1":{city:"Poznań",street:"Ludwika Zamenhofa",number:"142",simc:"0969400",x:"16.9409325",y:"52.38194855",city_accuracy:"1",street_part_accuracy:"1",street_accuracy:"0.55556"}}}));
+  const result=await reviewPendingLocations({db:db as unknown as Parameters<typeof reviewPendingLocations>[0]["db"],workspaceId:"tenant",settings:{...defaults,radius_km:60},now,notices:[],geocodeFetch:net as unknown as typeof fetch,maxAddressLookups:1});
+  expect(net).toHaveBeenCalledTimes(1);expect(result).toMatchObject({checked:1,located:1});
+  expect(write.eq).toHaveBeenCalledWith("updated_at",now.toISOString());
+  expect(write.eq).toHaveBeenCalledWith("latitude",52.4);expect(write.update).toHaveBeenCalledWith(expect.objectContaining({latitude:52.38194855,location_accuracy_km:0.1,location_review_next_at:null}));
+  expect(event.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"location_enriched",detail:expect.objectContaining({origin:"precise_address_upgrade"})}));
+ });
+
 });

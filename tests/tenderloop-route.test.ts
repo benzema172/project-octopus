@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { read } from "xlsx";
 import { GET, POST } from "../app/api/company/tenders/route";
+import { runTenderScan } from "@/lib/tenders/run-scan";
 
 const mock = vi.hoisted(() => ({
   user: vi.fn(),
@@ -246,5 +247,23 @@ describe("Tender size API",()=>{
     expect((await POST(post({action:"setTenderValue",value:null}))).status).toBe(404);
     expect(missing.eq.mock.calls).toEqual([["workspace_id",workspaceId],["id",tenderId]]);
     expect(mock.from).toHaveBeenCalledExactlyOnceWith("tender_cases");
+  });
+});
+
+describe("TenderLoop regional history API",()=>{
+  const settings={enabled:true,sources:["bzp","ted"]};
+  it("uses the requested bounded slice and retains the legacy recent default",async()=>{
+    mock.from.mockReturnValueOnce(query(settings)).mockReturnValueOnce(query(settings));
+    vi.mocked(runTenderScan).mockResolvedValue({status:"ok",summary:{created:0}} as Awaited<ReturnType<typeof runTenderScan>>);
+    expect((await POST(post({action:"regionalScan",province:"PL30",window:"d41-50"}))).status).toBe(200);
+    expect(vi.mocked(runTenderScan)).toHaveBeenLastCalledWith(expect.objectContaining({workspaceId,mode:"regional",regionalProvince:"PL30",regionalWindow:"d41-50"}));
+    expect((await POST(post({action:"regionalScan",province:"PL30"}))).status).toBe(200);
+    expect(vi.mocked(runTenderScan)).toHaveBeenLastCalledWith(expect.objectContaining({regionalWindow:"recent"}));
+  });
+  it("rejects an arbitrary window+normal scan and invalid provincial date ranges before provider use",async()=>{
+    mock.from.mockReturnValueOnce(query(settings)).mockReturnValueOnce(query(settings));
+    expect((await POST(post({action:"regionalScan",province:"PL30",window:"31-60"}))).status).toBe(400);
+    expect((await POST(post({action:"scan",window:"d31-40"}))).status).toBe(400);
+    expect(runTenderScan).not.toHaveBeenCalled();
   });
 });

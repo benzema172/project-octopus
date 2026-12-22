@@ -2,8 +2,11 @@ import "server-only";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
+import { enrichLocalities,validAddressQuery } from "./geocode";
+import { addressKey } from "./worksite-address";
 import { fetchTenderFeeds,localityPriority } from "./scanner";
-import { isBzpProvince,type BzpProvince } from "./bzp-regions";
+import { isBzpProvince,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,regionalRunKey,regionalWindowRange,type BzpProvince,type RegionalWindow } from "./bzp-regions";
+import { regionalDeadlineEvidence,regionalRevisionMatches,type RegionalDeadlineEvidence } from "./regional-deadlines";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
 import { reviewPatch,reviewPendingLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
 
@@ -26,45 +29,54 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
   const province=input.regionalProvince;
-  if(mode==="regional"&&(!isBzpProvince(province)||!settings.sources.includes("bzp")))throw new Error("Wybierz obsługiwane województwo i włącz BZP.");
-  // Separate regional runs from normal pulls, guard against rapid consecutive
-  // requests in the same workspace and the regular 20:00 provider window.
-  if(mode==="regional"){
-    if(warsawSlot(now).hour===20)return {status:"skipped",summary:{mode,province,reason:"daily_window"}};
-    const recent=await db.from("tender_scan_runs").select("id").eq("workspace_id",workspaceId).gte("created_at",new Date(now.valueOf()-120_000).toISOString()).limit(1);
-    if(recent.error)throw recent.error;
-    if(recent.data?.length)return {status:"skipped",summary:{mode,province,reason:"provider_cooldown"}};
+  const window=input.regionalWindow??DEFAULT_REGIONAL_WINDOW;
+  if(mode==="regional"&&(!isBzpProvince(province)||!isRegionalWindow(window)||!settings.sources.includes("bzp")))throw new Error("Wybierz obsługiwane województwo i przedział publikacji oraz włącz BZP.");
+  if(mode!=="regional"&&input.regionalWindow!==undefined)throw new Error("Przedział publikacji dotyczy tylko skanu regionalnego.");
+  const slot=warsawSlot(now);
+  const scope=mode==="regional"&&isBzpProvince(province)?{province,window,...(()=>{const range=regionalWindowRange(window,now);return {publicationFrom:range.from.toISOString(),publicationTo:range.to.toISOString()};})()}:{};
+  let runId:string;
+  if(mode==="regional"&&isBzpProvince(province)){
+    // One atomic claim shared by every province/window in the same workspace.
+    // The RPC checks existing claim first and uses the real DB clock, rather than a client timestamp.
+    const claim=await db.rpc("claim_tender_regional_scan",{p_workspace_id:workspaceId,p_province:province,p_window:window,p_day:slot.date});
+    if(claim.error)throw claim.error;
+    const result=claim.data as {state?:string;id?:string;run_key?:string;status?:string;summary?:object}|null;
+    if(result?.state==="duplicate"&&result.run_key===regionalRunKey(province,window,slot.date))return {status:result.status??"running",deduplicated:true,summary:result.summary??{}};
+    if(result?.state&&["daily_window","provider_cooldown","day_mismatch"].includes(result.state))return {status:"skipped",summary:{mode,...scope,reason:result.state}};
+    if(result?.state!=="claimed"||result.run_key!==regionalRunKey(province,window,slot.date)||!result.id)throw new Error("Nie rozpoczęto regionalnego skanu.");
+    runId=result.id;
+  }else{
+    const runKey = mode === "manual" ? `manual:${Math.floor(now.valueOf()/120000)}` : `${mode}:${slot.date}`;
+    const claim = await db.from("tender_scan_runs").insert({workspace_id: workspaceId, run_key:runKey,status:"running"}).select("id").single();
+    if (claim.error?.code === "23505") {
+      const current=await db.from("tender_scan_runs").select("id,status,summary,created_at").eq("workspace_id",workspaceId).eq("run_key",runKey).maybeSingle();
+      if (current.error) throw current.error;
+      return { status: current.data?.status ?? "running", deduplicated:true, summary:current.data?.summary ?? {} };
+    }
+    if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
+    runId=claim.data.id as string;
   }
-  const runKey = mode === "manual" ? `manual:${Math.floor(now.valueOf()/120000)}` : mode==="regional"?`regional:${province}:${warsawSlot(now).date}`:`${mode}:${warsawSlot(now).date}`;
-  const claim = await db.from("tender_scan_runs").insert({workspace_id: workspaceId, run_key:runKey,status:"running"}).select("id").single();
-  if (claim.error?.code === "23505") {
-    const current=await db.from("tender_scan_runs").select("id,status,summary,created_at").eq("workspace_id",workspaceId).eq("run_key",runKey).maybeSingle();
-    if (current.error) throw current.error;
-    return { status: current.data?.status ?? "running", deduplicated:true, summary:current.data?.summary ?? {} };
-  }
-  if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
-  const runId = claim.data.id as string;
   let created=0, updated=0, valueUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
+    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,deferAddresses:true,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province,regionalWindow:window}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     try{valueUpdated=await enrichStoredTenderValues(db,workspaceId,feeds.notices,now);}catch{failed++;}
     const validLink=(u?:string)=>u?externalLink(u):null;
-    const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
+    const sorted = feeds.notices.map(n=>({...n})).sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
       (Date.parse(a.published_at ?? "") || 0)-(Date.parse(b.published_at ?? "") || 0));
     // A regional historical notice is eligible only with an actual future offer
     // deadline; a newer explicitly linked update may legitimately extend it.
-    const latestDeadlineByRef=new Map<string,{published:number;due:string}>();
-    if(mode==="regional")for(const n of sorted){if(!n.is_update||!n.reference)continue;const due=asDate(n.offer_deadline),pub=asDate(n.published_at);if(!due||!pub)continue;const key=`${n.source}:${n.reference.trim()}`,stamp=Date.parse(pub);if(stamp>=(latestDeadlineByRef.get(key)?.published??0))latestDeadlineByRef.set(key,{published:stamp,due});}
+    const regionalDeadlines=mode==="regional"?regionalDeadlineEvidence(sorted):null;
+    const insertedDeadlineEvidence=new Map<string,RegionalDeadlineEvidence>();
     const trackedById=new Map<string,CaseRecord>(), trackedByRef=new Map<string,CaseRecord|null>();
     const sourceList=[...new Set(sorted.filter(n=>n.is_update).map(n=>n.source))];
     for(const source of sourceList){
@@ -88,10 +100,32 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     }
     // Existing unlocated NEW cases can be promoted when a later official feed
     // resolves their worksite. Query only exact source IDs with coordinates.
-    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null}>();
-    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&n.latitude!==undefined&&n.longitude!==undefined).map(n=>n.source))]){
-      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&n.latitude!==undefined&&n.longitude!==undefined).map(n=>n.external_id.trim().slice(0,200)))];
-      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_review_attempts,location_review_source").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
+    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null;location_accuracy_km?:number|null;work_location?:string|null;location_review_address?:unknown;location_review_reason?:string|null;location_review_next_at?:string|null}>();
+    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&(n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.source))]){
+      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&(n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.external_id.trim().slice(0,200)))];
+      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_accuracy_km,work_location,location_review_attempts,location_review_source,location_review_address,location_review_reason,location_review_next_at").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
+    }
+    // Resolve address candidates after checking persisted exact points and
+    // cooldowns. Shared public feeds remain unmodified between workspaces.
+    // 15 locality + max 5 address calls per feed; no extra nationwide scan.
+    const addressCandidates=sorted.filter(n=>{
+      if(n.is_update||!validAddressQuery(n.address_query)||n.address_attempted||n.location_accuracy_km===0.1||!isTenderRelevant(n,settings.keywords,settings.industries)||localityPriority(n,[settings])<50)return false;
+      const old=existingGeo.get(`${n.source}:${n.external_id}`);if(!old)return true;
+      if(old.status!=="new"||old.location_review_source?.startsWith("ręczna ")||(old.location_accuracy_km??Infinity)<=0.1)return false;
+      if(old.location_review_next_at&&Date.parse(old.location_review_next_at)>now.valueOf())return false;
+      return !validAddressQuery(old.location_review_address)||addressKey(old.location_review_address)!==addressKey(n.address_query)||Boolean(old.location_review_next_at);
+    });
+    let addressAttempted=geocoding?.addressAttempted??0;
+    if(!input.feeds&&!geocoding?.blocked&&addressCandidates.length&&addressAttempted<5){
+      const available=Math.max(0,Math.min(5-addressAttempted,20-(geocoding?.attempted??0)));
+      const addressStats=await enrichLocalities(addressCandidates,fetch,available,n=>localityPriority(n,[settings]),available);
+      addressAttempted+=addressStats.addressAttempted;
+      geocoding=geocoding?{
+        lookupCandidates:geocoding.lookupCandidates+addressStats.lookupCandidates,attempted:geocoding.attempted+addressStats.attempted,
+        matched:geocoding.matched+addressStats.matched,unavailable:geocoding.unavailable+addressStats.unavailable,ambiguous:geocoding.ambiguous+addressStats.ambiguous,
+        unmatched:geocoding.unmatched+addressStats.unmatched,deferred:geocoding.deferred+addressStats.deferred,addressAttempted,
+        addressMatched:(geocoding.addressMatched??0)+addressStats.addressMatched,addressRejected:(geocoding.addressRejected??0)+addressStats.addressRejected,blocked:Boolean(geocoding.blocked||addressStats.blocked)
+      }:addressStats;
     }
     const seen=new Set<string>();
     for(const n of sorted) {
@@ -107,7 +141,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           const ref=n.reference?.trim().slice(0,200);
           const prior=n.prior_external_id?.trim().slice(0,200);
           const existing=(prior?trackedById.get(`${source}:${prior}`):undefined)??(ref?trackedByRef.get(`${source}:${ref}`):undefined);
-          if(!existing){unmatchedUpdates++;continue;}
+          if(!existing||(mode==="regional"&&!regionalRevisionMatches(existing,n))){unmatchedUpdates++;continue;}
           const rev=n.revision_key ?? ext;
           if(!rev || rev===existing.revision_key){duplicate++;continue;}
           // Keep the entire revision history searchable. A repeated earlier revision
@@ -123,22 +157,26 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           const pub=asDate(n.published_at);
           const priorPub=mostRecent.data?.detail?.published_at as string|undefined ?? existing.published_at;
           if(!pub || (priorPub&&Date.parse(pub)<Date.parse(priorPub))){duplicate++;continue;}
-          const next = asDate(n.offer_deadline);
+          const declared = asDate(n.offer_deadline);
+          const verified=insertedDeadlineEvidence.get(existing.id);
+          // A newly discovered historical case already has the most recent linked deadline
+          // from this slice. Keep earlier revisions auditable without briefly regressing it.
+          const next=verified&&Date.parse(pub)<verified.published?null:declared;
           // An update with no deadline does not erase it or touch questions/site visit.
           const change = await db.from("tender_cases").update({revision_key:rev,...(next?{offer_deadline:next}:{})})
             .eq("workspace_id",workspaceId).eq("id",existing.id).select("id").single();
           if(change.error)throw change.error;
           await event(db,workspaceId,existing.id,"source_change",{revision:rev,published_at:pub,source_url:sourceUrl,
-            old_deadline:existing.offer_deadline,new_deadline:next ?? existing.offer_deadline,title:n.title,may_change_scope:true});
+            old_deadline:existing.offer_deadline,new_deadline:next ?? existing.offer_deadline,...(declared&&!next&&{historical_declared_deadline:declared}),title:n.title,may_change_scope:true});
           existing.revision_key=rev;
           if(next)existing.offer_deadline=next;
           updated++;continue;
         }
         if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;continue;}
         const due = asDate(n.offer_deadline);
-        const extended=mode==="regional"&&n.reference?latestDeadlineByRef.get(`${source}:${n.reference.trim()}`):undefined;
-        const eligibleDue=extended&&extended.published>=Date.parse(n.published_at??"")?extended.due:due;
-        if((mode==="regional"&&!eligibleDue)||(eligibleDue&&Date.parse(eligibleDue)<=now.valueOf())){filtered++;continue;}
+        const extended=regionalDeadlines?.get(`${source}:${ext}`);
+        const eligibleDue=extended?.due??due;
+        if(extended?.ambiguous||(mode==="regional"&&!eligibleDue)||(eligibleDue&&Date.parse(eligibleDue)<=now.valueOf())){filtered++;continue;}
         const latitude=typeof n.latitude==="number"&&Number.isFinite(n.latitude)&&Math.abs(n.latitude)<=90?n.latitude:null;
         const longitude=typeof n.longitude==="number"&&Number.isFinite(n.longitude)&&Math.abs(n.longitude)<=180?n.longitude:null;
         const complete = latitude!==null && longitude!==null;
@@ -149,10 +187,21 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const acceptedDistance=locationState==="inside"?range:null;
         const old=existingGeo.get(`${source}:${ext}`);
         if(old){
-          if(old.status==="new"&&old.updated_at&&!old.location_review_source?.startsWith("ręczna ")&&old.latitude===null&&old.longitude===null&&complete&&accuracy!==null){
-            const change=await db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude,longitude,location_accuracy_km:accuracy,distance_km:acceptedDistance,...reviewPatch(n,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at).is("latitude",null).is("longitude",null).select("id").maybeSingle();
+          const manual=old.location_review_source?.startsWith("ręczna ");
+          const previousPoint=old.latitude!==null&&old.longitude!==null;
+          const upgraded=previousPoint&&(old.location_accuracy_km??0)>0.1&&accuracy===0.1;
+          const sameAddress=validAddressQuery(old.location_review_address)&&validAddressQuery(n.address_query)&&addressKey(old.location_review_address)===addressKey(n.address_query);
+          const dueReview=!old.location_review_next_at||Date.parse(old.location_review_next_at)<=now.valueOf();
+          if(old.status==="new"&&old.updated_at&&!manual&&complete&&accuracy!==null&&(!previousPoint||upgraded)){
+            const update=db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude,longitude,location_accuracy_km:accuracy,distance_km:acceptedDistance,...reviewPatch(n,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at);
+            const change=await (previousPoint?update.eq("latitude",old.latitude).eq("longitude",old.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();
             if(change.error)throw change.error;
-            if(change.data){await event(db,workspaceId,old.id,"location_enriched",{source_url:sourceUrl,location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null});geolocationUpdated++;}
+            if(change.data){await event(db,workspaceId,old.id,"location_enriched",{source_url:sourceUrl,location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(upgraded&&{origin:"precise_address_upgrade"})});geolocationUpdated++;}
+          }else if(old.status==="new"&&old.updated_at&&!manual&&validAddressQuery(n.address_query)&&dueReview&&(!sameAddress||n.address_attempted)&&(!previousPoint||(old.location_accuracy_km??0)>0.1)&&n.address_resolution!=="not_needed"){
+            // Persist only official public evidence for bounded later retries.
+            const evidence=previousPoint?{...n,latitude:old.latitude!,longitude:old.longitude!,location_accuracy_km:old.location_accuracy_km!,work_location:old.work_location??n.work_location,location_review_source:old.location_review_source??n.location_review_source,location_review_reason:n.address_attempted?n.location_review_reason:old.location_review_reason??n.location_review_reason,location_review_status:"located" as const}:n;
+            const update=db.from("tender_cases").update(reviewPatch(evidence,now,old.location_review_attempts??0)).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at);
+            const change=await (previousPoint?update.eq("latitude",old.latitude).eq("longitude",old.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();if(change.error)throw change.error;
           }
           duplicate++;continue;
         }
@@ -160,7 +209,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         // Do not turn a nationwide unresolved notice into a local opportunity.
         // Only a candidate with a plausible locality hint can join review.
         // The dashboard separates these from verified in-radius results.
-        if(locationState==="unknown"&&((!n.locality_query&&n.location_review_status!=="multi_site"&&n.location_review_status!=="area")||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
+        if(locationState==="unknown"&&((!n.address_query&&!n.locality_query&&n.location_review_status!=="multi_site"&&n.location_review_status!=="area")||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
         const ref=n.reference?.trim().slice(0,200) || null;
         if(ref&&n.buyer){
           const cross=await db.from("tender_cases").select("id").eq("workspace_id",workspaceId).eq("reference",ref)
@@ -172,12 +221,13 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
-          latitude:complete?latitude:null,longitude:complete?longitude:null,location_accuracy_km:accuracy,distance_km:acceptedDistance,offer_deadline:due,published_at:asDate(n.published_at),
+          latitude:complete?latitude:null,longitude:complete?longitude:null,location_accuracy_km:accuracy,distance_km:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),
           status:"new",...reviewPatch(n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
         if(insert.error?.code==="23505"){duplicate++;continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",province})});
+          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
+        if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
         created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
@@ -186,13 +236,13 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     // Resolve older, previously unlocated records from this same workspace;
     // new record review fields prevent immediately repeating the feed's lookup.
     if(input.reprocessExisting!==false){
-      try{locationReview=await reviewPendingLocations({db,workspaceId,settings,now,notices:feeds.notices});geolocationUpdated+=locationReview.located;}
+      try{locationReview=await reviewPendingLocations({db,workspaceId,settings,now,notices:sorted,maxLookups:geocoding?.blocked?0:6,maxAddressLookups:geocoding?.blocked?0:Math.max(0,5-addressAttempted)});geolocationUpdated+=locationReview.located;}
       catch{locationReview={...EMPTY_LOCATION_REVIEW,failed:1};}
     }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,valueUpdated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(locationReview&&{locationReview}),mode, ...(province&&mode==="regional"&&{province}), day:warsawSlot(now).date};
+  const summary={created,updated,valueUpdated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

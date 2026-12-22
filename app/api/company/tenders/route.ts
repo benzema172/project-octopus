@@ -11,7 +11,7 @@ import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM,
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
 import { isIndustry } from "@/lib/tenders/industries";
-import { isBzpProvince,BZP_PROVINCES } from "@/lib/tenders/bzp-regions";
+import { isBzpProvince,BZP_PROVINCES,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,REGIONAL_WINDOWS } from "@/lib/tenders/bzp-regions";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
 import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier } from "@/lib/tenders/value";
 
@@ -206,10 +206,14 @@ export async function POST(request:Request){
       if(!settings?.enabled)throw new InputError("Włącz i zapisz profil skanera przed uruchomieniem.");
       const regional=action==="regionalScan";
       const province=b.province;
+      const regionalWindow=b.window===undefined?DEFAULT_REGIONAL_WINDOW:b.window;
       if(regional&&(!settings.sources.includes("bzp")||!isBzpProvince(province)))throw new InputError("Włącz BZP i wybierz województwo zamawiającego.");
-      const scan=await runTenderScan({workspaceId,settings,mode:regional?"regional":"manual",...(regional&&isBzpProvince(province)&&{regionalProvince:province})});
-      const summary=object(scan.summary);const message=scan.status==="skipped"?"Skan pominięty: odczekaj 2 minuty od ostatniego skanu i nie uruchamiaj go w godzinie 20:00–20:59.":scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
-      return reply({ok:scan.status!=="error",scan:{...scan,message:regional&&isBzpProvince(province)?`Uzupełnienie BZP (14 dni, zamawiający: ${BZP_PROVINCES[province]}). ${message}`:message}});
+      if(regional&&!isRegionalWindow(regionalWindow))throw new InputError("Wybierz obsługiwany przedział publikacji BZP.");
+      if(!regional&&b.window!==undefined)throw new InputError("Przedział publikacji dotyczy tylko zadań regionalnych.");
+      const scan=await runTenderScan({workspaceId,settings,mode:regional?"regional":"manual",...(regional&&isBzpProvince(province)&&isRegionalWindow(regionalWindow)&&{regionalProvince:province,regionalWindow})});
+      const summary=object(scan.summary);
+      const message=("deduplicated" in scan&&scan.deduplicated)?`Ten zakres ma już zapisany skan na dziś (${scan.status}). Wyświetlono poprzedni wynik, bez ponownego pobrania źródeł.`:scan.status==="skipped"?(summary.reason==="daily_window"?"Okno 19:58–20:59 jest zarezerwowane dla skanera dziennego.":summary.reason==="day_mismatch"?"Zmieniła się data w Polsce. Uruchom skan ponownie.":"Skan pominięty: odczekaj co najmniej 2 minuty od ostatniego skanu w tej przestrzeni."):scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
+      return reply({ok:scan.status!=="error",scan:{...scan,message:regional&&isBzpProvince(province)&&isRegionalWindow(regionalWindow)?`Uzupełnienie BZP (${REGIONAL_WINDOWS[regionalWindow].label}, zamawiający: ${BZP_PROVINCES[province]}). ${message}`:message}});
     }
     if(action==="create"){
       const data=normalizePatch(b.tender);
@@ -242,7 +246,7 @@ export async function POST(request:Request){
       const location_accuracy_km=num(x.accuracy_km??2,0,150,"niepewność lokalizacji");
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
       const range=distanceKm(settings.center_lat,settings.center_lon,latitude,longitude),locationState=tenderScanDistance(range,settings.radius_km,location_accuracy_km);
-      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_address:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
       await insertEvent(db,workspaceId,tenderId,user.id,"location_user_verified",{work_location,source_url,latitude,longitude,location_accuracy_km,location_state:locationState,previous:{work_location:tender.work_location,latitude:tender.latitude,longitude:tender.longitude}});
       return reply({ok:true,tender:updated,message:"Zapisano wskazane miejsce robót, bez zmiany etapu udziału."});
     }
@@ -338,7 +342,7 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
-      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_attempts:0});}
+      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
       if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
       if("status" in x){

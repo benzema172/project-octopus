@@ -13,7 +13,7 @@ import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-ge
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
-import { BZP_PROVINCES, type BzpProvince } from "@/lib/tenders/bzp-regions";
+import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
 import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesPhase} from "./tender-loop-view";
 type Tender = {
@@ -89,7 +89,7 @@ function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings;
   return <section className={styles.panel}>
     <div className={workspaceStyles.viewHead}><div><h2>Profil monitorowania</h2><p>{profile.enabled ? "Włączony" : "Wyłączony"} · {profile.area_label} + {profile.radius_km} km</p></div></div>
     <div className={styles.stack}>
-      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w Polsce). Do starszych publikacji dostępne jest osobne uzupełnienie BZP z ostatnich 14 dni. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
+      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w Polsce). Osobne uzupełnienie BZP umożliwia przegląd publikacji do 60 dni wstecz, po jednym ograniczonym przedziale i województwie na skan. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
       {canWrite && <form key={profileKey} className={`${styles.grid} ${styles.fieldset}`} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -691,7 +691,15 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
             <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
           </div></div></section>
-          {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<details className={styles.panel}><summary>Uzupełnij starsze ogłoszenia BZP (14 dni)</summary><div className={styles.stack}><p className={styles.muted}>Dodatkowy skan według województwa siedziby zamawiającego. W promieniu pokażą się wyłącznie miejsca robót ustalone niezależnie od siedziby. Ogólnopolski skaner 36 godzin pozostaje bez zmian.</p><form className={styles.toolbar} onSubmit={event=>{event.preventDefault();const p=String(new FormData(event.currentTarget).get("province")) as BzpProvince;void mutate("regionalScan",{province:p},"Skan regionalny zakończony.");}}><Field label="Województwo zamawiającego"><select name="province" defaultValue={profile.area_label.toLocaleLowerCase("pl").includes("wągrow")?"PL30":""} required><option value="" disabled>Wybierz województwo</option>{Object.entries(BZP_PROVINCES).map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></Field><button className={styles.primary} disabled={busy}>Uzupełnij listę</button></form></div></details>}
+          {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<details className={styles.panel}><summary>Uzupełnij starsze ogłoszenia BZP (do 60 dni)</summary><div className={styles.stack}>
+            <p className={styles.muted}>Uzupełnienie obejmuje publikacje z jednego wybranego przedziału według województwa siedziby zamawiającego, z przyszłym terminem ofert znanym z ogłoszenia lub znalezionej rewizji. Do promienia kwalifikuje się wyłącznie niezależnie ustalone miejsce robót. Ogólnopolski skaner 36 godzin pozostaje bez zmian.</p>
+            <form className={styles.toolbar} onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const p=String(form.get("province")) as BzpProvince;const window=String(form.get("window")) as RegionalWindow;void mutate("regionalScan",{province:p,window},"Skan regionalny zakończony.");}}>
+              <Field label="Województwo zamawiającego"><select name="province" defaultValue={profile.area_label.toLocaleLowerCase("pl").includes("wągrow")?"PL30":""} required><option value="" disabled>Wybierz województwo</option>{Object.entries(BZP_PROVINCES).map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></Field>
+              <Field label="Wiek publikacji (jedno okno)"><select name="window" defaultValue={DEFAULT_REGIONAL_WINDOW} required><option value={DEFAULT_REGIONAL_WINDOW}>{REGIONAL_WINDOWS.recent.label}</option>{(["15-30","31-60"] as const).map(group=><optgroup key={group} label={group.replace("-","–")+" dni temu"}>{Object.entries(REGIONAL_WINDOWS).filter(([,item])=>item.group===group).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</optgroup>)}</select></Field>
+              <button type="submit" className={styles.primary} disabled={busy}>Uzupełnij wybrany przedział</button>
+            </form>
+            <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
+          </div></details>}
           <Profile key={JSON.stringify(profile)} profile={profile} runs={index.runs ?? []} canWrite={canSettings} busy={busy} mutate={mutate} />
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
