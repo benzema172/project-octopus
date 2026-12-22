@@ -13,6 +13,7 @@ import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/ma
 import { isIndustry } from "@/lib/tenders/industries";
 import { isBzpProvince,BZP_PROVINCES } from "@/lib/tenders/bzp-regions";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
+import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier } from "@/lib/tenders/value";
 
 export const runtime = "nodejs";
 export const maxDuration = 150;
@@ -154,7 +155,8 @@ export async function GET(request:Request){
       db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle(),
       db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
     ]);
-    return reply({tenders:checked(cases)??[],settings:checked(settings)??emptyScanSettings(workspaceId),runs:checked(runs)??[]});
+    const profile=checked(settings)??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
+    return reply({tenders:(checked(cases)??[]).map(row=>withTenderValueTier(row,thresholds)),settings:{...profile,...thresholds},runs:checked(runs)??[]});
   }catch(e){return recover(e);}
 }
 export async function POST(request:Request){
@@ -170,7 +172,7 @@ export async function POST(request:Request){
     const workspaceId=uuid(b.workspaceId,"firma");
     const action=trim(b.action,35);
     const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
-    const user=await auth(request,workspaceId,approvalAction?"approve":action==="settings"?"admin":"write");
+    const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds"].includes(action)?"admin":"write");
     const db=createServiceSupabaseClient();
     if(action==="settings"){
       const x=object(b.settings);
@@ -191,6 +193,14 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources,industries:row.industries,radius_km:row.radius_km});
       return reply({ok:true,settings});
     }
+    if(action==="valueThresholds"){
+      const thresholds=parseValueThresholds(b.thresholds);
+      if(!thresholds)throw new InputError("Podaj dodatnie progi PLN, przy czym drugi musi być wyższy od pierwszego (maks. 2 miejsca po przecinku).");
+      // A settings-only write must preserve the geographical scanner profile.
+      const settings=checked(await db.from("tender_settings").upsert({workspace_id:workspaceId,...thresholds},{onConflict:"workspace_id"}).select("*").single());
+      await insertEvent(db,workspaceId,null,user.id,"value_thresholds_changed",thresholds);
+      return reply({ok:true,settings});
+    }
     if(action==="scan"||action==="regionalScan"){
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>());
       if(!settings?.enabled)throw new InputError("Włącz i zapisz profil skanera przed uruchomieniem.");
@@ -208,10 +218,21 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="setTenderValue"){
+      const value=b.value===null?null:parseTenderValue(b.value);
+      if(b.value!==null&&!value)throw new InputError("Podaj potwierdzoną dodatnią wartość PLN, podstawę netto/brutto i źródło HTTPS z opisem dowodu. Budżet zamawiającego jest kwotą brutto.");
+      if(value?.kind==="buyer_budget"&&(!tender.offer_deadline||!Number.isFinite(Date.parse(tender.offer_deadline))||Date.parse(tender.offer_deadline)>Date.now()))throw new InputError("Zapisuj budżet zamawiającego po potwierdzonym upływie terminu składania ofert.");
+      const patch=value?{value_pln:value.amount_pln,value_basis:value.basis,value_kind:value.kind,value_source_url:value.source_url,value_evidence:value.evidence,value_recorded_at:new Date().toISOString()}:
+        {value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null};
+      const previous=Object.fromEntries(Object.keys(patch).map(key=>[key,tender[key]??null]));
+      const updated=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      await insertEvent(db,workspaceId,tenderId,user.id,"tender_value_changed",{previous,current:patch});
+      return reply({ok:true,tender:updated,message:value?"Zapisano potwierdzoną wartość zamówienia bez zmiany etapu.":"Usunięto oznaczenie wielkości; wartość pozostaje nieznana."});
+    }
     if(action==="verifyLocation"){
       const x=object(b.location);
       if(x.confirmed!==true)throw new InputError("Potwierdź, że współrzędne dotyczą miejsca robót zgodnego ze źródłem.");

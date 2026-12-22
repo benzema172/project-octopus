@@ -20,6 +20,7 @@ vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
+vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
@@ -215,5 +216,35 @@ describe("Expandable TenderLoop profile", () => {
   it.each([{...valid,radius_km:151},{...valid,industries:["unknown"]},{...valid,industries:[],keywords:[]},{...valid,sources:["unsupported"]}])("rejects invalid selection without writing", async settings=>{
     expect((await POST(post({action:"settings",settings}))).status).toBe(400);
     expect(mock.from).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("Tender size API",()=>{
+  const thresholds={value_low_max_pln:500000,value_mid_max_pln:2000000};
+  it("requires admin access for threshold changes and write access for a verified value",async()=>{
+    mock.access.mockResolvedValue(false);
+    for(const [action,level] of [["valueThresholds","admin"],["setTenderValue","write"]]){
+      expect((await POST(post({action,thresholds,value:null}))).status).toBe(403);
+      expect(mock.access).toHaveBeenLastCalledWith({workspaceId,userId:actor.id,domain:"investments",level});
+    }
+    expect(mock.service).not.toHaveBeenCalled();
+  });
+  it("saves only the value thresholds in the authenticated workspace, preserving scanner settings",async()=>{
+    const builder={upsert:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{...thresholds},error:null})};
+    builder.upsert.mockReturnValue(builder);builder.select.mockReturnValue(builder);
+    const events={insert:vi.fn().mockResolvedValue({data:null,error:null})};
+    mock.from.mockReturnValueOnce(builder).mockReturnValueOnce(events);
+    expect((await POST(post({action:"valueThresholds",thresholds}))).status).toBe(200);
+    expect(builder.upsert).toHaveBeenCalledWith({workspace_id:workspaceId,...thresholds},{onConflict:"workspace_id"});
+    expect(events.insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:workspaceId,tender_id:null,kind:"value_thresholds_changed"}));
+  });
+  it("rejects inverted thresholds and never touches another tenant's tender",async()=>{
+    expect((await POST(post({action:"valueThresholds",thresholds:{value_low_max_pln:3,value_mid_max_pln:1}}))).status).toBe(400);
+    expect(mock.from).not.toHaveBeenCalled();
+    const missing=query(null);mock.from.mockReturnValueOnce(missing);
+    expect((await POST(post({action:"setTenderValue",value:null}))).status).toBe(404);
+    expect(missing.eq.mock.calls).toEqual([["workspace_id",workspaceId],["id",tenderId]]);
+    expect(mock.from).toHaveBeenCalledExactlyOnceWith("tender_cases");
   });
 });

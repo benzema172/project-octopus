@@ -16,6 +16,7 @@ vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
+vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
@@ -88,7 +89,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);
@@ -107,6 +108,24 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     }
     const created = await post("create", { tender: { title: "Syntetyczna sieć wodociągowa" } }, 201);
     tenderId = created.tender.id;
+    const confirmedValue={amount_pln:500000,basis:"net",kind:"official_estimate",source_url:"https://example.test/notice",evidence:"Syntetyczny dokument: punkt 4",confirmed:true};
+    await post("setTenderValue",{value:{...confirmedValue,confirmed:false}},400);
+    await post("setTenderValue",{value:{...confirmedValue,kind:"buyer_budget",basis:"gross"}},400);
+    const valued=await post("setTenderValue",{value:confirmedValue},200);
+    expect(valued.tender).toMatchObject({status:"new",value_basis:"net",value_kind:"official_estimate"});
+    expect(Number(valued.tender.value_pln)).toBe(500000);
+    // Cross-tenant ID cannot mutate or disclose the row, even with access to that tenant.
+    const valueOther="10000000-0000-4000-8000-000000000002";
+    await db.exec("reset role");await db.query("insert into public.workspaces values ($1)",[valueOther]);await db.exec("set role service_role");
+    await post("setTenderValue",{workspaceId:valueOther,value:{...confirmedValue,amount_pln:1}},404);
+    expect((await get()).status).toBe(200);
+    const listed=await GET(new Request(endpoint+"?workspaceId="+workspaceId));
+    expect(listed.status).toBe(200);expect((await listed.json()).tenders).toEqual(expect.arrayContaining([expect.objectContaining({id:tenderId,value_tier:"$"})]));
+    const cleared=await post("setTenderValue",{value:null},200);
+    expect(cleared.tender).toMatchObject({status:"new",value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null});
+    const valueEvents=await db.query("select kind,detail from public.tender_events where tender_id=$1 and kind='tender_value_changed' order by created_at",[tenderId]);
+    expect(valueEvents.rows).toHaveLength(2);
+
     await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:false}},400);
     const pin=await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},200);
     expect(pin.tender).toMatchObject({status:"new",latitude:52.81,longitude:17.2});expect(Number(pin.tender.location_accuracy_km)).toBe(0);

@@ -1,0 +1,44 @@
+import type { Phase } from "./tender-loop-view";
+
+export const WORKSPACE_VIEWS = {
+  overview: { label: "Przegląd i mapa", description: "Gdzie są inwestycje" },
+  cases: { label: "Postępowania", description: "Wybór i decyzje" },
+  deadlines: { label: "Terminy", description: "Oferty, pytania, wizje" },
+  scanner: { label: "Skaner i ustawienia", description: "Źródła i promień" },
+  detail: { label: "Karta przetargu", description: "Wybrane postępowanie" },
+} as const;
+export type WorkspaceView = keyof typeof WORKSPACE_VIEWS;
+export const TENDER_DETAIL_VIEWS = {
+  decision: "Status i decyzja",
+  documents: "Zmiany i dokumenty",
+  questions: "Pytania",
+  estimate: "Kosztorys",
+  market: "Porównanie ofert",
+} as const;
+export type TenderDetailView = keyof typeof TENDER_DETAIL_VIEWS;
+export const isOpenTender = (status: Phase) => !["rejected", "archived"].includes(status);
+export const canEstimate = (status: Phase) => ["detailed", "priced", "submitted", "archived"].includes(status);
+export const DEADLINE_LABELS = { offer: "Składanie ofert", questions: "Termin pytań", visit: "Wizja lokalna" } as const;
+type DeadlineKind = keyof typeof DEADLINE_LABELS;
+type DeadlineTender = { id: string; title: string; status: Phase; offer_deadline?: string|null; questions_deadline?: string|null; site_visit_at?: string|null };
+export type TenderDeadline = { tenderId: string; title: string; status: Phase; kind: DeadlineKind; at: string; timestamp: number };
+export function deadlineAgenda<T extends DeadlineTender>(tenders: readonly T[], now: number, includeClosed = false) {
+  const upcoming: TenderDeadline[] = [], later: TenderDeadline[] = [], past: TenderDeadline[] = [], undated: T[] = [];
+  for (const tender of tenders) {
+    if (!includeClosed && !isOpenTender(tender.status)) continue;
+    const fields = [ ["offer", tender.offer_deadline], ["questions", tender.questions_deadline], ["visit", tender.site_visit_at] ] as const;
+    for (const [kind, at] of fields) {
+      const timestamp = at ? Date.parse(at) : NaN;
+      if (!Number.isFinite(timestamp) || !at) { if (kind === "offer") undated.push(tender); continue; }
+      const record = {tenderId: tender.id, title: tender.title, status: tender.status, kind, at, timestamp};
+      (timestamp <= now ? past : timestamp - now <= 7 * 86400000 ? upcoming : later).push(record);
+    }
+  }
+  const asc = (a: TenderDeadline, b: TenderDeadline) => a.timestamp - b.timestamp || a.tenderId.localeCompare(b.tenderId) || a.kind.localeCompare(b.kind);
+  return { upcoming: upcoming.sort(asc), later: later.sort(asc), past: past.sort((a,b) => -asc(a,b)), undated };
+}
+export function compareOfferDeadline(a: DeadlineTender, b: DeadlineTender, now: number) {
+  const at = a.offer_deadline ? Date.parse(a.offer_deadline) : NaN, bt = b.offer_deadline ? Date.parse(b.offer_deadline) : NaN;
+  const rank = (time: number) => !Number.isFinite(time) ? 1 : time > now ? 0 : 2;
+  return rank(at) - rank(bt) || (Number.isFinite(at) && Number.isFinite(bt) ? (at > now ? at - bt : bt - at) : 0) || a.title.localeCompare(b.title, "pl");
+}
