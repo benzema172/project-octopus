@@ -81,3 +81,10 @@
 .deadline[data-state=future] { background:#e1f4dd; color:#256a2c; }
 .reviewCard { border:1px solid #e6deed; background:#f8f6fb; border-radius:10px; padding:10px; display:grid; gap:8px; }
 .summary > div[data-summary="Wycenione"],.summary > div[data-summary="Złożone"] { background:#e1f4dd; border-color:#c5e5bb; color:#256a2c; }
+/* Private market benchmark: visually distinct from submitted-offer status. */
+.marketSummary > div { min-width:0; overflow-wrap:anywhere; }
+.marketSummary > div[data-market="net"],.marketSummary > div[data-market="gross"] { background:#f4effe; border-color:#e0d1fa; color:#5738a0; }
+.marketSummary > div[data-market="cost"] { background:#eff6ff; border-color:#cfe2ff; color:#185aaf; }
+.marketSummary > div[data-market="rank"] { background:#fff6e8; border-color:#f5dcad; color:#935310; }
+.marketSummary strong { font-size:clamp(.95rem,2vw,1.22rem); }
+.marketOffer { border-bottom:1px solid #e8e1ec; padding:6px 0; overflow-wrap:anywhere; }

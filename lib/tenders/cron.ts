@@ -1,38 +1,59 @@
 import "server-only";
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { fetchTenderFeeds } from "./scanner";
 import { runTenderScan, isTenderRelevant, type ScanSettings } from "./run-scan";
 import { warsawSlot } from "./policy";
+import { operationalLog, requestIdFrom } from "../observability/server-logger";
 
 const json=(value:unknown,status=200)=>NextResponse.json(value,{status,headers:{"Cache-Control":"no-store"}});
-export async function tenderDailyCron(request: Request, secret: string | undefined) {
-  const given=request.headers.get("authorization")?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
-  if(!secret || !given || Buffer.byteLength(secret)!==Buffer.byteLength(given) || !timingSafeEqual(Buffer.from(secret),Buffer.from(given)))
-    return json({error:"Brak uprawnień do automatyzacji."},401);
+function equalSecret(a: string, b: string) {
+  return Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+}
+function validScheduledSignature(authorization:string|null,secret:string,now:Date) {
+  const match=authorization?.match(/^TenderLoop v1:(\d{10}):([a-f0-9]{64})$/);
+  if(!match)return false;
+  const issued=Number(match[1]);
+  const elapsed=Math.floor(now.valueOf()/1000)-issued;
+  if(elapsed< -30||elapsed>300||warsawSlot(new Date(issued*1000)).date!==warsawSlot(now).date)return false;
+  const expected=createHmac("sha256",secret).update(`tenderloop:daily:v1:${issued}`).digest("hex");
+  return equalSecret(expected,match[2]);
+}
+export async function tenderDailyCron(request: Request, secret: string | undefined, options: { signed?: boolean } = {}) {
+  const requestId=requestIdFrom(request);
+  const started=performance.now();
+  const route=new URL(request.url).pathname;
+  const log=(level:"info"|"warn"|"error",event:string,status:number,meta:Record<string,string|number|boolean>={})=>
+    operationalLog(level,{event,route,method:request.method,module:"tenderloop",requestId,status,durationMs:performance.now()-started,meta});
+  const authorization=request.headers.get("authorization");
   const now=new Date();
+  const given=authorization?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
+  if(!secret || !(options.signed?validScheduledSignature(authorization,secret,now):given&&equalSecret(secret,given)))
+    { log("warn","tenderloop_cron.unauthorized",401,{configured:Boolean(secret)}); return json({error:"Brak uprawnień do automatyzacji."},401); }
   const slot=warsawSlot(now);
   // One UTC schedule for CEST and one for CET; the out-of-window invocation
   // has no database/provider side effects. Hobby delivery is within the hour.
-  if(slot.hour!==20)return json({ok:true,skipped:"poza godziną 20:00 Europe/Warsaw",day:slot.date});
+  if(!options.signed&&slot.hour!==20)return json({ok:true,skipped:"poza godziną 20:00 Europe/Warsaw",day:slot.date});
   try{
     const db=createServiceSupabaseClient();
     const {data,error}=await db.from("tender_settings").select("*").eq("enabled",true).order("workspace_id").limit(51).returns<Array<ScanSettings & {workspace_id:string}>>();
     if(error)throw error;
-    if(!data?.length)return json({ok:true,workspaces:0});
+    if(!data?.length){log("info","tenderloop_cron.no_profiles",200);return json({ok:true,workspaces:0});}
     // Public feed results can be fetched once, then filtered per workspace.
-    const all=await fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries))});
+    let all: ReturnType<typeof fetchTenderFeeds> | undefined;
+    const loadShared=()=>all??=fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries))});
     const results=[];
     for(const settings of data.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
         const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:"daily",now,
-          feeds:{notices:all.notices.filter(n=>allowed.has(n.source)),sources:all.sources.filter(n=>allowed.has(n.source)),geocoding:all.geocoding}});
+          loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});
       }catch{results.push({workspaceId:settings.workspace_id,status:"error"});}
     }
-    const incomplete=data.length>50 || results.some(r=>r.status==="error"||r.status==="partial");
-    return json({ok:!incomplete,workspaces:results.length,day:slot.date,incomplete,results},incomplete?207:200);
-  }catch{return json({error:"Nie udało się wykonać skanu przetargów."},503);}
+    const incomplete=data.length>50 || results.some(r=>r.status!=="ok");
+    log(incomplete?"warn":"info","tenderloop_cron.finished",incomplete?207:200,{workspaces:results.length,failed:results.filter(r=>r.status!=="ok").length,day:slot.date});
+    return json({ok:!incomplete,workspaces:results.length,day:slot.date,incomplete,...(!options.signed&&{results})},incomplete?207:200);
+  }catch{log("error","tenderloop_cron.failed",503,{day:slot.date});return json({error:"Nie udało się wykonać skanu przetargów."},503);}
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import styles from "./TenderLoop.module.css";
 import TenderEstimate from "./TenderEstimate";
 import TenderRadiusMap from "./TenderRadiusMap";
+import TenderMarketComparison from "./TenderMarketComparison";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { distanceKm, MAX_RADIUS_KM } from "@/lib/tenders/policy";
@@ -440,6 +441,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     </section>
     {["detailed","priced","submitted","archived"].includes(tender.status)&&<TenderEstimate workspaceId={workspaceId} tenderId={tender.id}
       key={tender.id} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved}/>}
+    <TenderMarketComparison key={tender.id} workspaceId={workspaceId} tenderId={tender.id} revision={detail.estimates?.revision??0} canFreeze={canApprove&&["detailed","priced"].includes(tender.status)&&!!tender.offer_deadline&&deadlineInfo(tender.offer_deadline).state!=="past"} canWrite={canWrite} busy={busy} mutate={mutate}/>
     <DocumentRevisions detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
     <Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />
   </div>;

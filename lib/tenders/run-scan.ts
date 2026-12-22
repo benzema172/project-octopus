@@ -29,7 +29,7 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"; now?:Date; feeds?:Feeds}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
@@ -47,7 +47,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let geocoding:Feeds["geocoding"];
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries)});
+    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries)}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     const validLink=(u?:string)=>u?externalLink(u):null;
     const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||

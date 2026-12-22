@@ -20,7 +20,7 @@ test("the SQL migrations preserve immutable estimate revisions and prevent dupli
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222200000_tenderloop_market_comparison.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1), ($2)", [workspace, other]);
@@ -38,6 +38,11 @@ test("the SQL migrations preserve immutable estimate revisions and prevent dupli
     const resolution = JSON.stringify({ event_id: "synthetic-clarification", estimate_revision: 2 });
     await db.query(recordResolution, [workspace, tender, resolution]);
     await expect(db.query(recordResolution, [workspace, tender, resolution])).rejects.toMatchObject({ code: "23505" });
+    const price="insert into public.tender_events(workspace_id,tender_id,kind,detail) values ($1,$2,'hypothetical_price_frozen',$3)";
+    await db.query(price,[workspace,tender,JSON.stringify({gross:123.45})]);
+    await expect(db.query(price,[workspace,tender,JSON.stringify({gross:200})])).rejects.toMatchObject({code:"23505"});
+    await expect(db.query(price,[other,tender,"{}"])) .rejects.toMatchObject({code:"23503"});
+    expect((await db.query("select detail from tender_events where kind='hypothetical_price_frozen'")).rows).toEqual([{detail:{gross:123.45}}]);
     await db.exec("reset role; set role authenticated");
     await expect(db.query("select * from public.tender_estimate_revisions")).rejects.toMatchObject({ code: "42501" });
     await expect(db.query("select * from public.tender_events")).rejects.toMatchObject({ code: "42501" });
