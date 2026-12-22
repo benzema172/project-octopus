@@ -7,7 +7,7 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
-import { canTransitionTender, defaults, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
+import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
 import { isIndustry } from "@/lib/tenders/industries";
@@ -194,7 +194,7 @@ export async function POST(request:Request){
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>());
       if(!settings?.enabled)throw new InputError("Włącz i zapisz profil skanera przed uruchomieniem.");
       const scan=await runTenderScan({workspaceId,settings,mode:"manual"});
-      const message=scan.status==="ok"?"Skan ukończony. Wynik jest w historii profilu.":scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
+      const summary=object(scan.summary);const message=scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
       return reply({ok:scan.status!=="error",scan:{...scan,message}});
     }
     if(action==="create"){
@@ -204,10 +204,23 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="verifyLocation"){
+      const x=object(b.location);
+      if(x.confirmed!==true)throw new InputError("Potwierdź, że współrzędne dotyczą miejsca robót zgodnego ze źródłem.");
+      const work_location=requiredText(x.work_location,250,"Miejsce robót"),source_url=url(x.source_url);
+      if(!source_url)throw new InputError("Wymagany jest odnośnik HTTPS do źródła lokalizacji.");
+      const latitude=num(x.latitude,49,55,"szerokość geograficzna w Polsce"),longitude=num(x.longitude,14,25,"długość geograficzna w Polsce");
+      const location_accuracy_km=num(x.accuracy_km??2,0,150,"niepewność lokalizacji");
+      const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
+      const range=distanceKm(settings.center_lat,settings.center_lon,latitude,longitude),locationState=tenderScanDistance(range,settings.radius_km,location_accuracy_km);
+      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      await insertEvent(db,workspaceId,tenderId,user.id,"location_user_verified",{work_location,source_url,latitude,longitude,location_accuracy_km,location_state:locationState,previous:{work_location:tender.work_location,latitude:tender.latitude,longitude:tender.longitude}});
+      return reply({ok:true,tender:updated,message:"Zapisano wskazane miejsce robót, bez zmiany etapu udziału."});
+    }
     if(action==="freezeHypotheticalPrice"){
       if(!["detailed","priced"].includes(tender.status as string))throw new InputError("Cena hipotetyczna wymaga dopuszczonej analizy szczegółowej.",409);
       if(!tender.offer_deadline||Date.parse(tender.offer_deadline)<=Date.now())throw new InputError("Wzorzec ceny zapisuj tylko przed potwierdzonym terminem ofert.",409);
@@ -300,6 +313,7 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
+      if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null});}
       const existingChecklist=object(tender.formal_checklist);
       if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
       if("status" in x){

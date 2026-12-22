@@ -88,3 +88,61 @@
 .marketSummary > div[data-market="rank"] { background:#fff6e8; border-color:#f5dcad; color:#935310; }
 .marketSummary strong { font-size:clamp(.95rem,2vw,1.22rem); }
 .marketOffer { border-bottom:1px solid #e8e1ec; padding:6px 0; overflow-wrap:anywhere; }
+/* TenderLoop operation dashboard: a consistent status palette for map, cards, and counters. */
+.shell [data-phase=new] { --stage:#1d65b7;--stageBg:#e8f2ff; }
+.shell [data-phase=formal] { --stage:#a25b08;--stageBg:#fff0d6; }
+.shell [data-phase=observed] { --stage:#087b82;--stageBg:#e2f6f7; }
+.shell [data-phase=detailed] { --stage:#673ab7;--stageBg:#efe5ff; }
+.shell [data-phase=priced] { --stage:#166534;--stageBg:#e6f4e3; }
+.shell [data-phase=submitted] { --stage:#155e75;--stageBg:#cffafe; }
+.shell [data-phase=rejected] { --stage:#a33149;--stageBg:#fce7eb; }
+.shell [data-phase=archived] { --stage:#52525b;--stageBg:#eeedf1; }
+.shell .chip[data-phase] { background:var(--stageBg);color:var(--stage); }
+.overviewStats { display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px; }
+.stageStat { display:grid;gap:7px;min-height:77px;align-content:space-between;text-align:left;background:var(--stageBg);color:var(--stage);border:1px solid color-mix(in srgb,var(--stage) 25%,white);border-radius:11px;padding:10px 12px;cursor:pointer; }
+.stageStat[aria-pressed=true] { outline:2px solid var(--stage);outline-offset:1px; }
+.stageStat small { font-size:.75rem;font-weight:650; }
+.stageStat strong { font-size:1.55rem;line-height:1; }
+.mapDashboard { display:grid;grid-template-columns:minmax(0,1.5fr) minmax(270px,.8fr);gap:14px;align-items:start; }
+.locationPanel { display:grid;gap:10px; }
+.locationPanel .muted { font-size:.82rem;line-height:1.5; }
+.locationPanel h2 { font-size:1.1rem;margin-bottom:7px; }
+.locationTile { display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;padding:12px;border:1px solid color-mix(in srgb,var(--zone) 24%,white);background:var(--zoneBg);color:var(--zone);border-radius:10px;cursor:pointer; }
+.locationTile span { display:grid;gap:4px; }
+.locationTile small { color:#51495c;font-size:.73rem; }
+.locationTile strong { font-size:1.3rem; }
+.locationTile[aria-pressed=true] { outline:2px solid var(--zone);outline-offset:1px; }
+.locationTile[data-location=inside] { --zone:#166534;--zoneBg:#edf9ed; }
+.locationTile[data-location=borderline] { --zone:#935310;--zoneBg:#fff6e8; }
+.locationTile[data-location=unknown] { --zone:#6040a5;--zoneBg:#f4effe; }
+.locationTile[data-location=outside] { --zone:#5a5363;--zoneBg:#f3f1f5; }
+.mapPin { position:absolute;z-index:2;transform:translate(-50%,-50%);border:2px solid white;border-radius:100%;height:28px;min-width:28px;display:grid;place-items:center;box-shadow:0 2px 6px #0005;background:var(--stage);color:white;font-size:12px;font-weight:800;cursor:pointer;padding:0 4px; }
+.mapPin[data-mixed=true] { background:#312e81; }
+.mapPin[data-selected=true] { z-index:3;outline:3px solid #232026;outline-offset:2px; }
+.mapPin:hover { z-index:4;transform:translate(-50%,-50%) scale(1.13); }
+.mapLegend { display:flex;gap:7px 12px;flex-wrap:wrap;padding:9px 14px 0;font-size:.74rem; }
+.mapLegend span { display:inline-flex;align-items:center;gap:5px;color:#31283c; }
+.mapLegend i { height:10px;width:10px;border-radius:50%;background:var(--stage); }
+.mapMetrics { display:flex;flex-wrap:wrap;gap:7px 12px;padding:9px 14px;font-size:.78rem;color:#51495c;margin:0; }
+.pinDetails { display:grid;gap:6px;margin:0 14px 10px;padding:10px;border:1px solid #ded5f1;background:white;border-radius:9px; }
+.pinChoice { display:grid;gap:4px;text-align:left;border:1px solid #e8e1ec;background:white;color:#232026;border-radius:8px;padding:8px;cursor:pointer; }
+.pinChoice[aria-pressed=true] { background:#f7f1fb;border-color:#9e7bc6; }
+.listFull { display:grid;min-width:0; }
+.cardGrid { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:11px; }
+.filters { display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr);gap:8px; }
+.split .filters { grid-template-columns:1fr; }
+.tenderCard { display:grid;gap:7px;min-width:0;align-content:start;border:1px solid #e7deeb;border-left:4px solid var(--stage);border-radius:11px;background:white;padding:11px;overflow-wrap:anywhere; }
+.tenderCard[data-selected=true] { background:var(--stageBg);border-color:var(--stage); }
+.tenderCard small { color:#5f5865;font-size:.79rem; }
+.cardTitle { background:transparent;border:0;text-align:left;color:#272032;font:inherit;font-weight:720;cursor:pointer;overflow-wrap:anywhere;padding:0;line-height:1.35; }
+.cardTitle:hover { color:var(--stage);text-decoration:underline; }
+.quickActions { border-top:1px solid #ebe4ef;display:flex;flex-wrap:wrap;gap:5px;padding-top:8px;margin-top:3px; }
+.quickActions .button,.quickActions .primary { font-size:.77rem;min-height:30px;padding:5px 8px; }
+.emptyState { display:grid;justify-items:start;gap:10px;padding:20px;border:1px dashed #d9c9e6;border-radius:12px;background:#faf7fd; }
+.emptyState p { color:#67606b;font-size:.87rem; }
+.detailPane { display:grid;gap:10px;min-width:0; }
+@media(max-width:900px){.mapDashboard{grid-template-columns:1fr;}.locationPanel{grid-template-columns:repeat(2,minmax(0,1fr));}.locationPanel>div,.locationPanel>p,.locationPanel>.button{grid-column:1/-1;}}
+@media(max-width:600px){.filters,.locationPanel{grid-template-columns:1fr;}.overviewStats{grid-template-columns:repeat(2,minmax(0,1fr));}}
+.detailPane { scroll-margin-top:16px; }
+@media(max-width:900px){.detailPane{grid-row:1;}}
+.mapLegend .mixedLegend i { background:#312e81; }

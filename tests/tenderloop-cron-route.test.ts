@@ -6,12 +6,13 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/tenders/cron", () => import("../lib/tenders/cron"));
 vi.mock("@/lib/env", () => ({ getOptionalEnv: mock.env }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: mock.service }));
-vi.mock("../lib/tenders/scanner", () => ({ fetchTenderFeeds: mock.fetchFeeds }));
+vi.mock("../lib/tenders/scanner", () => ({ fetchTenderFeeds: mock.fetchFeeds,localityPriority:vi.fn(()=>100) }));
 vi.mock("../lib/tenders/run-scan", () => ({ runTenderScan: mock.scan, isTenderRelevant: vi.fn(() => true) }));
 
 import { GET as summer } from "../app/api/cron/tenderloop-summer/route";
 import { GET as winter } from "../app/api/cron/tenderloop-winter/route";
 import { POST as scheduled } from "../app/api/cron/tenderloop-scheduled/route";
+import { POST as repair } from "../app/api/cron/tenderloop-repair/route";
 
 describe("TenderLoop production cron entry points", () => {
   afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
@@ -49,6 +50,19 @@ describe("TenderLoop production cron entry points", () => {
     mock.fetchFeeds.mockClear();mock.scan.mockResolvedValue({status:"running",deduplicated:true});
     const duplicate=await scheduled(request("dedicated-secret"));
     expect(duplicate.status).toBe(207);expect(mock.fetchFeeds).not.toHaveBeenCalled();
+  });
+  it("binds a post-deployment repair signature to one workspace and uses a separate claim",async()=>{
+    vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T21:15:00Z"));mock.env.mockReturnValue("dedicated-secret");
+    const workspace="10000000-0000-4000-8000-000000000001",other="10000000-0000-4000-8000-000000000002",issued=Math.floor(Date.now()/1000);
+    const sign=(message:string)=>createHmac("sha256","dedicated-secret").update(message).digest("hex");
+    const request=(id:string,message:string)=>new Request("https://tender.test/api/cron/tenderloop-repair?workspaceId="+id,{method:"POST",headers:{authorization:`TenderLoop v1:${issued}:${sign(message)}`}});
+    expect((await repair(request(workspace,`tenderloop:daily:v1:${issued}`))).status).toBe(401);
+    expect((await repair(request(other,`tenderloop:repair:v1:${workspace}:${issued}`))).status).toBe(401);
+    expect(mock.service).not.toHaveBeenCalled();
+    const settings=[{workspace_id:workspace,sources:["bzp"],keywords:[]}];const query={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),order:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),returns:vi.fn().mockResolvedValue({data:settings,error:null})};
+    mock.service.mockReturnValue({from:vi.fn().mockReturnValue(query)});mock.scan.mockResolvedValue({status:"ok"});
+    expect((await repair(request(workspace,`tenderloop:repair:v1:${workspace}:${issued}`))).status).toBe(200);
+    expect(query.eq).toHaveBeenCalledWith("workspace_id",workspace);expect(mock.scan).toHaveBeenCalledWith(expect.objectContaining({workspaceId:workspace,mode:"repair"}));
   });
   it("skips a valid invocation outside the Warsaw hour without touching the service", async () => {
     vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T18:45:00Z"));

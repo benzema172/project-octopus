@@ -39,3 +39,12 @@ export function externalLink(value: string) {
     return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
+
+export function tenderScanDistance(distance: number | null, radius: number, accuracy: number | null){
+  if(distance===null)return "unknown";
+  const limit=Number(radius),margin=Number(accuracy??0);
+  if(!Number.isFinite(limit)||!Number.isFinite(margin))return "unknown";
+  if(distance>limit+margin)return "outside";
+  if(margin>0&&distance+margin>=limit)return "borderline";
+  return "inside";
+}

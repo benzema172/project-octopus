@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchTenderFeeds } from "../lib/tenders/scanner";
+import { fetchTenderFeeds,localityPriority } from "../lib/tenders/scanner";
 
 const now = new Date("2025-12-03T19:00:00Z");
 const reference = "ocds-148610-12345678-2222-3333-4444-123456789abc";
@@ -19,6 +19,20 @@ const bzpRow = (overrides = {}) => ({
 const typed = (stub: ReturnType<typeof vi.fn>) => stub as unknown as typeof fetch;
 
 describe("TenderLoop official scanner", () => {
+  it("prioritizes actual local scope over foreign unresolved titles and never uses buyer location as evidence",async()=>{
+    const testRows=[
+      bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Modernizacja obiektów sportowych przy SP 6 w Pruszkowie",organizationProvince:"PL14"}),
+      bzpRow({noticeNumber:"2025/BZP 00512347/01",orderObject:"Budowa garażu",organizationProvince:"PL30",htmlBody:"1.4.2.) Miejscowość: Poznań. 4.2.2.) Krótki opis przedmiotu zamówienia: Budowa garażu w Gołańczy. 4.2.3.) Główny kod CPV: 45000000-7"}),
+      bzpRow({noticeNumber:"2025/BZP 00512348/01",orderObject:"Budowa garażu",organizationCity:"Wągrowiec",organizationProvince:"PL30",htmlBody:"1.4.2.) Miejscowość: Wągrowiec."}),
+      bzpRow({noticeNumber:"2025/BZP 00512349/01",orderObject:"Budowa hali w Obornikach",organizationProvince:"PL30"}),
+    ];
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?testRows:[])))});
+    expect(result.notices[0]).toMatchObject({work_location:"Pruszków",locality_query:"Pruszków"});
+    expect(result.notices[1]).toMatchObject({work_location:"Gołańcz",latitude:52.944711});
+    expect(result.notices[2].latitude).toBeUndefined();expect(result.notices[2].locality_query).toBeUndefined();
+    expect(result.notices[3]).toMatchObject({work_location:"Oborniki",locality_query:"Oborniki"});
+    const center=[{center_lat:52.808,center_lon:17.199,radius_km:40}];expect(localityPriority(result.notices[3],center)).toBeGreaterThan(localityPriority(result.notices[0],center));
+  });
   it("normalizes BZP notices, links changes, applies Warsaw deadline offset, never borrows buyer city", async () => {
     const fetchImpl = vi.fn(async (input: URL) => {
       expect(input.origin + input.pathname).toBe("https://ezamowienia.gov.pl/mo-board/api/v1/notice");

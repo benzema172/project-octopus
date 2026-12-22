@@ -39,7 +39,7 @@ export function parseUugLocality(response:unknown, query:NonNullable<ReturnType<
     latitude,longitude,location_accuracy_km:5,location_registry:"GUGiK UUG / TERYT"};
 }
 type GeographicNotice = { work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; is_update?:boolean };
-export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20) {
+export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20, priority:(notice:T)=>number=()=>0) {
   const groups=new Map<string,T[]>();
   for(const notice of notices){
     if(notice.is_update||notice.latitude!==undefined||!notice.locality_query||!parseLocalityQuery(notice.locality_query))continue;
@@ -47,7 +47,7 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
     const group=groups.get(key);
     if(group)group.push(notice);else groups.set(key,[notice]);
   }
-  const queue=[...groups.values()].slice(0,limit);
+  const queue=[...groups.values()].sort((a,b)=>Math.max(...b.map(priority))-Math.max(...a.map(priority))).slice(0,limit);
   const overall=AbortSignal.timeout(8500);
   let stop=false, attempted=0, matched=0, unavailable=0;
   async function worker(){
