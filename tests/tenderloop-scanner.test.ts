@@ -39,10 +39,13 @@ describe("TenderLoop official scanner", () => {
       }), bzpRow({
         noticeNumber: "2025/BZP 00512347/01",
         orderObject: "Modernizacja budynku w Kaliszu",
+      }), bzpRow({
+        noticeNumber: "2025/BZP 00512348/01",
+        orderObject: "Przebudowa instalacji w Gnieźnie",
       })]);
     });
     const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
-    expect(result.sources).toEqual([{ source: "bzp", status: "ok", count: 3 }]);
+    expect(result.sources).toEqual([{ source: "bzp", status: "ok", count: 5 }]);
     expect(result.notices[0]).toMatchObject({
       reference, work_location: "Rogoźno", latitude: 52.750389, longitude: 16.998661,
       cpv: ["45331210-1", "45310000-3"], offer_deadline: "2025-12-12T08:00:00.000Z",
@@ -50,10 +53,20 @@ describe("TenderLoop official scanner", () => {
     });
     expect(result.notices[1].work_location).toBeUndefined();
     expect(result.notices[1].latitude).toBeUndefined();
-    expect(result.notices[2]).toMatchObject({
+    // Retain locality pins both in the former cut-off band and beyond it.
+    expect(result.notices[2]).toMatchObject({ work_location: "Kalisz", latitude: 51.751331, longitude: 18.133981, location_accuracy_km: 2 });
+    expect(result.notices[3]).toMatchObject({ work_location: "Gniezno", latitude: 52.541414, longitude: 17.588831 });
+    expect(result.notices[4]).toMatchObject({
       reference, prior_external_id: "2025/BZP 00512345/01", is_update: true,
       revision_key: "2025/BZP 00512999/01", offer_deadline: "2025-12-15T11:00:00.000Z",
     });
+  });
+  it("preserves normalized notices for workspace-specific custom keyword selection", async () => {
+    const fetchImpl = vi.fn(async (input: URL) => Response.json(input.searchParams.get("OrderType") === "Services"
+      ? [bzpRow({ orderObject: "Ochrona zabytków", cpvCode: "92522000-6", orderType: "Services" })] : []));
+    const result = await fetchTenderFeeds({ now, sources: ["bzp"], fetchImpl: typed(fetchImpl) });
+    expect(result.notices).toHaveLength(1);
+    expect(result.notices[0].title).toBe("Ochrona zabytków");
   });
   it("uses SearchAfter last ObjectId, handles duplicates and preserves partial results", async () => {
     const page = Array.from({ length: 100 }, (_, i) => bzpRow({

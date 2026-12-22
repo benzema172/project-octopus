@@ -1,5 +1,7 @@
 import { CFB, utils, write } from "xlsx";
-import { calculateEstimates, ESTIMATE_VARIANTS, type EstimateRow } from "./estimates";
+import { calculateEstimates, ESTIMATE_VARIANTS, type EstimateRow, type EstimateInput } from "./estimates";
+import { compareEstimateRevisions, estimateBreakdown, costLabels } from "./estimate-review";
+import {reviewScope,validScopeDecisions} from "./scope-review";
 import { reviewEarthworks } from "./earthwork-review";
 
 const names = { boq: "Przedmiar", design: "Projekt", full: "Pełny zakres" } as const;
@@ -8,7 +10,7 @@ const status = { ready: "Gotowy", review: "Do sprawdzenia", incomplete: "Niekomp
 const amount = "#,##0.00";
 type Value = string | number | null | undefined;
 type Origin = EstimateRow["source"];
-const originColors: Record<Origin, string> = { boq: "DCEBFA", design: "DDF3E4", added: "FCE7C8" };
+const originColors: Record<Origin, string> = { boq: "DDF3E4", design: "DCEBFA", added: "FCE7C8" };
 type ColorRows = Record<number, Map<number, Origin>>;
 
 /**
@@ -78,11 +80,14 @@ function link(s: ReturnType<typeof sheet>, cell: string, destination: string) {
   utils.cell_set_internal_link(s[cell], `'${destination}'!A1`, "Przejdź do arkusza");
 }
 
-/** Snapshot produced by the same domain calculator as CSV and UI; no Excel formulas. */
-export function exportEstimateWorkbook(input: unknown): Uint8Array {
+/** Direct costs are a snapshot of validated server-calculated lines. Only two
+ * pricing inputs (markup and profit) are editable in the summary; generated
+ * formulas reuse the snapshot bases. Unpriced variants never get offer formulas. */
+export function exportEstimateWorkbook(input: unknown, previous?: EstimateInput | null): Uint8Array {
   const report = calculateEstimates(input);
   const cfg = typeof input === "object" && input ? input as Record<string, unknown> : {};
   const value = (key: string) => typeof cfg[key] === "number" && Number.isFinite(cfg[key]) ? cfg[key] as number : null;
+  const breakdowns=ESTIMATE_VARIANTS.map(v=>estimateBreakdown(report,v,value("labor_rate")??0));
   const book = utils.book_new();
   const colorRows: ColorRows = { 5: new Map([[4, "boq"], [5, "design"], [6, "added"]]) };
   // Keep the scope review available even when a row was excluded from pricing.
@@ -101,60 +106,85 @@ export function exportEstimateWorkbook(input: unknown): Uint8Array {
     }];
   });
   const earthworks = reviewEarthworks(earthworkInput);
+  const scopeChecks=reviewScope([...report.variants.full.rows.map(x=>x.row),...report.variants.full.pendingRows],report.variants.full.rows,validScopeDecisions(cfg.scope_checks)?cfg.scope_checks:undefined);
   const summary = sheet([
     ["Kosztorys TenderLoop"],
-    ["Zapis statyczny: po zmianie danych w TenderLoop wyeksportuj skoroszyt ponownie."],
+    ["Zmień D4 (narzut) i F4 (zysk), aby przeliczyć ceny ofert. Obmiar, ceny i robocizna są zapisem kosztów z TenderLoop."],
     ["Status skoroszytu", status[report.status], "Rewizja", value("revision")],
-    ["Robocizna (zł/r-g)", value("labor_rate"), "Narzut (%)", value("overhead"), "Zysk (%)", value("profit")],
-    ["Legenda", "Braki i zakres"],
+    ["Robocizna (zł/r-g, stała)", value("labor_rate"), "Narzut (%) – edytuj", value("overhead"), "Zysk (%) – edytuj", value("profit")],
+    ["Legenda", "Braki i zakres", previous ? "Porównanie rewizji" : null],
     ["Wariant", "Status", "Suma poprawnych pozycji", "Bezpośredni", "Narzut", "Zysk", "Netto"],
     ...ESTIMATE_VARIANTS.map((variant) => {
       const r = report.variants[variant];
       return [names[variant], status[r.status], r.pricedSubtotal, r.directCost, r.overheadAmount, r.profitAmount, r.total];
     }),
-  ], [37, 19, 30, 18, 15, 15, 18]);
+    [], ["Struktura kosztów bezpośrednich — tylko poprawnie wycenione pozycje"],
+    ["Składnik", ...ESTIMATE_VARIANTS.map(v=>names[v])],
+    ...Object.entries(costLabels).map(([key,label])=>[label,...breakdowns.map(b=>b[key as keyof typeof costLabels])]),
+  ], [37, 22, 30, 18, 15, 15, 18]);
   link(summary, "A5", "Legenda");
   link(summary, "B5", "Braki i zakres");
+  if(previous)link(summary,"C5","Porównanie rewizji");
   ESTIMATE_VARIANTS.forEach((v, i) => link(summary, `A${7 + i}`, names[v]));
   for (let n = 7; n <= 9; n++) for (const c of "CDEFG") {
     if (summary[`${c}${n}`]) summary[`${c}${n}`].z = amount;
   }
+  for(let n=13;n<13+Object.keys(costLabels).length;n++)for(const c of "BCD")if(summary[`${c}${n}`])summary[`${c}${n}`].z=amount;
+  // Only formulas constructed from fixed cell addresses; user strings are never formula inputs.
+  // Empty/negative or non-numeric markups deliberately blank all offer-price cells.
+  for (const [i, variant] of ESTIMATE_VARIANTS.entries()) {
+    if (report.variants[variant].total == null) continue;
+    const n=i+7;
+    const guard='AND(ISNUMBER($D$4),$D$4>=0,ISNUMBER($F$4),$F$4>=0)';
+    summary[`E${n}`].f=`IF(${guard},ROUND(D${n}*$D$4/100,2),"")`;
+    summary[`F${n}`].f=`IF(${guard},ROUND((D${n}+E${n})*$F$4/100,2),"")`;
+    summary[`G${n}`].f=`IF(${guard},ROUND(D${n}+E${n}+F${n},2),"")`;
+  }
   utils.book_append_sheet(book, summary, "Podsumowanie");
   for (const variant of ESTIMATE_VARIANTS) {
     const r = report.variants[variant];
-    colorRows[2 + ESTIMATE_VARIANTS.indexOf(variant)] = new Map(r.rows.map(({row}, i) => [i + 4, row.source]));
+    const allRows = [...r.rows.map(({row}) => row), ...r.pendingRows];
+    colorRows[2 + ESTIMATE_VARIANTS.indexOf(variant)] = new Map(allRows.map((row, i) => [i + 4, row.source]));
     const s = sheet([
       [names[variant], status[r.status]], ["Podsumowanie", "Legenda", "Braki i zakres"],
       ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "Materiały/j.m.", "r-g/j.m.",
-        "Sprzęt/j.m.", "Transport/j.m.", "Urobek: odbiór i utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi"],
+        "Sprzęt/j.m.", "Transport/j.m.", "Urobek: odbiór i utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
       ...r.rows.map(({row, unitCost, lineCost}) => [
         row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], row.material, row.labor_hours,
-        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, row.note,
+        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, row.note, "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
       ]),
+      ...r.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], null, null, null, null, null, null, null, null, row.note, "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
       [], ["Suma poprawnych pozycji", r.pricedSubtotal], ["Koszt bezpośredni", r.directCost],
       ["Narzut", r.overheadAmount], ["Zysk", r.profitAmount], ["Netto", r.total], [],
       ["Walidacja", "Pole", "Pozycja", "Uwagi"],
       ...r.issues.map((i) => [i.severity === "error" ? "Błąd" : "Ostrzeżenie", i.path, i.rowId, i.message]),
-    ], [24, 48, 36, 11, 12, 17, 18, 14, 17, 17, 35, 18, 15, 17, 48]);
+    ], [24, 48, 36, 11, 12, 17, 18, 14, 17, 17, 35, 18, 15, 17, 48, 28, 28, 45, 50]);
     link(s, "A2", "Podsumowanie");
     link(s, "B2", "Legenda");
     link(s, "C2", "Braki i zakres");
-    if (r.rows.length) s["!autofilter"] = { ref: `A3:O${3 + r.rows.length}` };
-    for (let n = 4; n < 4 + r.rows.length; n++) for (const c of "GIJKLMN") s[`${c}${n}`].z = amount;
-    for (let n = 5 + r.rows.length; n <= 9 + r.rows.length; n++) if (s[`B${n}`]) s[`B${n}`].z = amount;
+    if (allRows.length) s["!autofilter"] = { ref: `A3:S${3 + allRows.length}` };
+    for (let n = 4; n < 4 + r.rows.length; n++) for (const c of "GIJKLMN") if (s[`${c}${n}`]) s[`${c}${n}`].z = amount;
+    for (let n = 5 + allRows.length; n <= 9 + allRows.length; n++) if (s[`B${n}`]) s[`B${n}`].z = amount;
+    if (r.total != null) {
+      const row=7+ESTIMATE_VARIANTS.indexOf(variant);
+      for (const [offset,col] of [[7,"E"],[8,"F"],[9,"G"]] as const) {
+        const cell=s[`B${allRows.length+offset}`];
+        if(cell) cell.f=`IF(ISNUMBER('Podsumowanie'!${col}${row}),'Podsumowanie'!${col}${row},"")`;
+      }
+    }
     utils.book_append_sheet(book, s, names[variant]);
   }
   const legend = sheet([
     ["Legenda kosztorysu"], ["Podsumowanie"], ["Źródło", "Znaczenie"],
-    ["Przedmiar", "Niebieski – pozycja oparta na przedmiarze."],
-    ["Projekt", "Zielony – pozycja oparta na dokumentacji projektowej."],
+    ["Przedmiar", "Zielony – pozycja oparta na przedmiarze."],
+    ["Projekt", "Niebieski – pozycja oparta na dokumentacji projektowej."],
     ["Uzupełnienie", "Pomarańczowy – pozycja dodana wyłącznie w wariancie pełnym."],
     ["Transport", "Osobny składnik kosztu dowozu/wywozu; bez opłaty za przyjęcie."],
     ["Urobek", "Pole odbioru i utylizacji; nie powtarzaj transportu."],
     ["Odwodnienie", "Oddzielnie opisana pozycja; sprzęt i obsługa w odpowiednich kolumnach. Eksport nie wyodrębnia automatycznie kosztów z innych pozycji."],
     ["Netto", "Kwoty bez VAT. Zysk dolicza się do kosztu bezpośredniego z narzutem; nie oznacza marży od ceny."],
     ["Brak sumy netto", "Wariant ma błędy lub braki. Suma poprawnych pozycji nie jest pełną wyceną."],
-    ["Zapis statyczny", "Kwoty pochodzą z kalkulatora TenderLoop; arkusze nie przeliczają się po edycji."],
+    ["Kalkulator oferty", "W arkuszu Podsumowanie zmieniaj D4 (narzut) i F4 (zysk). Cena przelicza się w trzech wariantach z zachowaniem kosztu bezpośredniego. Pozostałe wartości są zapisem statycznym; edytuj je w aplikacji i ponownie wyeksportuj."],
   ], [27, 105]);
   link(legend, "A2", "Podsumowanie");
   utils.book_append_sheet(book, legend, "Legenda");
@@ -165,8 +195,8 @@ export function exportEstimateWorkbook(input: unknown): Uint8Array {
     ["Brak wartości to nie zero. Lista obejmuje błędy walidacji i wskazówki do sprawdzenia zakresu."],
     ["Typ", "Wariant", "Pozycja", "Pole", "Opis"],
     ...report.issues.map((i) => [
-      i.code === "missing_value" && costField.test(i.path) ? "Brak stawki lub kosztu"
-        : i.severity === "warning" ? "Do sprawdzenia" : "Brak danych lub błąd",
+      i.code === "pending_cost" || (i.code === "missing_value" && costField.test(i.path)) ? "Brak stawki lub kosztu"
+        : i.code === "unreconciled_scope" ? "Brak rozstrzygnięcia pełnego zakresu" : i.severity === "warning" ? "Do sprawdzenia" : "Brak danych lub błąd",
       i.variant ? names[i.variant] : "Wspólny",
       i.rowId ?? null, i.path, i.message,
     ]),
@@ -179,9 +209,40 @@ export function exportEstimateWorkbook(input: unknown): Uint8Array {
       item.label, item.covered ? "Znaleziono wzmiankę lub koszt" : "Nie znaleziono w danych", item.guidance,
     ]),
     ...(earthworks.length ? [] : [["Nie wykryto pozycji wykopu lub korytowania w danych pełnego zakresu."]]),
+    [], ["Kontrola kompletności kosztów"],
+    ["Temat", "Status", "ID powiązanych pozycji", "Uzasadnienie", "Co zweryfikować"],
+    ...scopeChecks.map(check=>[check.label,check.valid?(check.decision?.state==="included"?"Ujęte w wycenie":"Nie dotyczy"):"Do sprawdzenia",check.decision?.row_ids?.join(", "),check.decision?.note,check.guidance]),
+
   ], [43, 35, 75, 29, 86]);
   link(review, "A2", "Podsumowanie");
   link(review, "B2", "Pełny zakres");
   utils.book_append_sheet(book, review, "Braki i zakres");
+  if(previous){
+    const comparison=compareEstimateRevisions(previous,input as EstimateInput);
+    const deltas=sheet([
+      ["Porównanie rewizji (zapisane ceny; zmiana narzutu w Podsumowaniu nie zmienia historii)"],
+      ["Podsumowanie","Poprzednia rewizja",previous.revision,"Aktualna rewizja",value("revision")],
+      ["Wariant","Koszt bezpośredni przed","Koszt bezpośredni po","Różnica bezpośrednia","Oferta przed","Oferta po","Różnica oferty"],
+      ...ESTIMATE_VARIANTS.map(v=>{const c=comparison[v];return[names[v],c.beforeDirect,c.afterDirect,c.directDelta,c.beforeOffer,c.afterOffer,c.offerDelta];}),
+      [],
+      ["Wariant","ID","Pozycja","Typ","Zmienione pola","Ilość przed","J.m. przed","Ilość po","J.m. po","Netto/j.m. przed","Netto/j.m. po","Koszt przed","Koszt po","Różnica bezpośrednia"],
+      ...ESTIMATE_VARIANTS.flatMap(v=>comparison[v].rows.map(r=>[names[v],r.id,r.label,r.kind,r.changes.join("; "),r.beforeQuantity,r.beforeUnit,r.afterQuantity,r.afterUnit,r.beforeUnitCost,r.afterUnitCost,r.beforeCost,r.afterCost,r.delta])),
+      [],["Pusta różnica oznacza, że co najmniej jedna cena nie jest potwierdzona. Pozycje rozpoznawane według ID, nie nazwy."],
+      ["Parametr", "Przed", "Po"],
+      ["Stawka robocizny zł/r-g",previous.labor_rate,value("labor_rate")],
+      ["Narzut %",previous.overhead,value("overhead")],
+      ["Zysk %",previous.profit,value("profit")],
+      [],["Kontrola kompletności", "Stan przed", "Stan po", "Uzasadnienie przed", "Uzasadnienie po"],
+      ...Array.from(new Set([...Object.keys(previous.scope_checks??{}),...Object.keys(validScopeDecisions(cfg.scope_checks)?cfg.scope_checks:{})])).map(key=>{
+        const old=previous.scope_checks?.[key],next=validScopeDecisions(cfg.scope_checks)?cfg.scope_checks[key]:undefined;
+        const label=scopeChecks.find(x=>x.key===key)?.label??key;
+        return [label,old?.state==="included"?"Ujęte":old?.state==="not_applicable"?"Nie dotyczy":null,next?.state==="included"?"Ujęte":next?.state==="not_applicable"?"Nie dotyczy":null,old?.note,next?.note];
+      }),
+    ],[24,26,40,18,42,18,16,16,16,20,20,20,20,24]);
+    link(deltas,"A2","Podsumowanie");
+    for(let n=4;n<=6;n++)for(const c of "BCDEFG")if(deltas[`${c}${n}`])deltas[`${c}${n}`].z=amount;
+    for(let n=9;n<9+ESTIMATE_VARIANTS.reduce((sum,v)=>sum+comparison[v].rows.length,0);n++)for(const c of "JKLMN")if(deltas[`${c}${n}`])deltas[`${c}${n}`].z=amount;
+    utils.book_append_sheet(book,deltas,"Porównanie rewizji");
+  }
   return addOriginColors(new Uint8Array(write(book, { bookType: "xlsx", type: "array", compression: true })), colorRows);
 }

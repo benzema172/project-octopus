@@ -49,6 +49,37 @@ describe("TenderLoop estimates", () => {
     expect(result.issues).toContainEqual(expect.objectContaining({ code: "missing_value", path: "rows.1.material", variant: "full" }));
   });
 
+  it("keeps explicitly pending scope without silently pricing zero placeholders", () => {
+    const pending = row({ id: "p2", label: "Wynajem pomp", source: "added", applies_to: ["full"], pricing_state: "pending", equipment: 0 });
+    const result = calculateEstimates(model([row(), pending]));
+    expect(result.variants.boq.total).toBe(130.68);
+    expect(result.variants.full.total).toBeNull();
+    expect(result.variants.full.pricedSubtotal).toBe(108);
+    expect(result.variants.full.pendingRows).toEqual([pending]);
+    expect(result.variants.full.issues).toContainEqual(expect.objectContaining({ code: "pending_cost", rowId: "p2" }));
+    const csv = exportEstimateCsv(model([row(), pending]), "full");
+    expect(csv).toContain("Wynajem pomp");
+    expect(csv).toContain("Brak potwierdzonej ceny");
+    expect(csv).toContain('"Suma netto";\r\n');
+    expect(calculateEstimates(model([row(), {...pending, pricing_state:"confirmed", equipment: 100}])).variants.full.total).not.toBeNull();
+  });
+
+  it("requires explicit confirmation of entirely zero-priced legacy lines", () => {
+    const zero = row({material:0,labor_hours:0,equipment:0,transport:0,disposal:0,other:0});
+    expect(calculateEstimates(model([zero])).variants.boq.total).toBeNull();
+    expect(calculateEstimates(model([{...zero,pricing_state:"confirmed"}])).variants.boq.total).toBe(0);
+    expect(calculateEstimates(model([{...zero,pricing_state:"pending",material:-1}])).issues).toContainEqual(expect.objectContaining({code:"invalid_value",path:"rows.0.material"}));
+  });
+
+  it("requires a reconciliation decision for every excluded source row", () => {
+    const source = row({id:"W1",applies_to:["boq"],label:"Urobek z wykopu"});
+    const input = model([row(),source]);
+    expect(calculateEstimates(input).variants.full.total).toBeNull();
+    expect(calculateEstimates(input).variants.boq.total).not.toBeNull();
+    expect(calculateEstimates(input).issues).toContainEqual(expect.objectContaining({code:"unreconciled_scope",variant:"full",rowId:"W1"}));
+    expect(calculateEstimates(model([row(),{...source,full_scope_note:"Transport i odbiór rozliczone w pozycji p1."}])).variants.full.total).not.toBeNull();
+  });
+
   it("rejects duplicated IDs, malformed variants and added items in literal paths", () => {
     const input = model([row(), row({ source: "added", applies_to: ["boq", "fourth"] })]);
     const issues = validateEstimate(input);

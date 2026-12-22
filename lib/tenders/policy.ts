@@ -1,9 +1,11 @@
+import { defaultIndustries, type Industry } from "./industries";
 export const tenderStatuses = ["new", "formal", "observed", "detailed", "priced", "submitted", "rejected", "archived"] as const;
 export type TenderStatus = typeof tenderStatuses[number];
 export const sourceChoices = ["bzp", "ted"] as const;
+export const MAX_RADIUS_KM = 150;
 export const defaults = {
   enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec",
-  keywords: [] as string[], sources: ["bzp"] as string[],
+  keywords: [] as string[], sources: ["bzp"] as string[], industries: [...defaultIndustries] as Industry[],
 };
 const transitions: Record<TenderStatus, TenderStatus[]> = {
   new: ["formal", "observed", "rejected", "archived"],

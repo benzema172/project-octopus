@@ -11,7 +11,10 @@ vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: async () => "owner" }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: () => ({ from: mocks.from }) }));
 vi.mock("@/lib/tenders/estimates", () => import("../lib/tenders/estimates"));
+vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"));
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
+vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
+vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
 vi.mock("@/lib/tenders/run-scan", () => ({ emptyScanSettings: vi.fn(), runTenderScan: vi.fn() }));
@@ -35,6 +38,7 @@ class LocalQuery {
   }
   select(columns: string) { this.columns = columns; return this; }
   eq(key: string, value: unknown) { this.predicates.push(key + "=" + this.bind(value)); return this; }
+  neq(key: string, value: unknown) { this.predicates.push(key + "<>" + this.bind(value)); return this; }
   gt(key: string, value: unknown) { this.predicates.push(key + ">" + this.bind(value)); return this; }
   in(key: string, values: unknown[]) {
     const field = key === "detail->>event_id" ? "(detail->>'event_id')" : key;
@@ -106,11 +110,11 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     await post("update", { patch: { status: "detailed" } }, 200);
     await post("update", { patch: { status: "priced" } }, 409);
     const rows = [
-      { id: "P1", label: "Rurociąg 10 m", source: "boq", applies_to: ["boq"], quantity: 10, reference: "Przedmiar 1" },
+      { id: "P1", label: "Rurociąg 10 m", source: "boq", applies_to: ["boq"], quantity: 10, reference: "Przedmiar 1", full_scope_note:"Zastąpiono obmiarem z projektu D1" },
       { id: "D1", label: "Rurociąg 12 m", source: "design", applies_to: ["design", "full"], quantity: 12, reference: "Projekt S1" },
       { id: "U1", label: "Wynajem pompy", source: "added", applies_to: ["full"], quantity: 1, reference: "Założenie do potwierdzenia", equipment: 200 },
     ].map(row => ({ unit: "m", material: 100, labor_hours: 1, equipment: 0, transport: 0, disposal: 0, other: 0, ...row }));
-    const first = { rows, labor_rate: 30, overhead: 0, profit: 0, revision: 0 };
+    const first = { rows, labor_rate: 30, overhead: 0, profit: 0, revision: 0,scope_checks:{sanitary_test:{state:"included",note:"Syntetyczna próba rozliczona w D1",row_ids:["D1"]}} };
     const saved = await post("saveEstimate", { estimate: first }, 201);
     expect(saved.revision).toBe(1);
     const question = await post("saveQuestion", { question: { title: "Długość sieci", body: "Prosimy potwierdzić długość sieci." } }, 201);
@@ -147,5 +151,46 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const book = read(await response.arrayBuffer(), { type: "array" });
     expect(book.Sheets.Podsumowanie.D3.v).toBe(2);
     expect(book.Sheets["Braki i zakres"]).toBeDefined();
+    // A user must explicitly return to detailed before recording an unpriced revision.
+    const unpriced = {...second, revision:2, rows:second.rows.map(row => row.id==="U1"?{...row, pricing_state:"pending", document_revision:"R2", price_reference:"Zapytanie w toku"}:row)};
+    await post("saveEstimate",{estimate:unpriced},409);
+    await post("update",{patch:{status:"detailed"}},200);
+    expect((await post("saveEstimate",{estimate:unpriced},201)).revision).toBe(3);
+    const pending = await (await get("estimate")).json();
+    expect(pending.estimates.rows.find((row: Row)=>row.id==="U1")).toMatchObject({pricing_state:"pending",document_revision:"R2",price_reference:"Zapytanie w toku"});
+    expect(calculateEstimates(pending.estimates).variants.full.total).toBeNull();
+    await post("update",{patch:{status:"priced"}},409);
+    const confirmed={...unpriced,revision:3,rows:unpriced.rows.map(row=>row.id==="U1"?{...row,pricing_state:"confirmed"}:row)};
+    expect((await post("saveEstimate",{estimate:confirmed},201)).revision).toBe(4);
+    await post("update",{patch:{status:"priced"}},200);
+    await post("update",{patch:{status:"detailed"}},200);
+    const missingCheck={...confirmed,revision:4,scope_checks:{}};
+    expect((await post("saveEstimate",{estimate:missingCheck},201)).revision).toBe(5);
+    await post("update",{patch:{status:"priced"}},409);
+    const checkedScope={...confirmed,revision:5};
+    expect((await post("saveEstimate",{estimate:checkedScope},201)).revision).toBe(6);
+    await post("update",{patch:{status:"priced"}},200);
+    // Actual SQL verifies same-workspace history isolation.
+    const other="10000000-0000-4000-8000-000000000033",foreign="10000000-0000-4000-8000-000000000044",foreignWorkspace="10000000-0000-4000-8000-000000000099";
+    await db.exec("reset role");await db.query("insert into public.workspaces(id) values($1)",[foreignWorkspace]);await db.exec("set role service_role");
+    await db.query("insert into public.tender_cases(id,workspace_id,title,source,external_id,status) values($1,$2,'Syntetyczna historia','manual','other','detailed'),($3,$4,'Obca firma','manual','foreign','detailed')",[other,workspaceId,foreign,foreignWorkspace]);
+    const referenceRow={...rows[0],label:"Rura PE 110",pricing_state:"confirmed",price_reference:"Syntetyczna oferta 01.12"};
+    const snapshot={rows:[referenceRow],labor_rate:29,overhead:0,profit:0};
+    await db.query("insert into public.tender_estimate_revisions(workspace_id,tender_id,revision,snapshot,author_id) values($1,$2,1,$3,$4),($5,$6,1,$7,$4)",[workspaceId,other,JSON.stringify(snapshot),"30000000-0000-4000-8000-000000000001",foreignWorkspace,foreign,JSON.stringify({...snapshot,rows:[{...referenceRow,material:999999}]})]);
+    const history=await GET(new Request(endpoint+"?"+new URLSearchParams({workspaceId,tenderId,format:"rate-history",label:"Rura PE 110",unit:"m"})));
+    expect(history.status).toBe(200);
+    expect((await history.json()).rates).toEqual([expect.objectContaining({tenderId:other,tenderTitle:"Syntetyczna historia",material:100,previousLaborRate:29})]);
+    await post("update",{patch:{status:"submitted"}},400);
+    const review=Object.fromEntries(["documents","qualifications","price","security","signatures","platform"].map(key=>[key,{decision:"checked",note:"Syntetyczny dokument"}]));
+    const card=await (await get()).json();
+    const record={review,revision:6,caseVersion:card.tender.updated_at,receipt:"Syntetyczne potwierdzenie platformy",submittedAt:"2026-01-01T10:00:00Z"};
+    await post("update",{patch:{status:"submitted"},offerRecord:{...record,revision:5}},409);
+    await post("update",{patch:{status:"submitted"},offerRecord:{...record,caseVersion:"stara karta"}},409);
+    await post("update",{patch:{status:"submitted"},offerRecord:record},200);
+    const submitted=await (await get()).json();
+    expect(submitted.tender.formal_checklist.offer_record).toMatchObject({revision:6,receipt:record.receipt,review});
+    await post("update",{patch:{formal_checklist:{scope:true}}},200);
+    expect((await (await get()).json()).tender.formal_checklist.offer_record.receipt).toBe(record.receipt);
+
   } finally { await db.close(); }
 }, 30_000);

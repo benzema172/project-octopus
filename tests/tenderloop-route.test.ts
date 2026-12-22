@@ -15,7 +15,10 @@ vi.mock("@/lib/authorization", () => ({ hasDomainAccess: mock.access }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: mock.membership }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: mock.service }));
 vi.mock("@/lib/tenders/estimates", () => import("../lib/tenders/estimates"));
+vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"));
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
+vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
+vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
 vi.mock("@/lib/tenders/run-scan", () => ({ emptyScanSettings: vi.fn(), runTenderScan: vi.fn() }));
@@ -189,5 +192,26 @@ describe("TenderLoop clarification queue", () => {
     const response = await detailRequest();
     expect(response.status).toBe(503);
     expect(await response.json()).not.toHaveProperty("pendingClarifications");
+  });
+});
+
+describe("Expandable TenderLoop profile", () => {
+  const valid = { enabled: true, area_label: "Test", radius_km: 150, center_lat: 52.8, center_lon: 17.2,
+    sources: ["bzp","ted"], keywords: ["usługi specjalistyczne"], industries: ["hvac","general_road","design"] };
+  it("persists an expanded profile within the current workspace and requires admin access", async () => {
+    const saved={...valid,workspace_id:workspaceId};
+    const builder={upsert:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:saved,error:null})};
+    builder.upsert.mockReturnValue(builder);builder.select.mockReturnValue(builder);
+    const events={insert:vi.fn().mockResolvedValue({data:null,error:null})};
+    mock.from.mockReturnValueOnce(builder).mockReturnValueOnce(events);
+    const result=await POST(post({action:"settings",settings:valid}));
+    expect(result.status).toBe(200);
+    expect(mock.access).toHaveBeenCalledExactlyOnceWith({workspaceId,userId:actor.id,domain:"investments",level:"admin"});
+    expect(builder.upsert).toHaveBeenCalledWith(saved,{onConflict:"workspace_id"});
+    expect(events.insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:workspaceId,kind:"settings_changed",detail:expect.objectContaining({radius_km:150,industries:valid.industries})}));
+  });
+  it.each([{...valid,radius_km:151},{...valid,industries:["unknown"]},{...valid,industries:[],keywords:[]},{...valid,sources:["unsupported"]}])("rejects invalid selection without writing", async settings=>{
+    expect((await POST(post({action:"settings",settings}))).status).toBe(400);
+    expect(mock.from).not.toHaveBeenCalled();
   });
 });

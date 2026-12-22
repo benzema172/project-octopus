@@ -1,0 +1,147 @@
+import { describe, expect, it, vi } from "vitest";
+import { classifyTenderIndustries, defaultIndustries, isIndustry, matchesTenderIndustry, tenderKeywordMatches } from "../lib/tenders/industries";
+import { defaults } from "../lib/tenders/policy";
+import { fetchTenderFeeds } from "../lib/tenders/scanner";
+import { isTenderRelevant, runTenderScan, tenderScanDistance } from "../lib/tenders/run-scan";
+
+vi.mock("server-only", () => ({}));
+const createDb = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: createDb }));
+
+describe("TenderLoop editable sector filters", () => {
+  it("uses the established defaults and accepts only known IDs", () => {
+    expect(defaultIndustries).toEqual(["construction", "sanitary", "electrical", "small_road", "hvac", "telecom"]);
+    expect(isIndustry("hvac")).toBe(true);
+    expect(isIndustry("__proto__")).toBe(false);
+  });
+
+  it.each([
+    ["Przebudowa ulicy Janta – Połczyńskiego z wodociągiem i kanalizacją", ["45233120-6"], ["sanitary", "general_road"], true],
+    ["Wymiana rozdzielnicy głównej w Zespole Szkół", ["45310000-3"], ["electrical"], true],
+    ["Budowa garażu z zapleczem gospodarczym", ["45210000-2"], ["construction"], true],
+    ["Kanał grawitacyjny i wodociąg osiedla", ["45231300-8"], ["sanitary"], true],
+    ["Roboty odcinkowe NN", ["45232200-4"], ["electrical"], true],
+    ["Serwis klimatyzacji i wentylacji", ["50730000-1"], ["hvac"], true],
+    ["Opracowanie dokumentacji projektowej kanalizacji", ["71320000-7"], ["design"], false],
+    ["Zaprojektuj i wybuduj oświetlenie uliczne", ["71320000-7", "45316110-9"], ["electrical", "design"], true],
+    ["Dostawa i montaż klimatyzatorów", ["45331200-8"], ["hvac"], true],
+    ["Dostawa energii elektrycznej", ["09310000-5"], [], false],
+    ["Dostawa rur do sieci wodociągowej", ["44163000-0"], [], false],
+    ["Naprawy cząstkowe chodnika przy wjeździe", ["45233142-6"], ["small_road"], true],
+    ["Całoroczne naprawy cząstkowe jezdni i chodników na terenie miasta Gniezna", ["45233142-6"], ["general_road"], false],
+    ["Budowa autostrady – wykopy", ["45233110-3"], ["general_road"], false],
+    ["Budowa światłowodu między budynkami", ["45232300-5"], ["small_road", "telecom"], true],
+    ["Ekspertyza konstrukcji wiaduktu", ["71320000-7"], ["design"], false],
+    ["Przebudowa ul. Szkolnej", [], ["general_road"], false],
+  ] as const)("classifies %s", (title, cpv, expected, defaultMatch) => {
+    expect(classifyTenderIndustries({ title, cpv })).toEqual(expected);
+    expect(matchesTenderIndustry({ title, cpv })).toBe(defaultMatch);
+  });
+
+  it("adds opt-in sectors without automatically keeping defaults", () => {
+    expect(isTenderRelevant({ title: "Serwis klimatyzacji" }, [], ["hvac"])).toBe(true);
+    expect(isTenderRelevant({ title: "Budowa garażu" }, [], ["hvac"])).toBe(false);
+    expect(isTenderRelevant({ title: "Budowa garażu" }, [], [])).toBe(false);
+  });
+
+  it("matches custom phrases intentionally and keeps routine utility procurement excluded", () => {
+    expect(tenderKeywordMatches("Opracowanie MAPY DO CELÓW projektowych", ["mapy do celow"])).toBe(true);
+    expect(tenderKeywordMatches("Audyt pozyskania ekologicznego opału", ["eko", "  ", ".*"])).toBe(false);
+    expect(tenderKeywordMatches("Dostawa energii elektrycznej", ["energii elektrycznej"])).toBe(false);
+    expect(matchesTenderIndustry({ title: "Pielęgnacja zieleni osiedlowej" }, [], ["pielęgnacja zieleni"])).toBe(true);
+  });
+
+  it("classifies representative points around the configured radius conservatively", () => {
+    expect(tenderScanDistance(null, 40, null)).toBe("unknown");
+    expect(tenderScanDistance(38, 40, 2)).toBe("borderline");
+    expect(tenderScanDistance(42, 40, 2)).toBe("borderline");
+    expect(tenderScanDistance(42.01, 40, 2)).toBe("outside");
+    expect(tenderScanDistance(37.99, 40, 2)).toBe("inside");
+    expect(tenderScanDistance(60, 75, 2)).toBe("inside");
+    expect(tenderScanDistance(40, 40, null)).toBe("inside");
+  });
+});
+
+describe("TenderLoop scan entrypoint", () => {
+  function query(data: unknown = null) {
+    const response = { data, error: null };
+    const q = {
+      insert: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), in: vi.fn(), order: vi.fn(), limit: vi.fn(),
+      single: vi.fn().mockResolvedValue(response), maybeSingle: vi.fn().mockResolvedValue(response),
+      returns: vi.fn().mockResolvedValue(response), then: vi.fn().mockImplementation(resolve => resolve(response)),
+    };
+    for (const step of [q.insert, q.update, q.select, q.eq, q.in, q.order, q.limit]) step.mockReturnValue(q);
+    return q;
+  }
+
+  it("scans the same official Poznań design notice outside 40km and inside 60km only with design selected", async()=>{
+    const now=new Date("2026-12-22T09:00:00Z");
+    const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Services"?[{
+      noticeType:"ContractNotice",noticeNumber:"2026/BZP 00512345/01",orderObject:"Ekspertyza konstrukcji wiaduktu",
+      htmlBody:"Miejsce realizacji zamówienia: Poznań.",publicationDate:"2026-12-22T08:00:00Z",
+      cpvCode:"71320000-7",organizationName:"Zamawiający",organizationCity:"Wągrowiec"
+    }]:[])) as unknown as typeof fetch});
+    expect(feeds.notices).toHaveLength(1);
+    const run=async(radius:number,industries:typeof defaults.industries,expectedInsert:boolean)=>{
+      const insert=query({id:"case"});
+      const calls=[query({id:"run"}),...(expectedInsert?[query([]),insert,query()]:[]),query()];
+      createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+      const result=await runTenderScan({workspaceId:"workspace",now,mode:"manual",settings:{...defaults,industries,radius_km:radius},feeds});
+      expect(calls).toHaveLength(0);
+      if(expectedInsert)expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({work_location:"Poznań"}));
+      return result.summary;
+    };
+    expect(await run(40,["design"],false)).toMatchObject({created:0,outside:1});
+    expect(await run(60,defaults.industries,false)).toMatchObject({created:0,filtered:1});
+    expect(await run(60,["design"],true)).toMatchObject({created:1,outside:0});
+  });
+
+  it("preserves borderline coordinates and processes amendments before today’s sector and radius filters", async () => {
+    const settings = { ...defaults, center_lat: 53, center_lon: 17, radius_km: 40, industries: ["electrical"] as const };
+    const tracked = {
+      id: "tracked-case", source: "bzp", external_id: "P", revision_key: "V1", status: "formal",
+      reference: null, offer_deadline: "2026-12-29T10:00:00Z", published_at: "2026-12-21T10:00:00Z",
+    };
+    const current = query({ id: "borderline-case" });
+    const addEvent = query();
+    const updateCase = query({ id: tracked.id });
+    const changeEvent = query();
+    const apply: Array<ReturnType<typeof query>> = [
+      query({ id: "run" }), query([tracked]), current, addEvent, query([]), query(), updateCase, changeEvent, query(),
+    ];
+    const from = vi.fn().mockImplementation(() => {
+      const expected = apply.shift();
+      if (!expected) throw new Error("Unexpected DB call");
+      return expected;
+    });
+    createDb.mockReturnValue({ from });
+    const info = await runTenderScan({
+      workspaceId: "workspace", now: new Date("2026-12-22T09:00:00Z"), mode: "manual",
+      settings: { ...settings, industries: [...settings.industries] },
+      feeds: {
+        sources: [{ source: "bzp", status: "ok", count: 4 }],
+        notices: [
+          { source: "bzp", reference: "", buyer: "", external_id: "NEW-E", title: "Montaż rozdzielnicy elektrycznej",
+            source_url: "https://example.test/1", latitude: 53.365, longitude: 17, location_accuracy_km: 2 },
+          { source: "bzp", reference: "", buyer: "", external_id: "NEW-F", title: "Montaż rozdzielnicy elektrycznej",
+            source_url: "https://example.test/2", latitude: 53.400, longitude: 17, location_accuracy_km: 2 },
+          { source: "bzp", reference: "", buyer: "", external_id: "NEW-B", title: "Budowa garażu",
+            source_url: "https://example.test/3", latitude: 53.01, longitude: 17, location_accuracy_km: 2 },
+          { source: "bzp", reference: "", buyer: "", external_id: "MOD", prior_external_id: "P", title: "Zmiana warunków postępowania",
+            source_url: "https://example.test/4", is_update: true, revision_key: "V2", latitude: 55, longitude: 17,
+            published_at: "2026-12-22T08:30:00Z", offer_deadline: "2027-01-03T08:00:00Z" },
+        ],
+      },
+    });
+    expect(info).toMatchObject({ status: "ok", summary: { created: 1, outside: 1, filtered: 1, updated: 1, borderline: 1 } });
+    expect(current.insert).toHaveBeenCalledWith(expect.objectContaining({
+      external_id: "NEW-E", latitude: 53.365, longitude: 17, location_accuracy_km: 2, distance_km: null,
+    }));
+    expect(addEvent.insert).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "source_added", detail: expect.objectContaining({ location_state: "borderline", location_verified: false }),
+    }));
+    expect(updateCase.update).toHaveBeenCalledWith(expect.objectContaining({ revision_key: "V2" }));
+    expect(changeEvent.insert).toHaveBeenCalledWith(expect.objectContaining({ kind: "source_change", tender_id: tracked.id }));
+    expect(apply).toHaveLength(0);
+  });
+});

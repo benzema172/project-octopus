@@ -1,3 +1,4 @@
+import {reviewScope,validScopeDecisions,type ScopeDecisions} from "./scope-review";
 export const ESTIMATE_VARIANTS = ["boq", "design", "full"] as const;
 export type EstimateVariant = (typeof ESTIMATE_VARIANTS)[number];
 export type EstimateSource = "boq" | "design" | "added";
@@ -18,6 +19,12 @@ export interface EstimateRow {
   disposal: number;
   other: number;
   note?: string | null;
+  /** Pending scope is saved but excluded from every total until all components are reviewed. */
+  pricing_state?: "pending" | "confirmed";
+  document_revision?: string | null;
+  price_reference?: string | null;
+  /** Explain why a source row does not belong in the reconciled scope, including a replacement when appropriate. */
+  full_scope_note?: string | null;
 }
 export interface EstimateInput {
   rows: EstimateRow[];
@@ -27,10 +34,12 @@ export interface EstimateInput {
   profit: number;
   labor_rate: number;
   revision?: number;
+  /** Explicit review decisions for relevant construction cost groups. */
+  scope_checks?: ScopeDecisions;
 }
 export interface EstimateIssue {
   severity: "error" | "warning";
-  code: "invalid_input" | "missing_value" | "invalid_value" | "duplicate_id" | "possible_overlap" | "empty_variant";
+  code: "invalid_input" | "missing_value" | "invalid_value" | "duplicate_id" | "possible_overlap" | "empty_variant" | "pending_cost" | "unreconciled_scope" | "pending_scope_check";
   path: string;
   message: string;
   variant?: EstimateVariant;
@@ -42,6 +51,7 @@ export interface EstimateVariantResult {
   variant: EstimateVariant;
   status: EstimateStatus;
   rows: EstimateLine[];
+  pendingRows: EstimateRow[];
   /** Subtotal of valid lines only, not a quote if status is incomplete. */
   pricedSubtotal: number;
   directCost: number | null;
@@ -90,8 +100,10 @@ export function calculateEstimates(input: unknown): EstimateResult {
   if (cfg.revision !== undefined && (!amount(cfg.revision) || !Number.isSafeInteger(cfg.revision))) {
     report("invalid_value", "revision", "Numer rewizji musi być nieujemną liczbą całkowitą.");
   }
+  if (cfg.scope_checks!==undefined&&!validScopeDecisions(cfg.scope_checks)) report("invalid_value","scope_checks","Nieprawidłowe rozstrzygnięcia kontroli zakresu.");
   if (!Array.isArray(cfg.rows)) report("invalid_input", "rows", "Podaj tablicę pozycji.");
   const valid: EstimateRow[] = [];
+  const pending: EstimateRow[] = [];
   const ids = new Map<string, EstimateVariant[]>();
   const similarity = new Map<string, string>();
   (Array.isArray(cfg.rows) ? cfg.rows : []).forEach((value: unknown, i: number) => {
@@ -105,9 +117,10 @@ export function calculateEstimates(input: unknown): EstimateResult {
       for (const variant of targets) report(code, `${path}.${key}`, message, { rowId, variant });
     };
     for (const key of ["id", "label", "unit"] as const) if (!text(value[key])) detail(key, "Wymagany tekst.");
-    for (const key of ["reference", "note"] as const) {
+    for (const key of ["reference", "note", "document_revision", "price_reference", "full_scope_note"] as const) {
       if (value[key] != null && typeof value[key] !== "string") detail(key, "Pole musi być tekstem.");
     }
+    if (value.pricing_state !== undefined && value.pricing_state !== "pending" && value.pricing_state !== "confirmed") detail("pricing_state", "Nieznany status ceny.");
     if (value.source !== "boq" && value.source !== "design" && value.source !== "added") detail("source", "Nieznane źródło.");
     if (!Array.isArray(value.applies_to) || !memberships.length || memberships.length !== value.applies_to.length) {
       detail("applies_to", "Wybierz wariant spośród boq, design, full, bez powtórzeń.");
@@ -128,7 +141,16 @@ export function calculateEstimates(input: unknown): EstimateResult {
     }
     if (issues.length !== before || !rowId) return;
     const row = { ...value, id: rowId } as unknown as EstimateRow;
-    valid.push(row);
+    // Legacy, entirely zero-cost rows also require explicit review. Existing priced
+    // rows with non-zero components remain valid; no historical snapshot is rewritten.
+    const needsPricing = row.pricing_state === "pending" || (row.pricing_state !== "confirmed" && components.every(key => row[key] === 0));
+    if (!memberships.includes("full") && !text(row.full_scope_note)) {
+      report("unreconciled_scope", `${path}.full_scope_note`, "Rozstrzygnij pozycję w pełnym zakresie: " + row.label + ". Dodaj ją do wariantu pełnego lub podaj powód pominięcia / zastąpienia.", {variant:"full",rowId});
+    }
+    if (needsPricing) {
+      pending.push(row);
+      detail("pricing_state", "Uzupełnij i potwierdź wszystkie składniki ceny: " + row.label, "pending_cost");
+    } else valid.push(row);
     for (const variant of memberships) {
       const keys = [`label:${normalize(row.label)}`];
       if (text(row.reference)) keys.push(`ref:${normalize(row.reference)}`);
@@ -147,7 +169,8 @@ export function calculateEstimates(input: unknown): EstimateResult {
 
   function compute(variant: EstimateVariant): EstimateVariantResult {
     const selected = valid.filter((row) => row.applies_to.includes(variant));
-    if (!selected.length) report("empty_variant", "rows", "Wariant nie ma poprawnych pozycji do rozliczenia.", { variant });
+    const pendingRows = pending.filter(row => row.applies_to.includes(variant));
+    if (!selected.length && !pendingRows.length) report("empty_variant", "rows", "Wariant nie ma poprawnych pozycji do rozliczenia.", { variant });
     const rows: EstimateLine[] = [];
     let cents = 0;
     const overflow = (path: string, rowId?: string) =>
@@ -159,6 +182,11 @@ export function calculateEstimates(input: unknown): EstimateResult {
       if (!amount(unitCost) || line === null || !Number.isSafeInteger(cents + line)) { overflow("rows", row.id); continue; }
       rows.push({ row, unitCost, lineCost: line / 100 });
       cents += line;
+    }
+    if(variant==="full"&&cfg.scope_checks!==undefined&&validScopeDecisions(cfg.scope_checks)){
+      for(const check of reviewScope([...valid,...pending],rows,cfg.scope_checks)){
+        if(!check.valid)report("pending_scope_check","scope_checks."+check.key,"Rozstrzygnij: "+check.label+". "+check.guidance,{variant});
+      }
     }
     const own = () => issues.filter((issue) => issue.variant === undefined || issue.variant === variant);
     const blocked = () => own().some((issue) => issue.severity === "error");
@@ -176,7 +204,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
     const ready = !blocked();
     return {
       variant, status: !ready ? "incomplete" : own().length ? "review" : "ready",
-      rows, pricedSubtotal: cents / 100,
+      rows, pendingRows, pricedSubtotal: cents / 100,
       directCost: ready ? cents / 100 : null,
       overheadBase: ready ? cents / 100 : null,
       overheadAmount: ready && overhead !== null ? overhead / 100 : null,
@@ -204,11 +232,12 @@ export function exportEstimateCsv(input: unknown, variant: EstimateVariant): str
   const result = calculateEstimates(input).variants[variant];
   const rows: (string | number | null | undefined)[][] = [
     ["Wariant", variant, "Status", result.status],
-    ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "M/j.m.", "r-g/j.m.", "S/j.m.", "Transport/j.m.", "Utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi"],
+    ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "M/j.m.", "r-g/j.m.", "S/j.m.", "Transport/j.m.", "Utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
     ...result.rows.map(({ row, unitCost, lineCost }) => [
       row.id, row.label, row.reference, row.unit, row.quantity, row.source, row.material, row.labor_hours,
-      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, row.note,
+      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, row.note, "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
     ]),
+    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, row.note, "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
     [],
     ["Podsumowanie poprawnie wycenionych pozycji", result.pricedSubtotal],
     ["Koszt bezpośredni", result.directCost], ["Podstawa narzutu", result.overheadBase], ["Narzut", result.overheadAmount],
