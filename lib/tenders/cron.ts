@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { fetchTenderFeeds } from "./scanner";
-import { runTenderScan, type ScanSettings } from "./run-scan";
+import { runTenderScan, isTenderRelevant, type ScanSettings } from "./run-scan";
 import { warsawSlot } from "./policy";
 
 const json=(value:unknown,status=200)=>NextResponse.json(value,{status,headers:{"Cache-Control":"no-store"}});
@@ -22,13 +22,13 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
     if(error)throw error;
     if(!data?.length)return json({ok:true,workspaces:0});
     // Public feed results can be fetched once, then filtered per workspace.
-    const all=await fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))]});
+    const all=await fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries))});
     const results=[];
     for(const settings of data.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
         const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:"daily",now,
-          feeds:{notices:all.notices.filter(n=>allowed.has(n.source)),sources:all.sources.filter(n=>allowed.has(n.source))}});
+          feeds:{notices:all.notices.filter(n=>allowed.has(n.source)),sources:all.sources.filter(n=>allowed.has(n.source)),geocoding:all.geocoding}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});
       }catch{results.push({workspaceId:settings.workspace_id,status:"error"});}
     }

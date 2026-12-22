@@ -24,7 +24,7 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src ${scriptSources.join(" ")}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org", // TenderLoop map imagery only; no external scripts.
   "font-src 'self' data:",
   `connect-src ${connectSources.join(" ")}`,
   "worker-src 'self' blob:",

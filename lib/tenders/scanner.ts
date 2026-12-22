@@ -4,6 +4,7 @@
  * https://ezamowienia.gov.pl/pl/integracja/
  * https://docs.ted.europa.eu/api/latest/search.html
  */
+import { enrichLocalities } from "./geocode";
 export type TenderFeedNotice = {
   source: string;
   external_id: string;
@@ -15,6 +16,9 @@ export type TenderFeedNotice = {
   work_location?: string;
   latitude?: number;
   longitude?: number;
+  location_accuracy_km?: number;
+  location_registry?: string;
+  locality_query?: string;
   offer_deadline?: string;
   published_at?: string;
   cpv?: string[];
@@ -23,8 +27,8 @@ export type TenderFeedNotice = {
   prior_external_id?: string;
 };
 type FeedStatus = { source: string; status: "ok" | "partial" | "error"; message?: string; count?: number };
-type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[] };
-type FeedOptions = { now?: Date; sources?: string[]; fetchImpl?: typeof fetch };
+type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[]; geocoding?: Awaited<ReturnType<typeof enrichLocalities>> };
+type FeedOptions = { now?: Date; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean };
 type JsonRecord = Record<string, unknown>;
 type BzpType = "ContractNotice" | "NoticeUpdateNotice";
 const BZP = "https://ezamowienia.gov.pl/mo-board/api/v1/notice";
@@ -47,7 +51,6 @@ const BZP_NUMBER = /^\d{4}\/BZP \d{8}\/\d{2}$/;
 const OCID = /^ocds-148610-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const TECH_TITLE = /(?:\b(?:budow|przebudow|rozbudow|remon|termomoderniz|rewitaliz|moderniz|robot|wykop|drog|chodnik|fiber|swiatlowod|kanaliz|wodociag|wentylac|klimatyzac|sanitarn|elektrycz|teletechnicz|fotowolta|instalac|przepompown|kotlown|odwodn)|\bciepl[a-z]* technolog)/;
-const TECH_CPV = /^(?:45|71[235]|507)/;
 const HEAD = { Accept: "application/json", "User-Agent": USER_AGENT };
 const WARSAW_OFFSET = new Intl.DateTimeFormat("en", { timeZone: "Europe/Warsaw", timeZoneName: "longOffset" });
 
@@ -59,8 +62,6 @@ const uniq = (v: string[]) => Array.from(new Set(v));
 const fold = (v: string) => v.toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/\p{M}/gu, "");
 const cpvCodes = (...values: unknown[]): string[] =>
   uniq(values.flatMap(arr).flatMap((value) => value.match(/(?<!\d)\d{8}(?:-\d)?(?!\d)/g) ?? []));
-const isRelevant = (title: string, cpv: string[], works = false) => works ||
-  cpv.some((code) => TECH_CPV.test(code)) || TECH_TITLE.test(fold(title));
 const safeISO = (value: unknown) => {
   const date = str(value);
   // Never interpret zone-less values in the server's local time zone.
@@ -94,15 +95,7 @@ const PLACES = [
 ] as const;
 type Place = (typeof PLACES)[number];
 
-function distanceKm(lat: number, lon: number) {
-  const rad = Math.PI / 180;
-  const [, originLat, originLon] = PLACES[0];
-  const a = Math.sin((lat - originLat) * rad / 2) ** 2 +
-    Math.cos(originLat * rad) * Math.cos(lat * rad) * Math.sin((lon - originLon) * rad / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function location(title: string, explicitPlaces: string[] = []): Partial<TenderFeedNotice> | null {
+function location(title: string, explicitPlaces: string[] = []): Partial<TenderFeedNotice> {
   const names = new Map(explicitPlaces.map((p) => [fold(p), p]));
   const explicit = [...names.values()];
   if (explicit.length > 1) return { work_location: explicit.join(", ") };
@@ -122,18 +115,24 @@ function location(title: string, explicitPlaces: string[] = []): Partial<TenderF
           !/^\s*(?:,\s*)?(?:i|oraz|lub|i okolicach)\b/.test(mentions[0].after)) place = mentions[0].entry;
     }
   }
-  if (!place) return explicit[0] ? { work_location: explicit[0] } : {};
+  if (!place) {
+    if(explicit[0])return { work_location:explicit[0],locality_query:explicit[0] };
+    const scope=fold(title);
+    if(TECH_TITLE.test(scope)&&/\bw (?:miejscowosci )?lekn(?:ie|o)\b/.test(scope)&&
+        !/\b(?:dla|na rzecz|na potrzeby|lub|i okolicach)\b/.test(scope)){
+      const county=/\bpowiat(?:u|ie)? wagrowieck(?:i|im|iego)\b/.test(scope);
+      return {work_location:"Łekno",locality_query:county?"Łekno, powiat wągrowiecki":"Łekno"};
+    }
+    return {};
+  }
   const [work_location, latitude, longitude] = place;
   const scope = fold(title);
   if (["Skoki", "Rogoźno", "Budzyń", "Oborniki"].includes(work_location) &&
       !/\b(?:wielkopolsk\w*|powiat(?:u|ie)? (?:wagrowieck\w*|obornick\w*|chodziesk\w*))\b/.test(scope)) {
-    return { work_location };
+    return { work_location, ...(explicit.length===1&&{locality_query:work_location}) };
   }
-  const distance = distanceKm(latitude, longitude);
-  // A representative locality pin near the radius isn't a site survey.
-  if (distance > 42) return null;
-  if (distance >= 38) return { work_location };
-  return { work_location, latitude, longitude };
+  // The consumer applies the workspace radius to this representative locality pin.
+  return { work_location, latitude, longitude, location_accuracy_km: 2 };
 }
 
 /** For textual BZP fields contained in the documented feed payload only. */
@@ -173,13 +172,11 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
   // match an earlier technical tender already captured by the workspace.
-  if (!isRelevant(title, cpv, raw.orderType === "Works") && !(is_update && (OCID.test(tenderId) || prior))) return null;
+  // Scope matching belongs to the individual workspace, not a shared feed.
   // Prefer an explicitly labelled performance field even when unknown.
   const explicit = [...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia)\s*:\s*([^;.]{2,100})(?=[;.]|$)/gi)]
     .map((match) => match[1].trim());
   const geo = location(title, explicit);
-  // A linked change can move the contract beyond the discovery radius.
-  if (!geo && !is_update) return null;
   const reference = OCID.test(tenderId) ? tenderId : (prior?.[1] ?? external_id.slice(0, -3));
   const changedDeadline = /Termin składania ofert\s+Przed zmianą:\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+Po zmianie:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/i.exec(text);
   const prior_external_id = prior && (prior[2] || prior[3])
@@ -224,9 +221,8 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   if (!TED_NUMBER.test(external_id) || !title || !pub) return undefined;
   const is_update = Boolean(prior) || str(raw["form-type"]) === "change";
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
-  if (!isRelevant(title, cpv) && !(is_update && (UUID.test(procedure) || TED_NUMBER.test(prior)))) return null;
+  // Scope matching belongs to the individual workspace, not a shared feed.
   const geo = location(title, uniq([...arr(raw["place-of-performance-city-proc"]), ...arr(raw["place-of-performance-city-lot"])]));
-  if (!geo && !is_update) return null;
   const dates = uniq(arr(raw["deadline-receipt-tender-date-lot"]));
   const times = uniq(arr(raw["deadline-receipt-tender-time-lot"]));
   // Do not collapse different lot deadlines to one possibly incorrect date.
@@ -391,5 +387,7 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
       },
     };
   }));
-  return { notices: reads.flatMap((result) => result.rows), sources: reads.map((result) => result.status) };
+  const notices=reads.flatMap((result)=>result.rows);
+  const geocoding=options.geocodeFetchImpl||!options.fetchImpl?await enrichLocalities(options.geocodeRelevant?notices.filter(options.geocodeRelevant):notices,options.geocodeFetchImpl??fetch):undefined;
+  return { notices, sources: reads.map((result) => result.status), ...(geocoding&&{geocoding}) };
 }

@@ -4,9 +4,12 @@ import { getRequestUser } from "@/lib/auth";
 import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
 import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
+import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
-import { canTransitionTender, defaults, externalLink, questionDraftingAvailable, sourceChoices, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
+import { canTransitionTender, defaults, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
+import { parseOfferReview } from "@/lib/tenders/offer-review";
+import { isIndustry } from "@/lib/tenders/industries";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
 
 export const runtime = "nodejs";
@@ -43,7 +46,7 @@ function normalizePatch(raw:unknown) {
   if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
   if("formal_checklist" in x){
     const rows=Object.entries(object(x.formal_checklist));
-    if(rows.length>30 || rows.some(([k,v])=>!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    if(rows.length>30 || rows.some(([k,v])=>k==="offer_record"||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
     patch.formal_checklist=Object.fromEntries(rows);
   }
   return patch;
@@ -103,13 +106,25 @@ export async function GET(request:Request){
       const tenderId=uuid(rawTender,"przetarg");
       const tender=await findCase(db,workspaceId,tenderId);
       const format=params.get("format");
+      if(format==="rate-history"){
+        if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Historia stawek jest dostępna po dopuszczeniu analizy szczegółowej.",409);
+        const label=requiredText(params.get("label"),250,"Opis pozycji"),unit=requiredText(params.get("unit"),24,"Jednostka");
+        if(label.length<3)throw new InputError("Podaj co najmniej trzy znaki opisu.");
+        const revisions=checked(await db.from("tender_estimate_revisions").select("tender_id,revision,created_at,snapshot")
+          .eq("workspace_id",workspaceId).neq("tender_id",tenderId).order("created_at",{ascending:false}).order("revision",{ascending:false}).limit(RATE_HISTORY_LIMIT))??[];
+        const rates=historicalRates(revisions,label,unit,tenderId);
+        const ids=[...new Set(rates.map(x=>x.tenderId))];
+        const titles=ids.length?checked(await db.from("tender_cases").select("id,title").eq("workspace_id",workspaceId).in("id",ids).limit(ids.length))??[]:[];
+        const map=new Map(titles.map(x=>[x.id,x.title]));
+        return reply({rates:rates.filter(x=>map.has(x.tenderId)).map(x=>({...x,tenderTitle:map.get(x.tenderId)})),limit:RATE_HISTORY_LIMIT});
+      }
       if(format==="estimate"||format==="xlsx"){
         const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)
           .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(2))??[];
         if(format==="xlsx"){
           if(!current)throw new InputError("Nie ma zapisanej wersji kosztorysu.",404);
           const {exportEstimateWorkbook}=await import("@/lib/tenders/estimate-workbook");
-          const bytes=exportEstimateWorkbook({...current.snapshot,revision:current.revision});
+          const bytes=exportEstimateWorkbook({...current.snapshot,revision:current.revision},previous?{...previous.snapshot,revision:previous.revision}:null);
           return new NextResponse(new Uint8Array(bytes).buffer,{headers:{
             "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "Content-Disposition":'attachment; filename="TenderLoop_kosztorys_v'+current.revision+'.xlsx"',
@@ -152,14 +167,21 @@ export async function POST(request:Request){
     const db=createServiceSupabaseClient();
     if(action==="settings"){
       const x=object(b.settings);
-      const sources=(Array.isArray(x.sources)?x.sources:[]).filter((value):value is typeof sourceChoices[number]=>sourceChoices.some(s=>s===value));
+      const sourceInput=Array.isArray(x.sources)?x.sources:[];
+      if(sourceInput.some(value=>!sourceChoices.some(s=>s===value)))throw new InputError("Nieobsługiwane źródło.");
+      const sources=sourceInput.filter((value):value is typeof sourceChoices[number]=>sourceChoices.some(s=>s===value));
+      const requestedIndustries=x.industries===undefined?defaults.industries:x.industries;
+      if(!Array.isArray(requestedIndustries)||requestedIndustries.some(value=>!isIndustry(value)))throw new InputError("Nieobsługiwana branża.");
+      const industries=[...new Set(requestedIndustries.filter(isIndustry))];
+      const keywords=[...new Set((Array.isArray(x.keywords)?x.keywords:[]).map(k=>trim(k,70)).filter(Boolean))].slice(0,30);
       if(x.enabled===true&&!sources.length)throw new InputError("Włącz co najmniej jedno obsługiwane źródło.");
+      if(x.enabled===true&&!industries.length&&!keywords.length)throw new InputError("Wybierz branżę lub wpisz dodatkowe słowa kluczowe.");
       const row={...defaults,workspace_id:workspaceId,enabled:x.enabled===true,
-        area_label:trim(x.area_label,100)||defaults.area_label,radius_km:num(x.radius_km,1,200,"promień"),
+        area_label:trim(x.area_label,100)||defaults.area_label,radius_km:num(x.radius_km,1,MAX_RADIUS_KM,"promień"),
         center_lat:num(x.center_lat,-90,90,"szerokość"),center_lon:num(x.center_lon,-180,180,"długość"),
-        sources:[...new Set(sources)],keywords:[...new Set((Array.isArray(x.keywords)?x.keywords:[]).map(k=>trim(k,70)).filter(Boolean))].slice(0,30)};
+        sources:[...new Set(sources)],industries,keywords};
       const settings=checked(await db.from("tender_settings").upsert(row,{onConflict:"workspace_id"}).select("*").single());
-      await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources});
+      await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources,industries:row.industries,radius_km:row.radius_km});
       return reply({ok:true,settings});
     }
     if(action==="scan"){
@@ -186,11 +208,14 @@ export async function POST(request:Request){
       const revision=num(data.revision??0,0,1000000,"wersja kosztorysu");
       if(!Number.isInteger(revision)||!Array.isArray(data.rows)||data.rows.length>750)throw new InputError("Nieprawidłowa wersja lub liczba pozycji kosztorysu.");
       const row=(r:unknown)=>{
-        const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","labor_hours","equipment","transport","disposal","other","note"];
+        const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","labor_hours","equipment","transport","disposal","other","note","pricing_state","document_revision","price_reference","full_scope_note"];
         return Object.fromEntries(keys.filter(k=>k in x).map(k=>[k,x[k]]));
       };
-      const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate};
-      if(validateEstimate(snapshot).some(x=>x.severity==="error"&&x.code!=="empty_variant"))
+      const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate,scope_checks:data.scope_checks??{}};
+      const issues=validateEstimate(snapshot);
+      if(tender.status==="priced"&&issues.some(x=>x.severity==="error"))
+        throw new InputError("Wróć do analizy szczegółowej, aby zapisać niekompletną rewizję.",409);
+      if(issues.some(x=>x.severity==="error"&&x.code!=="empty_variant"&&x.code!=="pending_cost"&&x.code!=="unreconciled_scope"&&x.code!=="pending_scope_check"))
         throw new InputError("Uzupełnij brakujące lub błędne wartości w kosztorysie.");
       const latest=checked(await db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId)
         .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
@@ -230,23 +255,36 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
+      const existingChecklist=object(tender.formal_checklist);
+      if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
       if("status" in x){
         const next=x.status as TenderStatus;
         if(!tenderStatuses.includes(next)||!canTransitionTender(tender.status as TenderStatus,next))throw new InputError("Niedozwolone przejście. Krańcowe decyzje wykonuj w kolejności z karty przetargu.",409);
-        if(next==="priced"&&tender.status!=="priced"){
-          const latest=checked(await db.from("tender_estimate_revisions").select("snapshot").eq("workspace_id",workspaceId)
+        if((next==="priced"&&tender.status!=="priced")||(next==="submitted"&&tender.status!=="submitted")){
+          const latest=checked(await db.from("tender_estimate_revisions").select("snapshot,revision").eq("workspace_id",workspaceId)
             .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
-          if(!latest||validateEstimate(latest.snapshot).some(issue=>issue.severity==="error"))
+          if(!latest||validateEstimate({...latest.snapshot,scope_checks:latest.snapshot.scope_checks??{}}).some(issue=>issue.severity==="error"))
             throw new InputError("Przed oznaczeniem jako wycenione zapisz komplet trzech wariantów kosztorysu.",409);
           if((await pendingClarificationsForCase(db,workspaceId,tenderId)).length)
             throw new InputError("Przed oznaczeniem jako wycenione rozpatrz zapisane odpowiedzi zamawiającego.",409);
+          if(next==="submitted"){
+            if(Object.keys(patch).length)throw new InputError("Najpierw zapisz zmiany karty, potem odnotuj złożenie oferty.",409);
+            const record=object(b.offerRecord),review=parseOfferReview(record.review);
+            if(!review)throw new InputError("Uzupełnij wszystkie kontrole przedofertowe wraz z dowodami lub uzasadnieniem.",400);
+            if(record.revision!==latest.revision)throw new InputError("Zmieniono kosztorys. Sprawdź najnowszą rewizję i odśwież kartę.",409);
+            if(record.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Sprawdź aktualne dane.",409);
+            const receipt=requiredText(record.receipt,1000,"Potwierdzenie złożenia poza aplikacją");
+            const submittedAt=timestamp(record.submittedAt);
+            if(!submittedAt||Date.parse(submittedAt)>Date.now())throw new InputError("Podaj faktyczny czas złożenia, nie datę przyszłą.");
+            patch.formal_checklist={...existingChecklist,...object(patch.formal_checklist),offer_record:{review,revision:latest.revision,receipt,submitted_at:submittedAt,recorded_at:new Date().toISOString(),recorded_by:user.id}};
+          }
         }
         patch.status=next;
       }
       if(!Object.keys(patch).length)throw new InputError("Brak pól do zapisu.");
       const row=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
-      await insertEvent(db,workspaceId,tenderId,user.id,"case_changed",{from:tender.status,to:row.status,fields:Object.keys(patch)});
+      await insertEvent(db,workspaceId,tenderId,user.id,"case_changed",{from:tender.status,to:row.status,fields:Object.keys(patch),...(row.status==="submitted"&&tender.status!=="submitted"?{offer_record:object(row.formal_checklist).offer_record}:{})});
       return reply({ok:true,tender:row});
     }
     if(action==="document"){

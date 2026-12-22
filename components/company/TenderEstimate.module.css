@@ -7,9 +7,15 @@
 .table thead{background:#f8f2fd}
 .table small{display:block;color:#67606b;font-weight:normal}
 .boq,.design,.added{display:inline-block;font-size:.8rem;font-weight:650;padding:3px 7px;border-radius:999px}
-.boq{color:#174e6c;background:#e7f4fb}
-.design{color:#583584;background:#f2e8ff}
+.boq{color:#14633a;background:#ddf3e4}
+.design{color:#174e6c;background:#dcebfa}
 .added{color:#6a4109;background:#fff1d2}
 .editor{display:grid;gap:10px;border:1px solid #d9c9e6;border-radius:10px;padding:12px}
 .editor fieldset{min-width:0;border:1px solid #e8e1ec;border-radius:8px}
 .editor fieldset>label{display:inline-flex;gap:4px;align-items:center;margin-inline-end:10px}
+
+.variant[data-variant="boq"]{border-top:4px solid #2a9460}.variant[data-variant="design"]{border-top:4px solid #3482c4}.variant[data-variant="full"]{border-top:4px solid #d88a21}.variant[aria-pressed=true]{box-shadow:0 0 0 2px #a587c4}.cardTotal{font-size:clamp(1rem,2vw,1.35rem);font-weight:750;color:#28203c}.cardOffer{font-size:.79rem;color:#514760}.priceMissing{color:#814511;background:#fff0d6;padding:3px 7px;border-radius:6px;white-space:nowrap;font-weight:650}.pendingNotice{padding:10px 12px;border:1px solid #e6b568;border-radius:10px;color:#754616;background:#fff8e9}.pendingNotice p{margin:4px 0}.confirmCosts{display:flex;align-items:flex-start;gap:8px;padding:10px;background:#f7f1fb;border-radius:8px;font-weight:600}.confirmCosts input{margin-top:4px}
+
+.costTile{display:grid;gap:4px;padding:10px;border:1px solid #dfe4ee;border-radius:9px;background:#f5f7fc;color:#283952}.costTile small{color:#4b546b}.costTile[data-cost="material"]{background:#e8f5ec}.costTile[data-cost="labor"]{background:#e9f1fb}.costTile[data-cost="equipment"]{background:#f3eafd}.costTile[data-cost="transport"]{background:#fcf1d8}.costTile[data-cost="disposal"]{background:#f9eee8}.changeChip{display:inline-block;padding:3px 7px;border-radius:6px;color:#23436d;background:#e6f0ff;font-size:.8rem;font-weight:650}.changeChip[data-kind="Dodano"]{background:#ddf3e4;color:#14633a}.changeChip[data-kind="Usunięto"]{background:#fbe4e4;color:#812b2b}
+
+.scopeCheck{margin-top:8px;padding:9px;border:1px solid #e4d9ce;border-radius:8px;background:#fff;color:#342b25}.scopeCheck summary{cursor:pointer}.scopeCheck p{margin:8px 0}.scopeCheck button{margin:5px 0}.scopeCheck select{width:100%;max-width:100%}.scopeCheck textarea{min-height:65px}

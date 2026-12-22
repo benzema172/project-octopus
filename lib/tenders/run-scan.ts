@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot } from "./policy";
+import { matchesTenderIndustry } from "./industries";
 import { fetchTenderFeeds } from "./scanner";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
@@ -14,18 +15,15 @@ function asDate(value: string | undefined) {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
-const technical = /budow|termomodern|remont|instalacj|wentylacj|klimatyzacj|sanitarn|kanaliz|wodoci|kotł|elektry|oświetleni|światłow|wykop|sieć ciepł|sieci ciepł|pumpown|przepompown|stacj.*uzdatnian/i;
-const unrelated = /^(dostawa|zakup|sprzedaż) (energii|paliw|ciepła|komputerów|samochodu|żywności)/i;
-const bigRoad = /autostrad|drogi ekspresow|droga ekspresow|węzła przesiadkowego/i;
-export function isTenderRelevant(notice: Pick<Notice,"title"|"cpv">, keywords: string[]) {
-  const title = notice.title || "";
-  const codes = notice.cpv ?? [];
-  if (unrelated.test(title)) return false;
-  const hasSeparateWorkSignal = /kanaliz|wodoci|instalacj|oświetleni|światłow|wykop/i.test(title);
-  if (bigRoad.test(title) && !hasSeparateWorkSignal) return false;
-  const wanted = technical.test(title) || codes.some(code=>/^(45|50730000|71315410)/.test(code.trim()));
-  const term = title.toLocaleLowerCase("pl-PL");
-  return wanted || keywords.some(keyword => term.includes(keyword.toLocaleLowerCase("pl-PL")));
+export function isTenderRelevant(notice: Pick<Notice,"title"|"cpv">, keywords: readonly string[], industries?: readonly string[]) {
+  return matchesTenderIndustry(notice, industries, keywords);
+}
+export function tenderScanDistance(distance: number | null, radius: number, accuracy: number | null){
+  if(distance===null)return "unknown";
+  const margin=accuracy??0;
+  if(distance>radius+margin)return "outside";
+  if(margin>0&&distance+margin>=radius)return "borderline";
+  return "inside";
 }
 async function event(db: Database, workspaceId: string, tenderId: string, kind: string, detail: object) {
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
@@ -44,12 +42,13 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   }
   if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
   const runId = claim.data.id as string;
-  let created=0, updated=0, unknown=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
+  let created=0, updated=0, unknown=0, borderline=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
+  let geocoding:Feeds["geocoding"];
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await fetchTenderFeeds({now,sources:settings.sources});
-    sourceResults=feeds.sources;
+    const feeds=input.feeds ?? await fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries)});
+    sourceResults=feeds.sources;geocoding=feeds.geocoding;
     const validLink=(u?:string)=>u?externalLink(u):null;
     const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
       (Date.parse(a.published_at ?? "") || 0)-(Date.parse(b.published_at ?? "") || 0));
@@ -115,15 +114,19 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(next)existing.offer_deadline=next;
           updated++;continue;
         }
-        if(!isTenderRelevant(n,settings.keywords)){filtered++;continue;}
+        if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;continue;}
         const due = asDate(n.offer_deadline);
         if(due && Date.parse(due)<=now.valueOf()){filtered++;continue;}
         const latitude=typeof n.latitude==="number"&&Number.isFinite(n.latitude)&&Math.abs(n.latitude)<=90?n.latitude:null;
         const longitude=typeof n.longitude==="number"&&Number.isFinite(n.longitude)&&Math.abs(n.longitude)<=180?n.longitude:null;
         const complete = latitude!==null && longitude!==null;
         const range = complete?distanceKm(settings.center_lat,settings.center_lon,latitude,longitude):null;
-        if(range!==null&&range>settings.radius_km){outside++;continue;}
-        if(!complete&&unknown>=25){unknownDeferred++;continue;}
+        const accuracy = complete && typeof n.location_accuracy_km==="number" &&
+          Number.isFinite(n.location_accuracy_km) && n.location_accuracy_km>=0 ? n.location_accuracy_km : null;
+        const locationState=tenderScanDistance(range,settings.radius_km,accuracy);
+        if(locationState==="outside"){outside++;continue;}
+        if(locationState==="unknown"&&unknown>=25){unknownDeferred++;continue;}
+        const acceptedDistance=locationState==="inside"?range:null;
         const ref=n.reference?.trim().slice(0,200) || null;
         if(ref&&n.buyer){
           const cross=await db.from("tender_cases").select("id").eq("workspace_id",workspaceId).eq("reference",ref)
@@ -134,20 +137,21 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const insert=await db.from("tender_cases").insert({workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
-          latitude:complete?latitude:null,longitude:complete?longitude:null,distance_km:range,offer_deadline:due,published_at:asDate(n.published_at),
+          latitude:complete?latitude:null,longitude:complete?longitude:null,location_accuracy_km:accuracy,distance_km:acceptedDistance,offer_deadline:due,published_at:asDate(n.published_at),
           status:"new"}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
         if(insert.error?.code==="23505"){duplicate++;continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
-        await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:complete});
+        await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
+          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null});
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        created++; if(!complete)unknown++;
+        created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++;
       }catch{ failed++; }
     }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,unknown,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,mode, day:warsawSlot(now).date};
+  const summary={created,updated,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, day:warsawSlot(now).date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
