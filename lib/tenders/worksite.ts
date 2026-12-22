@@ -14,7 +14,7 @@ type Mention={alias:string;label:string;q:PlaceQualifiers;source:SourceKind;plur
 const unique=<T>(a:readonly T[])=>[...new Set(a)];
 const clean=(s:string)=>s.trim().replace(/^[\s"„”'():.]+|[\s"„”'();:.]+$/gu,"");
 const titleTechnical=/\b(?:zagospodarow|terenow|dostosow|budow|przebudow|rozbudow|remon|termomoderniz|rewitaliz|moderniz|robot|wykop|drog|chodnik|fiber|swiatlowod|kanaliz|wodociag|wentylac|klimatyzac|sanitarn|elektrycz|teletechnicz|fotowolta|instalac|przepompown|kotlown|odwodn|napraw|montaz|konserwac|wymian|zadani|utrzyman|dostaw|projektow|wykonan|obiekt|wyposaz|adaptac|ekspertyz|serwis|przeglad)/u;
-const generic=new Set(["ramach","zakresie","formule","budynku","budynkach","miescie","gminie","miejscowosci","ulicy","ul","rejonie","latach","ciagu","terenie","dzialce","dzialkach","stacji","szkole","obiektach","drodze","przy","spolce","tym","miejscu","odcinku","okresie","celu","zwiazku","czasie","instalacji","budowie","opracowaniu","czesci","okolicach","powiecie","wojewodztwie","wykonaniu","sklad","zespole","lesie","polu","polsce","kraju"]);
+const generic=new Set(["ramach","zakresie","formule","budynku","budynkach","miescie","gminie","miejscowosci","ulicy","ul","ulica","al","aleja","pl","plac","os","osiedle","dz","gm","woj","nr","adres","m","obiekt","obreb","rejonie","latach","ciagu","terenie","dzialce","dzialkach","stacji","szkole","obiektach","drodze","przy","spolce","tym","miejscu","odcinku","okresie","celu","zwiazku","czasie","instalacji","budowie","opracowaniu","czesci","okolicach","powiecie","wojewodztwie","wykonaniu","sklad","zespole","lesie","polu","polsce","kraju"]);
 const qWord="[\\p{L}]+(?:[-–][\\p{L}]+)*(?: [\\p{L}]+(?:[-–][\\p{L}]+)*)?";
 function adminQualifiers(value:string):PlaceQualifiers {
  const q:PlaceQualifiers={};
@@ -37,13 +37,13 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
  if(/^\s*(?:na terenie\s+)?(?:powiat|gmin|woj(?:ewodztw[oaie])?\b|obszar|teren)/u.test(f))return null;
  // A comma or semicolon is a list delimiter unless it introduces an
  // administrative qualifier/address; do not make a single pin for a list.
- const parts=s.split(/[,;](?!\s*(?:powiat\b|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|kod\b|\d))\s*/iu);
+ const parts=s.split(/[,;](?!\s*(?:powiat\b|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|na\s+działk|obręb\b|nr\b|al\.\s|pl\.\s|os\.\s|kod\b|\d))\s*/iu);
  if(parts.length>1)return parts.flatMap(part=>explicitMention(part,source,nuts)??[]);
  const q=mergeQualifiers(nuts,adminQualifiers(s));
  const prefix=s.replace(/^\s*(?:miasto|miejscowość|miejscowości|wieś|m\.)\s*[:.]?\s*/iu,"");
  if(/^\s*miasto\b/iu.test(s))q.city=true;if(/^\s*wieś\b/iu.test(s))q.village=true;
  const name=clean(prefix.split(/[,;]|\b(?:powiat|gmina|gm\.|woj\.|województwo|ul\.|ulica|dz\.|działka)\s|\s\d{2}-\d{3}\b/iu)[0]);
- if(!name)return [];
+ if(!name||generic.has(foldPlace(name)))return textMentions(s,source,q,true);
  // Explicit free-text field may start with a building/address rather than a locality.
  if(!registryHasAlias(name)&&/\b(?:w|we|przy|miejscowości|miasto)\s+/iu.test(name)){
   const mentions=textMentions(name,source,q,true);if(mentions.length)return mentions;
@@ -52,7 +52,7 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
  if(!/^[\p{L}][\p{L} .–-]{1,100}$/u.test(name)){
   // A full address is not a locality name, but known locality phrases in
   // the official field may still supply a representative place.
-  return textMentions(name,source,nuts,true);
+  return textMentions(s,source,q,true);
  }
  return [{alias:name,label:name,q,source}];
 }
@@ -90,6 +90,17 @@ function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},forc
  }
  // A locality immediately followed by a street name in a stated object
  // address (e.g. "– Potasze ul. Sosnowa 2/2") is also direct evidence.
+ // The cadastral district name explicitly identifies a city (not merely
+ // a buyer's city). E.g. "obręb 0001 Miasto Słupca" disambiguates a namesake.
+ const cityDistrict=/\bobręb\s+\d{4}\s+[Mm]iasto\s+([\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*){0,3})/gu;
+ for(const d of text.matchAll(cityDistrict)){
+   const parts=d[1].split(/\s+/u);for(let i=parts.length;i>=1;i--){
+    const alias=parts.slice(0,i).join(" ");
+    if(lookupRegistry(alias,{...nuts,city:true}).matching.length){
+      matches.push({alias,label:alias,q:{...nuts,city:true},source});break;
+    }
+   }
+ }
  const addresses=/[–—-]\s*([\p{Lu}][\p{L}-]+(?: [\p{Lu}][\p{L}-]+){0,3})[ ,]+ul\.\s+[\p{Lu}]/gu;
  for(const a of text.matchAll(addresses))if(registryHasAlias(a[1]))matches.push({alias:a[1],label:a[1],q:mergeQualifiers(nuts,adminQualifiers(text.slice(Math.max(0,(a.index??0)-35),(a.index??0)+120))),source});
  return matches;
@@ -247,8 +258,9 @@ export function extractWorksite(input:Parameters<typeof extractLocalityWorksite>
  const base=extractLocalityWorksite(input);
  if(["area","multi_site"].includes(base.location_review_status))return base;
  const q=qualifiersFromNuts(input.worksiteNuts??[]);
- const raw=extractAddressQueries({title:input.title,scope:input.scope??"",officialPlaces:input.officialPlaces??[]},q);
  const simc=/SIMC (\d{7})/.exec(base.location_registry??"")?.[1];
+ const resolvedCity=base.location_review_status==="located"&&simc&&base.work_location&&!base.location_review_source?.startsWith("zapisane miejsce")?{city:base.work_location.split(",")[0],simc}:undefined;
+ const raw=extractAddressQueries({title:input.title,scope:input.scope??"",officialPlaces:input.officialPlaces??[],resolvedCity},q);
  const candidates=raw.filter(c=>simc?c.simcs.includes(simc):!base.work_location||lookupRegistry(base.work_location.split(",")[0]).matching.some(r=>c.simcs.includes(r[1])));
  if(candidates.length>1){
   const names=candidates.map(c=>[c.city,c.street,c.number].join(" "));

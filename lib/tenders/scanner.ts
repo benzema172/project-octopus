@@ -138,7 +138,7 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
   // fields are never inputs to worksite extraction.
   const scopeSections=[...text.matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
   const description=scopeSections.join("; ");
-  const explicit=[...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia|miejsce świadczenia usług|lokalizacja inwestycji|adres inwestycji)\s*:\s*([^;]{2,250}?)(?=\s+\d\.\d(?:\.\d)?\.?\)?\s|\.(?=\s*[A-ZĄĆĘŁŃÓŚŹŻ]|$)|;|$)/giu)].map(m=>m[1].trim()).filter(Boolean);
+  const explicit=[...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia|miejsce świadczenia usług|lokalizacja inwestycji|adres inwestycji)\s*:\s*([^;]{2,250}?)(?=\s+\d(?:\.\d){0,2}\.\)?\s|(?<!\b(?:ul|al|pl|os|dz|gm|m|woj|nr|św|dr|prof|gen|im|ks|np|ewid))\.(?=\s*[A-ZĄĆĘŁŃÓŚŹŻ]|$)|;|$)/giu)].map(m=>m[1].trim()).filter(Boolean);
   const base=extractWorksite({title,officialPlaces:explicit,scope:description,storedLocation});
   if(scopeSections.length>1){
     const multi=combineWorksiteLots(scopeSections.map(scope=>extractWorksite({title:"",scope})));

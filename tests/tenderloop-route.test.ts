@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   access: vi.fn(),
   service: vi.fn(),
   from: vi.fn(),
+  rpc: vi.fn(),
 }));
 
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
@@ -22,6 +23,8 @@ vi.mock("@/lib/tenders/worksite-set", () => import("../lib/tenders/worksite-set"
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
+vi.mock("@/lib/tenders/tender-agenda", () => import("../lib/tenders/tender-agenda"));
+vi.mock("@/lib/tenders/tender-index", () => import("../lib/tenders/tender-index"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
@@ -60,7 +63,7 @@ beforeEach(() => {
   mock.user.mockResolvedValue(actor);
   mock.membership.mockResolvedValue("member");
   mock.access.mockResolvedValue(true);
-  mock.service.mockReturnValue({ from: mock.from });
+  mock.service.mockReturnValue({ from: mock.from,rpc:mock.rpc });
   mock.from.mockImplementation((table: string) => { throw new Error(`Unexpected database read: ${table}`); });
 });
 
@@ -266,5 +269,50 @@ describe("TenderLoop regional history API",()=>{
     expect((await POST(post({action:"regionalScan",province:"PL30",window:"31-60"}))).status).toBe(400);
     expect((await POST(post({action:"scan",window:"d31-40"}))).status).toBe(400);
     expect(runTenderScan).not.toHaveBeenCalled();
+  });
+});
+
+describe("opt-in paginated TenderLoop index",()=>{
+  it("authenticates read scope then returns bounded list, exact counts and opaque continuation",async()=>{
+    const profile={workspace_id:workspaceId,radius_km:40,center_lat:52.808,center_lon:17.199};
+    const settings=query(profile),runs=query(null);
+    runs.limit.mockResolvedValueOnce({data:[],error:null});
+    mock.from.mockReturnValueOnce(settings).mockReturnValueOnce(runs);
+    mock.rpc.mockResolvedValueOnce({error:null,data:{tenders:[
+      {id:tenderId,created_at:"2026-01-02T00:00:00+00:00",title:"A"},
+      {id:eventId,created_at:"2026-01-01T00:00:00+00:00",title:"B"}],total:42,mapTotal:41,workspaceTotal:340,phaseCounts:{new:42},locationCounts:{inside:41,mixed:1,outside:298},worksiteSubsetCounts:{partial:0,multi:1},deadlineCounts:{open:42}}});
+    const result=await GET(new Request(url+"?workspaceId="+workspaceId+"&format=index&limit=1"));
+    expect(result.status).toBe(200);
+    expect(mock.rpc).toHaveBeenCalledWith("read_tender_index",expect.objectContaining({p_workspace:workspaceId,p_limit:1,p_location:"local",p_deadline:"open",p_phase:"active",p_map:false}));
+    expect(await result.json()).toMatchObject({tenders:[{id:tenderId,title:"A",value_tier:null}],counts:{total:42,workspaceTotal:340},index:{hasMore:true,nextCursor:expect.any(String),truncated:false}});
+  });
+  it("rejects invalid filters and denied workspaces before RPC",async()=>{
+    const settings=query({radius_km:40,center_lat:52.808,center_lon:17.199});
+    mock.from.mockReturnValueOnce(settings);
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=map&limit=251"))).status).toBe(400);
+    expect(mock.rpc).not.toHaveBeenCalled();
+    mock.membership.mockResolvedValueOnce(null);
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=index"))).status).toBe(403);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("bounded deadline agenda GET",()=>{
+  it("uses separately scoped agenda RPC and exact counts, not index page rows",async()=>{
+    mock.from.mockReturnValueOnce(query({workspace_id:workspaceId,radius_km:40,center_lat:52.808,center_lon:17.199}));
+    mock.rpc.mockResolvedValueOnce({error:null,data:{deadlines:[
+      {tenderId,kind:"offer",at:"2027-01-02T09:00:00+00:00",title:"A",status:"new",location_bucket:"inside"},
+      {tenderId,kind:"questions",at:"2027-01-02T10:00:00+00:00",title:"A",status:"new",location_bucket:"inside"}],total:42,caseTotal:36,kindCounts:{offer:36,questions:6,visit:0}}});
+    const result=await GET(new Request(url+"?workspaceId="+workspaceId+"&format=agenda&limit=1&days=7"));
+    expect(result.status).toBe(200);
+    expect(mock.rpc).toHaveBeenCalledWith("read_tender_agenda",expect.objectContaining({p_workspace:workspaceId,p_limit:1,p_location:"local",p_phase:"active",p_kind:"all",p_past:false}));
+    expect(await result.json()).toMatchObject({deadlines:[{tenderId,kind:"offer"}],counts:{total:42,caseTotal:36},agenda:{days:7,hasMore:true,nextCursor:expect.any(String),period:"upcoming"}});
+  });
+  it("rejects malformed or cross-tenant agenda reads before RPC",async()=>{
+    mock.from.mockReturnValueOnce(query({radius_km:40,center_lat:52.808,center_lon:17.199}));
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=agenda&days=91"))).status).toBe(400);
+    mock.membership.mockResolvedValueOnce(null);
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=agenda"))).status).toBe(403);
+    expect(mock.rpc).not.toHaveBeenCalled();
   });
 });
