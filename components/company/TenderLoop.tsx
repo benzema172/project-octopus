@@ -8,6 +8,7 @@ import TenderMarketComparison from "./TenderMarketComparison";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
+import { BZP_PROVINCES, type BzpProvince } from "@/lib/tenders/bzp-regions";
 
 import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesPhase} from "./tender-loop-view";
 type Tender = {
@@ -83,7 +84,7 @@ function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings;
   return <details className={styles.panel} onToggle={event=>setMapOpen(event.currentTarget.open)}>
     <summary>Profil skanera · {profile.enabled ? "włączony" : "wyłączony"} · {profile.area_label} + {profile.radius_km} km</summary>
     <div className={styles.stack}>
-      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w Polsce). Rozszerzenie profilu nie odtwarza starszych publikacji. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
+      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w Polsce). Do starszych publikacji dostępne jest osobne uzupełnienie BZP z ostatnich 14 dni. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
       {canWrite && <form key={profileKey} className={`${styles.grid} ${styles.fieldset}`} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -545,6 +546,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
         {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
         <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
       </div></div>
+      {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<details className={styles.panel}><summary>Uzupełnij starsze ogłoszenia BZP (14 dni)</summary><div className={styles.stack}><p className={styles.muted}>Dodatkowy skan według województwa siedziby zamawiającego. W promieniu pokażą się wyłącznie miejsca robót ustalone niezależnie od siedziby. Ogólnopolski skaner 36 godzin pozostaje bez zmian.</p><form className={styles.toolbar} onSubmit={event=>{event.preventDefault();const p=String(new FormData(event.currentTarget).get("province")) as BzpProvince;void mutate("regionalScan",{province:p},"Skan regionalny zakończony.");}}><Field label="Województwo zamawiającego"><select name="province" defaultValue={profile.area_label.toLocaleLowerCase("pl").includes("wągrow")?"PL30":""} required><option value="" disabled>Wybierz województwo</option>{Object.entries(BZP_PROVINCES).map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></Field><button className={styles.primary} disabled={busy}>Uzupełnij listę</button></form></div></details>}
       <Profile key={JSON.stringify(profile)} profile={profile} runs={index.runs ?? []} canWrite={canSettings} busy={busy} mutate={mutate} />
       {canWrite && <details className={styles.panel}><summary>Dodaj postępowanie ręcznie</summary><TenderForm busy={busy} onSubmit={(tender) => mutate("create", { tender }, "Dodano postępowanie.")} /></details>}
       <div className={styles.mapDashboard}>

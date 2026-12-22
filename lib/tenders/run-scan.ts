@@ -3,6 +3,7 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
 import { fetchTenderFeeds,localityPriority } from "./scanner";
+import { isBzpProvince,type BzpProvince } from "./bzp-regions";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
@@ -23,11 +24,21 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
-  const runKey = mode === "manual" ? `manual:${Math.floor(now.valueOf()/120000)}` : `${mode}:${warsawSlot(now).date}`;
+  const province=input.regionalProvince;
+  if(mode==="regional"&&(!isBzpProvince(province)||!settings.sources.includes("bzp")))throw new Error("Wybierz obsługiwane województwo i włącz BZP.");
+  // Separate regional runs from normal pulls, guard against rapid consecutive
+  // requests in the same workspace and the regular 20:00 provider window.
+  if(mode==="regional"){
+    if(warsawSlot(now).hour===20)return {status:"skipped",summary:{mode,province,reason:"daily_window"}};
+    const recent=await db.from("tender_scan_runs").select("id").eq("workspace_id",workspaceId).gte("created_at",new Date(now.valueOf()-120_000).toISOString()).limit(1);
+    if(recent.error)throw recent.error;
+    if(recent.data?.length)return {status:"skipped",summary:{mode,province,reason:"provider_cooldown"}};
+  }
+  const runKey = mode === "manual" ? `manual:${Math.floor(now.valueOf()/120000)}` : mode==="regional"?`regional:${province}:${warsawSlot(now).date}`:`${mode}:${warsawSlot(now).date}`;
   const claim = await db.from("tender_scan_runs").insert({workspace_id: workspaceId, run_key:runKey,status:"running"}).select("id").single();
   if (claim.error?.code === "23505") {
     const current=await db.from("tender_scan_runs").select("id,status,summary,created_at").eq("workspace_id",workspaceId).eq("run_key",runKey).maybeSingle();
@@ -41,11 +52,15 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let geocoding:Feeds["geocoding"];
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
+    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     const validLink=(u?:string)=>u?externalLink(u):null;
     const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
       (Date.parse(a.published_at ?? "") || 0)-(Date.parse(b.published_at ?? "") || 0));
+    // A regional historical notice is eligible only with an actual future offer
+    // deadline; a newer explicitly linked update may legitimately extend it.
+    const latestDeadlineByRef=new Map<string,{published:number;due:string}>();
+    if(mode==="regional")for(const n of sorted){if(!n.is_update||!n.reference)continue;const due=asDate(n.offer_deadline),pub=asDate(n.published_at);if(!due||!pub)continue;const key=`${n.source}:${n.reference.trim()}`,stamp=Date.parse(pub);if(stamp>=(latestDeadlineByRef.get(key)?.published??0))latestDeadlineByRef.set(key,{published:stamp,due});}
     const trackedById=new Map<string,CaseRecord>(), trackedByRef=new Map<string,CaseRecord|null>();
     const sourceList=[...new Set(sorted.filter(n=>n.is_update).map(n=>n.source))];
     for(const source of sourceList){
@@ -117,7 +132,9 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         }
         if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;continue;}
         const due = asDate(n.offer_deadline);
-        if(due && Date.parse(due)<=now.valueOf()){filtered++;continue;}
+        const extended=mode==="regional"&&n.reference?latestDeadlineByRef.get(`${source}:${n.reference.trim()}`):undefined;
+        const eligibleDue=extended&&extended.published>=Date.parse(n.published_at??"")?extended.due:due;
+        if((mode==="regional"&&!eligibleDue)||(eligibleDue&&Date.parse(eligibleDue)<=now.valueOf())){filtered++;continue;}
         const latitude=typeof n.latitude==="number"&&Number.isFinite(n.latitude)&&Math.abs(n.latitude)<=90?n.latitude:null;
         const longitude=typeof n.longitude==="number"&&Number.isFinite(n.longitude)&&Math.abs(n.longitude)<=180?n.longitude:null;
         const complete = latitude!==null && longitude!==null;
@@ -155,7 +172,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(insert.error?.code==="23505"){duplicate++;continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null});
+          location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null,...(mode==="regional"&&{discovery:"regional",province})});
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
         created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
@@ -164,7 +181,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, day:warsawSlot(now).date};
+  const summary={created,updated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, ...(province&&mode==="regional"&&{province}), day:warsawSlot(now).date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
