@@ -5,24 +5,26 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { fetchTenderFeeds, localityPriority } from "./scanner";
 import { runTenderScan, isTenderRelevant, type ScanSettings } from "./run-scan";
 import { warsawSlot } from "./policy";
-import { isBzpProvince,type BzpProvince } from "./bzp-regions";
+import { isBzpProvince,isRegionalWindow,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 import { operationalLog, requestIdFrom } from "../observability/server-logger";
 
 const json=(value:unknown,status=200)=>NextResponse.json(value,{status,headers:{"Cache-Control":"no-store"}});
 function equalSecret(a: string, b: string) {
   return Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 }
-function validScheduledSignature(authorization:string|null,secret:string,now:Date,repairWorkspace?:string,regionalProvince?:BzpProvince) {
-  const match=authorization?.match(/^TenderLoop v1:(\d{10}):([a-f0-9]{64})$/);
+function validScheduledSignature(authorization:string|null,secret:string,now:Date,repairWorkspace?:string,regionalProvince?:BzpProvince,regionalWindow?:RegionalWindow) {
+  const match=authorization?.match(/^TenderLoop (v1|v2):(\d{10}):([a-f0-9]{64})$/);
   if(!match)return false;
-  const issued=Number(match[1]);
+  const version=regionalWindow===undefined?"v1":"v2";
+  if(match[1]!==version)return false;
+  const issued=Number(match[2]);
   const elapsed=Math.floor(now.valueOf()/1000)-issued;
   if(elapsed< -30||elapsed>300||warsawSlot(new Date(issued*1000)).date!==warsawSlot(now).date)return false;
-  const message=repairWorkspace&&regionalProvince?`tenderloop:regional:v1:${repairWorkspace}:${regionalProvince}:${issued}`:repairWorkspace?`tenderloop:repair:v1:${repairWorkspace}:${issued}`:`tenderloop:daily:v1:${issued}`;
+  const message=repairWorkspace&&regionalProvince?(regionalWindow===undefined?`tenderloop:regional:v1:${repairWorkspace}:${regionalProvince}:${issued}`:`tenderloop:regional:v2:${repairWorkspace}:${regionalProvince}:${regionalWindow}:${issued}`):repairWorkspace?`tenderloop:repair:v1:${repairWorkspace}:${issued}`:`tenderloop:daily:v1:${issued}`;
   const expected=createHmac("sha256",secret).update(message).digest("hex");
-  return equalSecret(expected,match[2]);
+  return equalSecret(expected,match[3]);
 }
-export async function tenderDailyCron(request: Request, secret: string | undefined, options: { signed?: boolean; repairWorkspace?: string; regionalProvince?:BzpProvince } = {}) {
+export async function tenderDailyCron(request: Request, secret: string | undefined, options: { signed?: boolean; repairWorkspace?: string; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow } = {}) {
   const requestId=requestIdFrom(request);
   const started=performance.now();
   const route=new URL(request.url).pathname;
@@ -31,11 +33,11 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
   const authorization=request.headers.get("authorization");
   const now=new Date();
   const given=authorization?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
-  if(!secret || !(options.signed?validScheduledSignature(authorization,secret,now,options.repairWorkspace,options.regionalProvince):given&&equalSecret(secret,given)))
+  if(!secret || !(options.signed?validScheduledSignature(authorization,secret,now,options.repairWorkspace,options.regionalProvince,options.regionalWindow):given&&equalSecret(secret,given)))
     { log("warn","tenderloop_cron.unauthorized",401,{configured:Boolean(secret)}); return json({error:"Brak uprawnień do automatyzacji."},401); }
   const slot=warsawSlot(now);
   const regional=options.regionalProvince;
-  if(regional&&(!options.repairWorkspace||!isBzpProvince(regional)))return json({error:"Nieprawidłowy zakres regionalny."},400);
+  if((regional&&(!options.repairWorkspace||!isBzpProvince(regional)))||(options.regionalWindow!==undefined&&(!regional||!isRegionalWindow(options.regionalWindow))))return json({error:"Nieprawidłowy zakres regionalny."},400);
   // One UTC schedule for CEST and one for CET; the out-of-window invocation
   // has no database/provider side effects. Hobby delivery is within the hour.
   if(!options.signed&&slot.hour!==20)return json({ok:true,skipped:"poza godziną 20:00 Europe/Warsaw",day:slot.date});
@@ -47,12 +49,12 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
     if(!data?.length){log("info","tenderloop_cron.no_profiles",200);return json({ok:true,workspaces:0});}
     // Public feed results can be fetched once, then filtered per workspace.
     let all: ReturnType<typeof fetchTenderFeeds> | undefined;
-    const loadShared=()=>all??=fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],...(regional&&{regionalProvince:regional}),geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,data.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
+    const loadShared=()=>all??=fetchTenderFeeds({now,deferAddresses:true,sources:[...new Set(data.flatMap(s=>s.sources))],...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,data.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
     const results=[];
     for(const settings of data.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
-        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional}),now,
+        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),now,
           loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});
       }catch{results.push({workspaceId:settings.workspace_id,status:"error"});}

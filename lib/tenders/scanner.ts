@@ -9,7 +9,7 @@ import { distanceKm } from "./policy";
 import { tedProcedureEstimate } from "./ted-value";
 import { extractWorksite,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
-import { isBzpProvince,REGIONAL_WINDOW_DAYS,type BzpProvince } from "./bzp-regions";
+import { isBzpProvince,isRegionalWindow,regionalWindowRange,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
   external_id: string;
@@ -24,6 +24,9 @@ export type TenderFeedNotice = {
   location_accuracy_km?: number;
   location_registry?: string;
   locality_query?: string;
+  address_query?: import("./worksite-address").AddressQuery;
+  address_attempted?:boolean;
+  address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed";
   location_review_status?:LocationReviewStatus;
   location_review_reason?:string;
   location_review_source?:string;
@@ -40,7 +43,7 @@ export type TenderFeedNotice = {
 };
 type FeedStatus = { source: string; status: "ok" | "partial" | "error"; message?: string; count?: number };
 type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[]; geocoding?: Awaited<ReturnType<typeof enrichLocalities>> };
-type FeedOptions = { now?: Date; regionalProvince?: BzpProvince; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number };
+type FeedOptions = { now?: Date; regionalProvince?: BzpProvince; regionalWindow?:RegionalWindow; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number; deferAddresses?:boolean };
 type JsonRecord = Record<string, unknown>;
 type BzpType = "ContractNotice" | "NoticeUpdateNotice";
 const BZP = "https://ezamowienia.gov.pl/mo-board/api/v1/notice";
@@ -90,6 +93,9 @@ const safeISO = (value: unknown) => {
 // A buyer province may prioritize additional review only. Never resolves location.
 export type SearchCenter={center_lat:number;center_lon:number;radius_km:number};
 export function localityPriority(notice:TenderFeedNotice,centers:readonly SearchCenter[]):number {
+  if(typeof notice.latitude==="number"&&typeof notice.longitude==="number"&&typeof notice.location_accuracy_km==="number"){
+    return centers.some(c=>distanceKm(c.center_lat,c.center_lon,notice.latitude!,notice.longitude!)-notice.location_accuracy_km!<=c.radius_km)?100:0;
+  }
   const names=notice.locality_query?[notice.locality_query.split(",")[0]]:(notice.work_location??"").split(",").map(x=>x.trim());
   const candidates=names.flatMap(name=>lookupRegistry(name).all);
   if(candidates.some(row=>row[6]!==null&&row[7]!==null&&centers.some(c=>distanceKm(c.center_lat,c.center_lon,row[6]!,row[7]!)<=Number(c.radius_km)+20)))return 100;
@@ -354,12 +360,13 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
   const now = options.now ?? new Date();
   const regional=options.regionalProvince;
   if(regional!==undefined&&!isBzpProvince(regional))throw new Error("Nieprawidłowe województwo BZP");
-  const from = new Date(now.getTime() - (regional?REGIONAL_WINDOW_DAYS*24:WINDOW_HOURS) * 3600000);
+  if(options.regionalWindow!==undefined&&(!regional||!isRegionalWindow(options.regionalWindow)))throw new Error("Nieprawidłowy przedział publikacji BZP");
+  const {from,to}=regional?regionalWindowRange(options.regionalWindow??DEFAULT_REGIONAL_WINDOW,now):{from:new Date(now.getTime()-WINDOW_HOURS*3600000),to:now};
   const fetchImpl = options.fetchImpl ?? fetch;
   const requested = regional?["bzp"]:uniq((options.sources ?? ["bzp", "ted"]).map((x) => x.toLowerCase().trim()));
   const reads = await Promise.all(requested.map(async (source): Promise<{ rows: TenderFeedNotice[]; status: FeedStatus }> => {
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
-    const state = await (source === "bzp" ? readBzp(from, now, fetchImpl,regional) : readTed(from, now, fetchImpl));
+    const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional) : readTed(from, now, fetchImpl));
     const dedupe = new Map(state.notices.map((row) => [row.external_id, row]));
     const rows = [...dedupe.values()];
     return {
@@ -373,6 +380,6 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     };
   }));
   const notices=reads.flatMap((result)=>result.rows);
-  const geocoding=options.geocodeFetchImpl||!options.fetchImpl?await enrichLocalities(options.geocodeRelevant?notices.filter(options.geocodeRelevant):notices,options.geocodeFetchImpl??fetch,20,options.geocodePriority):undefined;
+  const geocoding=options.geocodeFetchImpl||!options.fetchImpl?await enrichLocalities(options.geocodeRelevant?notices.filter(options.geocodeRelevant):notices,options.geocodeFetchImpl??fetch,options.deferAddresses?15:20,options.geocodePriority,options.deferAddresses?0:5):undefined;
   return { notices, sources: reads.map((result) => result.status), ...(geocoding&&{geocoding}) };
 }

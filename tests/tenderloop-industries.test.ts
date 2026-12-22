@@ -146,13 +146,22 @@ describe("TenderLoop scan entrypoint", () => {
   });
   it("regional backfill keeps only verified future deadlines and applies linked extension",async()=>{
     const original={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:null,status:"new",offer_deadline:"2026-12-21T09:00:00Z",published_at:"2026-12-10T09:00:00Z"};
-    const claim=query({id:"run"}),insert=query(original),update=query({id:"case"}),audit=query(),done=query();
-    const calls=[query([]),claim,query([]),query([]),query([]),insert,query(),query([]),query(),update,audit,done];
-    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const claim=vi.fn().mockResolvedValue({data:{state:"claimed",id:"run",run_key:"regional:PL30:d15-22:2026-12-22"},error:null}),insert=query(original),update=query({id:"case"}),audit=query(),done=query();
+    const calls=[query([]),query([]),query([]),insert,query(),query([]),query(),update,audit,done];
+    createDb.mockReturnValue({rpc:claim,from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",title:"Budowa garażu",buyer:"",reference:"R",source_url:"https://example.test/tender",published_at:original.published_at};
-    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
-    expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",created:1,filtered:2,updated:1}});
-    expect(claim.insert).toHaveBeenCalledWith(expect.objectContaining({run_key:"regional:PL30:2026-12-22"}));expect(update.update).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",regionalWindow:"d15-22",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
+    expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",window:"d15-22",created:1,filtered:2,updated:1}});
+    expect(claim).toHaveBeenCalledWith("claim_tender_regional_scan",expect.objectContaining({p_province:"PL30",p_window:"d15-22",p_day:"2026-12-22"}));expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(update.update).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
+  });
+  it("does not load provider data for a duplicate or cooldown regional claim",async()=>{
+    const loadFeeds=vi.fn(),from=vi.fn();
+    const now=new Date("2026-12-22T21:00:00Z"),input={workspaceId:"workspace",settings:defaults,mode:"regional" as const,regionalProvince:"PL30" as const,now,loadFeeds};
+    const rpc=vi.fn().mockResolvedValueOnce({data:{state:"duplicate",run_key:"regional:PL30:2026-12-22",status:"ok",summary:{created:3}},error:null}).mockResolvedValueOnce({data:{state:"provider_cooldown"},error:null});
+    createDb.mockReturnValue({rpc,from});
+    expect(await runTenderScan(input)).toMatchObject({status:"ok",deduplicated:true,summary:{created:3}});
+    expect(await runTenderScan({...input,regionalWindow:"d31-40"})).toMatchObject({status:"skipped",summary:{reason:"provider_cooldown",window:"d31-40"}});
+    expect(loadFeeds).not.toHaveBeenCalled();expect(from).not.toHaveBeenCalled();
   });
   it("defers nationwide unknowns and repairs only the existing new candidate with verified coordinates",async()=>{
     const existing={id:"case",external_id:"local",status:"new",updated_at:"stamp",latitude:null,longitude:null};

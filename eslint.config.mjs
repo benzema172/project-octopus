@@ -8,6 +8,12 @@ const eslintConfig = [
     ignores: [".next/**", "node_modules/**", "coverage/**"]
   },
   {
+    // Dane rejestru i podkładu mapy są generowanymi, nieedytowalnymi literalami.
+    // Pozostałe reguły pozostają aktywne.
+    files: ["lib/tenders/prng-data/*.ts", "lib/tenders/basemap/data.ts"],
+    rules: { "import/no-anonymous-default-export": "off" }
+  },
+  {
     // Te widoki synchronizują stan React z danymi zewnętrznymi po montażu
     // (m.in. localStorage kolejki skanów offline i statusy dni pobierane z API),
     // więc aktualizacja stanu w efekcie jest zamierzona.

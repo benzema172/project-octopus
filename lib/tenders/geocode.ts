@@ -4,6 +4,7 @@
  * nearest-match guessing. WGS84 x=longitude/y=latitude verified against UUG.
  * Returned points represent localities, not actual construction locations.
  */
+import {addressKey,type AddressQuery} from "./worksite-address";
 import type { LocationReviewStatus } from "./worksite";
 const UUG = "https://services.gugik.gov.pl/uug/";
 const fold = (value: string) => value.trim().toLowerCase().replace(/ł/g,"l").normalize("NFD").replace(/\p{M}/gu,"");
@@ -39,34 +40,93 @@ export function parseUugLocality(response:unknown, query:NonNullable<ReturnType<
   return {work_location:[text(row.city),text(row.county)&&"powiat "+text(row.county),text(row.voivodeship)&&"woj. "+text(row.voivodeship)].filter(Boolean).join(", "),
     latitude,longitude,location_accuracy_km:5,location_registry:"GUGiK UUG / TERYT"};
 }
-type GeographicNotice = { location_review_status?:LocationReviewStatus;location_review_reason?:string;location_review_source?:string;location_review_candidates?:number;work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; is_update?:boolean };
-export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20, priority:(notice:T)=>number=()=>0) {
+/** The address query is derived from public official works information only.
+ * Strictly reject all truncated, fuzzy, multiple or non-TERYT results.
+ * An exact matching address can qualify the city homonym, but the returned
+ * SIMC must be a prevalidated PRNG candidate from the official source.
+ */
+export function validAddressQuery(value:unknown):value is AddressQuery{
+ const q=object(value); if(!q||Object.keys(q).length!==5||!namePattern.test(text(q.city))||!/^\d{1,4}[A-Z]?$/i.test(text(q.number)))return false;
+ if(!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’\-]{1,100}$/u.test(text(q.street)))return false;
+ if(!Array.isArray(q.simcs)||q.simcs.length<1||q.simcs.length>30||!q.simcs.every(x=>typeof x==="string"&&/^\d{7}$/.test(x))||new Set(q.simcs).size!==q.simcs.length)return false;
+ return ["tytuł ogłoszenia","opis przedmiotu zamówienia","miejsce wskazane w ogłoszeniu"].includes(text(q.source));
+}
+const addressFold=(s:string)=>fold(s).replace(/[.’']/g,"").replace(/[-–—]/g," ").replace(/\s+/g," ").trim();
+const exactOne=(v:unknown)=>v===1||v==="1";
+export function parseUugAddress(response:unknown,query:AddressQuery){
+ if(!validAddressQuery(query))return null;
+ const root=object(response),entries=object(root?.results);
+ if(!root||root.type!=="address"||!entries||!exactOne(root["only exact numbers"])||!exactOne(root["returned objects"])||!Number.isInteger(root["found objects"])||Number(root["found objects"])<1||Object.keys(entries).length!==1)return null;
+ const row=object(Object.values(entries)[0]);if(!row)return null;
+ const actualStreet=addressFold(text(row.street)),requestedStreet=addressFold(query.street);
+ const exactStreet=actualStreet===requestedStreet||(requestedStreet.length>=5&&actualStreet.endsWith(" "+requestedStreet));
+ if(addressFold(text(row.city))!==addressFold(query.city)||text(row.number).toUpperCase()!==query.number.toUpperCase()||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactStreet||!query.simcs.includes(text(row.simc)))return null;
+ if(typeof row.street_accuracy!=="string"&&typeof row.street_accuracy!=="number")return null;
+ const streetAccuracy=Number(row.street_accuracy);if(!Number.isFinite(streetAccuracy)||streetAccuracy<=0||streetAccuracy>1)return null;
+ const longitude=Number(text(row.x)),latitude=Number(text(row.y));
+ if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||latitude<49||latitude>55||longitude<14||longitude>25)return null;
+ return {work_location:[text(row.city),text(row.street)+" "+text(row.number)].join(", "),latitude,longitude,location_accuracy_km:0.1,
+  location_registry:"GUGiK UUG / PRG; SIMC "+text(row.simc),
+  location_review_status:"located" as const,location_review_reason:"Zweryfikowano pełny adres z ogłoszenia w państwowym rejestrze PRG. Punkt adresowy (bufor 100 m), nie granice robót.",
+  location_review_source:query.source+" + GUGiK UUG / PRG, SIMC "+text(row.simc)};
+}
+type GeographicNotice = { location_review_status?:LocationReviewStatus;location_review_reason?:string;location_review_source?:string;location_review_candidates?:number;work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; address_query?:AddressQuery; address_attempted?:boolean;address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed"; is_update?:boolean };
+export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20, priority:(notice:T)=>number=()=>0,addressLimit=5) {
+  limit=Math.max(0,Math.min(20,Math.floor(limit)));
+  const addressGroups=new Map<string,T[]>();
+  for(const n of notices){
+   if(n.is_update||n.address_attempted||n.location_review_source?.startsWith("ręczna ")||!validAddressQuery(n.address_query)||["multi_site","area"].includes(n.location_review_status??"")||n.location_accuracy_km===0.1)continue;
+   // For known approximate points only refine local/borderline worksites.
+   if(n.latitude!==undefined&&priority(n)<50){n.address_resolution="not_needed";continue;}
+   const key=addressKey(n.address_query),group=addressGroups.get(key);
+   if(group)group.push(n);else addressGroups.set(key,[n]);
+  }
+  const eligibleAddress=[...addressGroups.values()].sort((a,b)=>Math.max(...b.map(priority))-Math.max(...a.map(priority)));
+  const addressQueue=eligibleAddress.slice(0,Math.min(limit,Math.max(0,Math.min(5,addressLimit))));
+  const overall=AbortSignal.timeout(8500);
+  let stop=false, attempted=0, matched=0, unavailable=0,ambiguous=0,unmatched=0,addressAttempted=0,addressMatched=0,addressRejected=0;
+  async function get(query:string){
+   const url=new URL(UUG);
+   url.search=new URLSearchParams({request:"GetAddress",address:query,accuracy:"1",srid:"4326"}).toString();
+   const signal=AbortSignal.any([overall,AbortSignal.timeout(3000)]);
+   const response=await fetchImpl(url,{headers:{Accept:"application/json","User-Agent":"TenderLoop/1.2 (Project Octopus)"},cache:"no-store",redirect:"error",signal});
+   if(!response.ok){if([403,429].includes(response.status))stop=true;try{await response.body?.cancel()}catch{/* no retry */}throw new Error("GUGiK unavailable");}
+   const body=await response.text();if(body.length>200000)throw new Error("response too large");return JSON.parse(body);
+  }
+  async function addressWorker(){
+   while(addressQueue.length&&!stop&&!overall.aborted&&attempted<limit){
+    const group=addressQueue.shift()!,query=group[0].address_query!;
+    attempted++;addressAttempted++;
+    for(const n of group)n.address_attempted=true;
+    try{
+     const data=await get([query.city,query.street+" "+query.number].join(", "));
+     const point=parseUugAddress(data,query);
+     if(point){for(const n of group)Object.assign(n,point,{address_resolution:"matched"});matched+=group.length;addressMatched+=group.length;}
+     else {addressRejected+=group.length;
+      for(const n of group){n.address_resolution="rejected";if(n.latitude===undefined)Object.assign(n,{location_review_status:"ambiguous",location_review_reason:"Nie potwierdzono jednoznacznego, ścisłego adresu robót w PRG. Nie wyznaczono sztucznej pinezki."});else n.location_review_reason=(n.location_review_reason??"")+" Dokładny adres nie został potwierdzony; zachowano punkt przybliżony.";}
+     }
+    }catch{unavailable++;for(const n of group){n.address_resolution="provider_error";if(n.latitude===undefined)Object.assign(n,{location_review_status:"provider_error",location_review_reason:"Rejestr adresów chwilowo niedostępny; powtórzenie po przerwie."});else n.location_review_reason=(n.location_review_reason??"")+" Rejestr adresów chwilowo niedostępny; zachowano punkt przybliżony.";}}
+   }
+  }
+  await Promise.all([addressWorker(),addressWorker()]);
   const groups=new Map<string,T[]>();
   for(const notice of notices){
-    if(notice.is_update||notice.latitude!==undefined||!notice.locality_query||!parseLocalityQuery(notice.locality_query)||(notice.location_review_status&&notice.location_review_status!=="pending"))continue;
+    // Full address verification takes precedence; an unverified address
+    // must not degrade into an unqualified city guess.
+    if(notice.is_update||notice.latitude!==undefined||notice.address_query||!notice.locality_query||!parseLocalityQuery(notice.locality_query)||(notice.location_review_status&&notice.location_review_status!=="pending"))continue;
     const key=fold(notice.locality_query);
     const group=groups.get(key);
     if(group)group.push(notice);else groups.set(key,[notice]);
   }
-  const queue=[...groups.values()].sort((a,b)=>Math.max(...b.map(priority))-Math.max(...a.map(priority))).slice(0,limit);
-  const overall=AbortSignal.timeout(8500);
-  let stop=false, attempted=0, matched=0, unavailable=0,ambiguous=0,unmatched=0;
+  const queue=[...groups.values()].sort((a,b)=>Math.max(...b.map(priority))-Math.max(...a.map(priority))).slice(0,Math.max(0,limit-attempted));
   const attemptedGroups=new Set<T[]>();
   const fail=(group:T[])=>{unavailable++;for(const row of group)Object.assign(row,{location_review_status:"provider_error",location_review_reason:"Usługa rejestru miejscowości chwilowo niedostępna. Ponowna ograniczona próba po przerwie."});};
   async function worker(){
-    while(queue.length&&!stop&&!overall.aborted){
-      const group=queue.shift()!;
-      const query=parseLocalityQuery(group[0].locality_query!)!;
-      const url=new URL(UUG);
-      url.search=new URLSearchParams({request:"GetAddress",address:query.name,accuracy:"1",srid:"4326"}).toString();
+    while(queue.length&&!stop&&!overall.aborted&&attempted<limit){
+      const group=queue.shift()!,query=parseLocalityQuery(group[0].locality_query!)!;
       attempted++;attemptedGroups.add(group);
       try{
-        const signal=AbortSignal.any([overall,AbortSignal.timeout(3000)]);
-        const response=await fetchImpl(url,{headers:{Accept:"application/json","User-Agent":"TenderLoop/1.1 (Project Octopus)"},cache:"no-store",redirect:"error",signal});
-        if(!response.ok){fail(group);if([403,429].includes(response.status))stop=true;try{await response.body?.cancel()}catch{/* no retry */}continue;}
-        const body=await response.text();
-        if(body.length>200000){fail(group);continue;}
-        const parsed=JSON.parse(body),resolved=parseUugLocality(parsed,query);
+        const parsed=await get(query.name),resolved=parseUugLocality(parsed,query);
         if(resolved){for(const row of group)Object.assign(row,resolved,{location_review_status:"located",location_review_reason:"Urzędowy punkt miejscowości z GUGiK UUG; przybliżona lokalizacja robót (5 km).",location_review_source:[row.location_review_source,"GUGiK UUG / TERYT"].filter(Boolean).join(" + ")});matched+=group.length;}
         else{
           const root=object(parsed),count=root?.["found objects"];
@@ -80,5 +140,6 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
   }
   await Promise.all([worker(),worker()]);
   for(const group of groups.values())if(!attemptedGroups.has(group))for(const row of group)Object.assign(row,{location_review_status:"pending",location_review_reason:"Oczekuje na ograniczoną kolejkę sprawdzeń urzędowego rejestru miejscowości."});
-  return {lookupCandidates:groups.size,attempted,matched,unavailable,ambiguous,unmatched,deferred:groups.size-attempted};
+  const addressCandidates=addressLimit>0?addressGroups.size:0;
+  return {lookupCandidates:groups.size+addressCandidates,attempted,matched,unavailable,ambiguous,unmatched,deferred:groups.size+addressCandidates-attempted,addressAttempted,addressMatched,addressRejected,blocked:stop};
 }

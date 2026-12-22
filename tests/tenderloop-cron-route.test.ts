@@ -80,6 +80,25 @@ describe("TenderLoop production cron entry points", () => {
     expect((await regional(req("PL30",`tenderloop:regional:v1:${workspace}:PL30:${issued}`))).status).toBe(200);
     expect(query.eq).toHaveBeenCalledWith("workspace_id",workspace);expect(mock.scan).toHaveBeenCalledWith(expect.objectContaining({workspaceId:workspace,mode:"regional",regionalProvince:"PL30"}));expect(mock.fetchFeeds).toHaveBeenCalledWith(expect.objectContaining({regionalProvince:"PL30"}));
   });
+  it("binds every explicit regional date slice to a v2 signature and rejects replay across windows",async()=>{
+    vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T21:15:00Z"));mock.env.mockReturnValue("dedicated-secret");
+    const workspace="10000000-0000-4000-8000-000000000001",issued=Math.floor(Date.now()/1000);
+    const sign=(message:string)=>createHmac("sha256","dedicated-secret").update(message).digest("hex");
+    const v2=`tenderloop:regional:v2:${workspace}:PL30:d31-40:${issued}`;
+    const req=(window:string,version:string,message:string,province="PL30",id=workspace)=>new Request(`https://tender.test/api/cron/tenderloop-regional?workspaceId=${id}&province=${province}&window=${window}`,{method:"POST",headers:{authorization:`TenderLoop ${version}:${issued}:${sign(message)}`}});
+    expect((await regional(req("d41-50","v2",v2))).status).toBe(401);
+    expect((await regional(req("d31-40","v2",v2,"PL04"))).status).toBe(401);
+    expect((await regional(req("d31-40","v2",v2,"PL30","10000000-0000-4000-8000-000000000002"))).status).toBe(401);
+    expect((await regional(req("d31-40","v1",`tenderloop:regional:v1:${workspace}:PL30:${issued}`))).status).toBe(401);
+    expect((await regional(req("d31-40&window=recent","v2",v2))).status).toBe(401);
+    expect((await regional(req("__proto__","v2",v2))).status).toBe(401);
+    expect(mock.service).not.toHaveBeenCalled();
+    const settings=[{workspace_id:workspace,sources:["bzp"],keywords:[]}];const query={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),order:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),returns:vi.fn().mockResolvedValue({data:settings,error:null})};
+    mock.service.mockReturnValue({from:vi.fn().mockReturnValue(query)});mock.fetchFeeds.mockResolvedValue({notices:[],sources:[]});mock.scan.mockImplementation(async ({loadFeeds}:{loadFeeds:()=>Promise<unknown>})=>{await loadFeeds();return {status:"ok"};});
+    expect((await regional(req("d31-40","v2",v2))).status).toBe(200);
+    expect(mock.scan).toHaveBeenCalledWith(expect.objectContaining({workspaceId:workspace,mode:"regional",regionalProvince:"PL30",regionalWindow:"d31-40"}));
+    expect(mock.fetchFeeds).toHaveBeenCalledWith(expect.objectContaining({regionalProvince:"PL30",regionalWindow:"d31-40"}));
+  });
   it("skips a valid invocation outside the Warsaw hour without touching the service", async () => {
     vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-22T18:45:00Z"));
     mock.env.mockReturnValue("synthetic-secret");
