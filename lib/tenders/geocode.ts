@@ -4,6 +4,7 @@
  * nearest-match guessing. WGS84 x=longitude/y=latitude verified against UUG.
  * Returned points represent localities, not actual construction locations.
  */
+import type { LocationReviewStatus } from "./worksite";
 const UUG = "https://services.gugik.gov.pl/uug/";
 const fold = (value: string) => value.trim().toLowerCase().replace(/ł/g,"l").normalize("NFD").replace(/\p{M}/gu,"");
 const object = (value: unknown): Record<string,unknown> | undefined =>
@@ -38,36 +39,46 @@ export function parseUugLocality(response:unknown, query:NonNullable<ReturnType<
   return {work_location:[text(row.city),text(row.county)&&"powiat "+text(row.county),text(row.voivodeship)&&"woj. "+text(row.voivodeship)].filter(Boolean).join(", "),
     latitude,longitude,location_accuracy_km:5,location_registry:"GUGiK UUG / TERYT"};
 }
-type GeographicNotice = { work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; is_update?:boolean };
+type GeographicNotice = { location_review_status?:LocationReviewStatus;location_review_reason?:string;location_review_source?:string;location_review_candidates?:number;work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; is_update?:boolean };
 export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20, priority:(notice:T)=>number=()=>0) {
   const groups=new Map<string,T[]>();
   for(const notice of notices){
-    if(notice.is_update||notice.latitude!==undefined||!notice.locality_query||!parseLocalityQuery(notice.locality_query))continue;
+    if(notice.is_update||notice.latitude!==undefined||!notice.locality_query||!parseLocalityQuery(notice.locality_query)||(notice.location_review_status&&notice.location_review_status!=="pending"))continue;
     const key=fold(notice.locality_query);
     const group=groups.get(key);
     if(group)group.push(notice);else groups.set(key,[notice]);
   }
   const queue=[...groups.values()].sort((a,b)=>Math.max(...b.map(priority))-Math.max(...a.map(priority))).slice(0,limit);
   const overall=AbortSignal.timeout(8500);
-  let stop=false, attempted=0, matched=0, unavailable=0;
+  let stop=false, attempted=0, matched=0, unavailable=0,ambiguous=0,unmatched=0;
+  const attemptedGroups=new Set<T[]>();
+  const fail=(group:T[])=>{unavailable++;for(const row of group)Object.assign(row,{location_review_status:"provider_error",location_review_reason:"Usługa rejestru miejscowości chwilowo niedostępna. Ponowna ograniczona próba po przerwie."});};
   async function worker(){
     while(queue.length&&!stop&&!overall.aborted){
       const group=queue.shift()!;
       const query=parseLocalityQuery(group[0].locality_query!)!;
       const url=new URL(UUG);
       url.search=new URLSearchParams({request:"GetAddress",address:query.name,accuracy:"1",srid:"4326"}).toString();
-      attempted++;
+      attempted++;attemptedGroups.add(group);
       try{
         const signal=AbortSignal.any([overall,AbortSignal.timeout(3000)]);
         const response=await fetchImpl(url,{headers:{Accept:"application/json","User-Agent":"TenderLoop/1.1 (Project Octopus)"},cache:"no-store",redirect:"error",signal});
-        if(!response.ok){unavailable++;if([403,429].includes(response.status))stop=true;try{await response.body?.cancel()}catch{/* no retry */}continue;}
+        if(!response.ok){fail(group);if([403,429].includes(response.status))stop=true;try{await response.body?.cancel()}catch{/* no retry */}continue;}
         const body=await response.text();
-        if(body.length>200000){unavailable++;continue;}
-        const resolved=parseUugLocality(JSON.parse(body),query);
-        if(resolved){for(const row of group)Object.assign(row,resolved);matched+=group.length;}
-      }catch{unavailable++;}
+        if(body.length>200000){fail(group);continue;}
+        const parsed=JSON.parse(body),resolved=parseUugLocality(parsed,query);
+        if(resolved){for(const row of group)Object.assign(row,resolved,{location_review_status:"located",location_review_reason:"Urzędowy punkt miejscowości z GUGiK UUG; przybliżona lokalizacja robót (5 km).",location_review_source:[row.location_review_source,"GUGiK UUG / TERYT"].filter(Boolean).join(" + ")});matched+=group.length;}
+        else{
+          const root=object(parsed),count=root?.["found objects"];
+          if(typeof count!=="number"||!Number.isInteger(count)||count<0){fail(group);continue;}
+          const multiple=count>1;
+          for(const row of group)Object.assign(row,{location_review_status:multiple?"ambiguous":"missing",location_review_reason:multiple?"Rejestr wskazuje kilka miejscowości o tej nazwie; potrzebny oficjalny powiat/gmina lub adres.":"Brak ścisłego dopasowania w rejestrze dla nazwy i kwalifikatorów. Sprawdź oficjalny adres robót.",location_review_candidates:count});
+          if(multiple)ambiguous+=group.length;else unmatched+=group.length;
+        }
+      }catch{fail(group);}
     }
   }
   await Promise.all([worker(),worker()]);
-  return {lookupCandidates:groups.size,attempted,matched,unavailable,deferred:groups.size-attempted};
+  for(const group of groups.values())if(!attemptedGroups.has(group))for(const row of group)Object.assign(row,{location_review_status:"pending",location_review_reason:"Oczekuje na ograniczoną kolejkę sprawdzeń urzędowego rejestru miejscowości."});
+  return {lookupCandidates:groups.size,attempted,matched,unavailable,ambiguous,unmatched,deferred:groups.size-attempted};
 }

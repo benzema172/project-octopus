@@ -1,0 +1,173 @@
+/** Worksite evidence, never buyer headquarters. Scope sources must be the
+ * official public notice title, place-of-performance fields, or explicitly
+ * extracted procurement description. A city point is representative (+/-5km),
+ * not a precise construction address. Ambiguity and multi-site stay unpinned.
+ */
+import {foldPlace,lookupRegistry,registryHasAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
+export type LocationReviewStatus="pending"|"located"|"ambiguous"|"multi_site"|"area"|"missing"|"provider_error";
+export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;
+  location_review_status:LocationReviewStatus;location_review_reason:string;location_review_source?:string;location_review_candidates?:number;};
+type SourceKind="miejsce wskazane w ogłoszeniu"|"tytuł ogłoszenia"|"opis przedmiotu zamówienia"|"zapisane miejsce z ogłoszenia";
+type Mention={alias:string;label:string;q:PlaceQualifiers;source:SourceKind;plural?:boolean};
+const unique=<T>(a:readonly T[])=>[...new Set(a)];
+const clean=(s:string)=>s.trim().replace(/^[\s"„”'():.]+|[\s"„”'();:.]+$/gu,"");
+const titleTechnical=/\b(?:zagospodarow|terenow|dostosow|budow|przebudow|rozbudow|remon|termomoderniz|rewitaliz|moderniz|robot|wykop|drog|chodnik|fiber|swiatlowod|kanaliz|wodociag|wentylac|klimatyzac|sanitarn|elektrycz|teletechnicz|fotowolta|instalac|przepompown|kotlown|odwodn|napraw|montaz|konserwac|wymian|zadani|utrzyman|dostaw|projektow|wykonan|obiekt|wyposaz|adaptac|ekspertyz|serwis|przeglad)/u;
+const generic=new Set(["ramach","zakresie","formule","budynku","budynkach","miescie","gminie","miejscowosci","ulicy","ul","rejonie","latach","ciagu","terenie","dzialce","dzialkach","stacji","szkole","obiektach","drodze","przy","spolce","tym","miejscu","odcinku","okresie","celu","zwiazku","czasie","instalacji","budowie","opracowaniu","czesci","okolicach","powiecie","wojewodztwie","wykonaniu","sklad","zespole","lesie","polu","polsce","kraju"]);
+const qWord="[\\p{L}]+(?:[-–][\\p{L}]+)*(?: [\\p{L}]+(?:[-–][\\p{L}]+)*)?";
+function adminQualifiers(value:string):PlaceQualifiers {
+ const q:PlaceQualifiers={};
+ const county=new RegExp(`\\b(?:powiat(?:u|owi)?|powiecie)(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
+ const province=new RegExp(`\\bwoj(?:ew[oó]dztw(?:o|a|ie))?\\.?(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
+ const commune=new RegExp(`\\b(?:gmin(?:a|y|ie)|gm\\.?)(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
+ if(county)q.county=county.split(/\s+(?:gmina|gm|woj|na|w|przy|oraz|i|z)\b/i)[0].split(/\s+(?:dla|pod)\b/i)[0].trim();
+ if(province)q.province=province.split(/\s+(?:gmina|gm|powiat|na|w|przy|oraz|i|z)\b/i)[0].trim();
+ if(commune)q.commune=commune.split(/\s+(?:powiat|woj|na|w|przy|oraz|i|z|dla)\b/i)[0].trim();
+ // Most counties/provinces are one adjective; prevent consuming the next
+ // unrelated scope token, while preserving hyphenated official names.
+ if(q.county?.includes(" "))q.county=q.county.split(" ")[0];
+ if(q.province?.includes(" "))q.province=q.province.split(" ")[0];
+ return q;
+}
+function mergeQualifiers(base:PlaceQualifiers,extra:PlaceQualifiers):PlaceQualifiers{return {...base,...Object.fromEntries(Object.entries(extra).filter(([,v])=>v!==undefined))};}
+function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={}):Mention[]|null {
+ const s=clean(value);if(!s)return [];
+ const f=foldPlace(s);
+ if(/^\s*(?:na terenie\s+)?(?:powiat|gmin|woj(?:ewodztw[oaie])?\b|obszar|teren)/u.test(f))return null;
+ // A comma or semicolon is a list delimiter unless it introduces an
+ // administrative qualifier/address; do not make a single pin for a list.
+ const parts=s.split(/[,;](?!\s*(?:powiat\b|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|kod\b|\d))\s*/iu);
+ if(parts.length>1)return parts.flatMap(part=>explicitMention(part,source,nuts)??[]);
+ const q=mergeQualifiers(nuts,adminQualifiers(s));
+ const prefix=s.replace(/^\s*(?:miasto|miejscowość|miejscowości|wieś|m\.)\s*[:.]?\s*/iu,"");
+ if(/^\s*miasto\b/iu.test(s))q.city=true;if(/^\s*wieś\b/iu.test(s))q.village=true;
+ const name=clean(prefix.split(/[,;]|\b(?:powiat|gmina|gm\.|woj\.|województwo|ul\.|ulica|dz\.|działka)\s|\s\d{2}-\d{3}\b/iu)[0]);
+ if(!name)return [];
+ // Explicit free-text field may start with a building/address rather than a locality.
+ if(!registryHasAlias(name)&&/\b(?:w|we|przy|miejscowości|miasto)\s+/iu.test(name)){
+  const mentions=textMentions(name,source,q,true);if(mentions.length)return mentions;
+ }
+ if(/\b(?:oraz|i|lub)\b/iu.test(name)&&!registryHasAlias(name))return name.split(/\b(?:oraz|i|lub)\b/iu).flatMap(part=>explicitMention(part,source,nuts)??[]);
+ if(!/^[\p{L}][\p{L} .–-]{1,100}$/u.test(name)){
+  // A full address is not a locality name, but known locality phrases in
+  // the official field may still supply a representative place.
+  return textMentions(name,source,nuts,true);
+ }
+ return [{alias:name,label:name,q,source}];
+}
+function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},force=false):Mention[] {
+ if(!force&&!titleTechnical.test(foldPlace(text)))return [];
+ const matches: Mention[]=[];
+ const marker=/\b(?:w\s+miejscowości|we\s+miejscowości|w\s+miejscowosci|na\s+terenie\s+miasta|na\s+terenie\s+miejscowości|na\s+terenie\s+miejscowosci|w\s+mieście|w\s+miescie|w\s+mieście|w\s+wsi|we\s+wsi|miejscowość\s*[:.]|miejscowosc\s*[:.]|miejscowości\s*[:.]|miejscowosci\s*[:.]|\bm\.|\bw|\bwe)\s+/giu;
+ for(const m of text.matchAll(marker)){
+   const start=(m.index??0)+m[0].length,rest=text.slice(start,start+150).replace(/^[\s"„”'(:]+/u,""), words=rest.match(/^([\p{L}]+(?:[-–][\p{L}]+)*(?:[ \t]+[\p{L}]+(?:[-–][\p{L}]+)*){0,5})/u)?.[1]?.split(/\s+/u)??[];
+   if(!words.length)continue;
+   const strong=foldPlace(m[0]).length>3||/m\./iu.test(m[0]);
+   if(generic.has(foldPlace(words[0]))||(!strong&&!/^\p{Lu}/u.test(words[0])))continue;
+   // An organization's destination/title is not a statement of the worksite.
+   const before=foldPlace(text.slice(Math.max(0,(m.index??0)-110),m.index));
+   if(/\b(?:dla|na rzecz|na potrzeby|siedziba zamawiajacego|zasobu geodezyjnego|zgloszeniem do|zgloszenie do|urzedzie|starostwie|kontakt z|uzgodnien z)\b[^;.:]{0,65}$/u.test(before)&&!/(?:ul\.|ulic|zlokalizowan|polozon|adres|lokalizacj)/u.test(before))continue;
+   let hit="";for(let i=words.length;i>=1;i--){const phrase=words.slice(0,i).join(" ");if(registryHasAlias(phrase)){hit=phrase;break;}}
+   if(!hit){
+    // Name outside the bounded offline index: obtain a strictly exact
+    // official lookup only from explicit locality wording.
+    if(strong&&/^\p{Lu}/u.test(words[0]))hit=words.slice(0,Math.min(words.length,3)).filter((w,i)=>i===0||/^\p{Lu}/u.test(w)).join(" ");
+    else continue;
+   }
+   const nearby=text.slice(Math.max(0,(m.index??0)-35),start+hit.length+120),q=mergeQualifiers(nuts,adminQualifiers(nearby));
+   if(/miast|mieście|miescie/iu.test(m[0]))q.city=true;if(/\bwsi\b/iu.test(m[0]))q.village=true;
+   const tail=rest.slice(hit.length);
+   if(!strong&&/^\s+\p{Lu}[\p{L}-]+/u.test(tail)&&!/^\s+(?:I|II|III|IV|V)\b/u.test(tail)&&!/^\s+(?:Powiat|Gmina|Województwo)\b/u.test(tail))continue;
+   // Even if second name is not in the bounded dictionary, do not claim a
+   // single point when the source explicitly states a multi-place list.
+   const plural=/^\s*(?:,\s*)?(?:i|oraz|lub|i okolicach)\s+(?:miejscowości\s+)?\p{Lu}/u.test(tail)||/^\s*(?:i|oraz)\s+okolicach\b/iu.test(tail);
+   matches.push({alias:hit,label:hit,q,source,plural});
+ }
+ // A locality immediately followed by a street name in a stated object
+ // address (e.g. "– Potasze ul. Sosnowa 2/2") is also direct evidence.
+ const addresses=/[–—-]\s*([\p{Lu}][\p{L}-]+(?: [\p{Lu}][\p{L}-]+){0,3})[ ,]+ul\.\s+[\p{Lu}]/gu;
+ for(const a of text.matchAll(addresses))if(registryHasAlias(a[1]))matches.push({alias:a[1],label:a[1],q:mergeQualifiers(nuts,adminQualifiers(text.slice(Math.max(0,(a.index??0)-35),(a.index??0)+120))),source});
+ return matches;
+}
+function queryFor(name:string,q:PlaceQualifiers){
+ // UUG exact qualifier grammar; only canonical labels, no arbitrary URLs.
+ return [name,(q.county??(q.counties?.length===1?q.counties[0]:undefined))&&`powiat ${q.county??q.counties?.[0]}`,q.commune&&`gmina ${q.commune}`,q.province&&`woj. ${q.province}`].filter(Boolean).join(", ");
+}
+function located(row:RegistryPlace,source:SourceKind):WorksiteEvidence {
+ const uncertainty= row[2]==="miasto" ? 10 : 5;
+ return {work_location:row[0],latitude:row[6]!,longitude:row[7]!,location_accuracy_km:uncertainty,
+   location_registry:`GUGiK PRNG ${PRNG_METADATA.exportDate}; SIMC ${row[1]}`,
+   location_review_status:"located",location_review_reason:`Urzędowy punkt miejscowości; przybliżona lokalizacja robót (bufor ${uncertainty} km). ${row[0]}, pow. ${row[4]}, woj. ${row[3]}.`,
+   location_review_source:`${source} + GUGiK PRNG, SIMC ${row[1]}`};
+}
+function missing(reason="W tytule i opisie nie znaleziono potwierdzonej miejscowości robót. Sprawdź oficjalną dokumentację."):WorksiteEvidence{return{location_review_status:"missing",location_review_reason:reason};}
+function area(value:string,source:SourceKind):WorksiteEvidence{return{work_location:clean(value).slice(0,250),location_review_status:"area",location_review_reason:"Zakres obszarowy lub liniowy; wymaga ustalenia odcinka/adresu, bez pojedynczej pinezki.",location_review_source:source};}
+function multi(names:string[],source:SourceKind):WorksiteEvidence{return{work_location:unique(names).join(", ").slice(0,250),location_review_status:"multi_site",location_review_reason:"Ogłoszenie wskazuje kilka miejsc robót. Sprawdź wszystkie odcinki/części; jedna pinezka byłaby myląca.",location_review_source:source};}
+function decision(mentions:Mention[]):WorksiteEvidence|undefined {
+ if(!mentions.length)return undefined;
+ const mapped=mentions.map(m=>({m,...lookupRegistry(m.alias,m.q)}));
+ const labels=unique(mapped.map(a=>{const names=unique((a.matching.length?a.matching:a.all).map(r=>r[0]));return names.length===1?names[0]:a.m.label;}));
+ if(mapped.some(a=>a.m.plural)||unique(labels.map(foldPlace)).length>1)return multi(labels,mentions[0].source);
+ // Repeated same-name evidence can add qualifications, but not silently
+ // choose between conflicting qualifications.
+ const candidates=mapped.filter(x=>x.matching.length===1&&!x.outsideCollision);
+ const ids=unique(candidates.map(x=>x.matching[0][1]));
+ if(ids.length>1)return multi(labels,mentions[0].source);
+ const hit=candidates[0];
+ if(hit&&mapped.every(x=>(!x.all.length&&!Object.keys(x.m.q).length)||x.matching.some(r=>r[1]===hit.matching[0][1]))&&hit.matching[0][6]!==null&&hit.matching[0][7]!==null)return located(hit.matching[0],hit.m.source);
+ const chosen=mapped.slice().sort((a,b)=>Object.keys(b.m.q).length-Object.keys(a.m.q).length)[0],name=labels[0];
+ // For ambiguous registry cases, an exact official UUG query can only help
+ // when the official evidence includes a corroborating administrative qualifier.
+ const known=chosen.all.length>0,qualifiers=Object.keys(chosen.m.q).filter(k=>k!=="city"&&k!=="village");
+ const candidateCount=chosen.matching.length+(chosen.outsideCollision?1:0);
+ const canonical=unique((chosen.matching.length?chosen.matching:chosen.all).map(r=>r[0]));
+ const strictQualifier=qualifiers.includes("county")||qualifiers.includes("commune")||(chosen.m.q.counties?.length===1);
+ const pending=(!known||(canonical.length===1&&chosen.matching.length<=1&&strictQualifier))&&!chosen.m.q.city&&!chosen.m.q.village;
+ return {work_location:name,locality_query:queryFor(name,chosen.m.q),location_review_status:pending?"pending":"ambiguous",
+   location_review_reason:known?`Nazwa nie wskazuje jednej urzędowej miejscowości (${candidateCount||"brak pasującej"}${chosen.outsideCollision?", w tym homonimy poza indeksem":""}). Potrzebna gmina/powiat lub oficjalny adres.`:"Brak ścisłego dopasowania w lokalnym indeksie PRNG. Weryfikacja nazwą i kwalifikatorem w rejestrze GUGiK.",
+   location_review_source:chosen.m.source,location_review_candidates:candidateCount||undefined};
+}
+export function extractWorksite(input:{title:string;officialPlaces?:string[];scope?:string;worksiteNuts?:string[];storedLocation?:string|null}):WorksiteEvidence {
+ const title=input.title.replace(/\\"/g,'"').slice(0,4000),scope=(input.scope??"").replace(/\\"/g,'"').slice(0,24000);
+ const nuts=qualifiersFromNuts(input.worksiteNuts??[]);
+ // A cadastral identifier in procurement scope encodes the official TERC
+ // commune (WWPPGG_R.OOOO). Apply only if one actual commune is indicated.
+ const cadastralCodes=unique([...scope.matchAll(/\b(\d{6})_([1-9])\.\d{4}(?:\.\d+(?:\/\d+)?)?\b/g)].filter(m=>/obr[eę]b|dzia[łl]k|ewidenc|adres|lokalizac/iu.test(scope.slice(Math.max(0,(m.index??0)-100),m.index))).map(m=>m[1]+m[2]));
+ const cadastral=cadastralCodes.length===1?qualifiersFromTerc(cadastralCodes[0]):{};
+ const q=mergeQualifiers(nuts,cadastral);
+
+ const places=unique((input.officialPlaces??[]).map(clean).filter(Boolean));
+ if(places.length){const explicit=places.map(p=>explicitMention(p,"miejsce wskazane w ogłoszeniu",q));if(explicit.some(p=>p===null))return area(places.join(", "),"miejsce wskazane w ogłoszeniu");
+  const ms=explicit.flatMap(p=>p??[]);const result=decision(ms);if(result)return result;
+ }
+ // An explicitly broad object with multiple roads/areas has no one point.
+ const ftitle=foldPlace(title);
+ if(/\b(?:na terenie (?:powiatu|gminy|wojewodztwa)|na terenie dzialania|obwodnic\w*\s+[^;]{0,70}\s+i\s+|od\s+m\.?\s+[^;]{0,100}\bdo\b)/u.test(ftitle))return area(title,"tytuł ogłoszenia");
+ if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored===null)return area(input.storedLocation,"zapisane miejsce z ogłoszenia");const remembered=decision(stored);if(remembered?.location_review_status==="multi_site")return remembered;}
+ const titles=textMentions(title,"tytuł ogłoszenia",q);
+ // Explicit locality-and-house-number syntax on the object being renovated
+ // is stronger than an incidental address of the approving authority.
+ if(!titles.length){
+   const address=/\b(?:obiektu użyteczności publicznej|budynku użyteczności publicznej|budynku mieszkalnego)\s+([\p{Lu}][\p{L}-]+(?: [\p{Lu}][\p{L}-]+){0,2})\s+\d+[A-Za-z]?\b/u.exec(title)?.[1];
+   if(address)titles.push({alias:address,label:address,q:mergeQualifiers(q,adminQualifiers(scope.slice(0,600))),source:"tytuł ogłoszenia"});
+ }
+ const primary=decision(titles);
+ const scopes=textMentions(scope,"opis przedmiotu zamówienia",q);
+ if(primary?.location_review_status==="multi_site")return primary;
+ if(primary){
+  // Only corroborating same-place scope can refine ambiguity in the title;
+  // an unrelated school/office/certifying institution in description cannot
+  // replace a confirmed title worksite. Contradictory explicit fields above
+  // remain distinguished as multi-site.
+  const same=scopes.filter(m=>titles.some(t=>{const a=lookupRegistry(t.alias,t.q).all,b=lookupRegistry(m.alias,m.q).all;return a.some(x=>b.some(y=>x[1]===y[1]));}));
+  if(same.length){const refined=decision([...titles,...same]);if(refined?.location_review_status==="located")return refined;}
+  if(primary.location_review_status==="located")return primary;
+  // A previous official stored name can only refine if it refers to the same locality.
+  if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored){const refined=decision([...titles,...stored]);if(refined?.location_review_status==="located")return refined;}}
+  return primary;
+ }
+ const wide=/\b(?:sieci wodociągowej|sieci kanalizacyjnej|sieci drogowej|infrastruktury)\s+miasta\s+([\p{Lu}][\p{L}-]+(?: [\p{Lu}][\p{L}-]+){0,2})/u.exec(scope)?.[1];
+ if(wide)return area("miasto "+wide,"opis przedmiotu zamówienia");
+ const fromScope=decision(scopes);if(fromScope)return fromScope;
+ if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored===null)return area(input.storedLocation,"zapisane miejsce z ogłoszenia");const result=decision(stored);if(result)return result;}
+ return missing(nuts.province?`Wskazano wyłącznie region wykonania (${nuts.province}); brak miejscowości. Sprawdź zakres robót.`:undefined);
+}

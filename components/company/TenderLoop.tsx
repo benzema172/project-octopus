@@ -9,6 +9,7 @@ import TenderRadiusMap from "./TenderRadiusMap";
 import TenderMarketComparison from "./TenderMarketComparison";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
 import type { TenderValue,StoredValueThresholds } from "@/lib/tenders/value";
+import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-geo-review-view";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
@@ -21,7 +22,7 @@ type Tender = {
   source_url?: string | null; procedure_url?: string | null; status: Phase; offer_deadline?: string | null;
   questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
   notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
-} & TenderValue;
+} & TenderValue & GeoReviewFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
 type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
 type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
@@ -137,8 +138,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
       const result = await onSubmit({
         title: formString(data, "title"),
         wadium: formString(data, "wadium") ? Number(data.get("wadium")) : null,
-        ...Object.fromEntries(["reference", "buyer", "work_location", "source", "source_url", "procedure_url", "notes"].map((key) => [key, formString(data, key) || null])),
-        ...Object.fromEntries(["latitude", "longitude"].map((key) => [key, formString(data, key) ? Number(data.get(key)) : null])),
+        ...Object.fromEntries(["reference", "buyer", "work_location", "source_url", "procedure_url", "notes"].map((key) => [key, formString(data, key) || null])),
         ...Object.fromEntries(["offer_deadline", "questions_deadline", "site_visit_at"].map((key) => [key, dateForApi(formString(data, key))])),
         formal_checklist: Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),
       });
@@ -152,9 +152,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
     <Field label="Numer referencyjny"><input name="reference" defaultValue={tender?.reference ?? ""} maxLength={160} /></Field>
     <Field label="Zamawiający"><input name="buyer" defaultValue={tender?.buyer ?? ""} maxLength={300} /></Field>
     <Field label="Miejsce robót (nie adres zamawiającego)"><input name="work_location" defaultValue={tender?.work_location ?? ""} maxLength={300} /></Field>
-    <Field label="Źródło"><input name="source" placeholder="np. BZP" defaultValue={tender?.source ?? ""} maxLength={60} /></Field>
-    <Field label="Szerokość miejsca robót"><input name="latitude" type="number" step="any" min={-90} max={90} defaultValue={tender?.latitude ?? ""} /></Field>
-    <Field label="Długość miejsca robót"><input name="longitude" type="number" step="any" min={-180} max={180} defaultValue={tender?.longitude ?? ""} /></Field>
+    <div className={styles.field}><span>Źródło rekordu</span><strong>{tender?.source??"Ręcznie dodany"}</strong><small>Współrzędne wpisz po zapisaniu w sekcji potwierdzenia miejsca robót.</small></div>
     <Field label="Link do ogłoszenia"><input name="source_url" type="url" defaultValue={tender?.source_url ?? ""} /></Field>
     <Field label="Link do oficjalnej platformy postępowania"><input name="procedure_url" type="url" defaultValue={tender?.procedure_url ?? ""} /></Field>
     <Field label="Termin oferty (czas polski)"><input name="offer_deadline" type="datetime-local" defaultValue={localDate(tender?.offer_deadline)} /></Field>
@@ -443,6 +441,8 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
         {!["archived", "rejected", "submitted"].includes(tender.status) && <button className={styles.button} disabled={busy} onClick={() => change("rejected")}>Odrzuć</button>}
         {tender.status !== "archived" && <button className={styles.button} disabled={busy} onClick={() => change("archived")}>Archiwizuj</button>}
       </div>}
+      <GeoReviewHint tender={tender}/>
+      {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
       {canWrite&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
       <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,value},"Zapisano wartość.")}/>
       {canWrite && <details><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
@@ -484,12 +484,16 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
   </div>;
 }
 
+function GeoReviewHint({tender}:{tender:Tender}){
+  if((tender.latitude!=null&&tender.longitude!=null)||!tender.location_review_status||tender.location_review_status==="located")return null;
+  return <p className={styles.muted}><strong>{geoReviewLabel(tender.location_review_status)}</strong>{tender.location_review_reason?` · ${tender.location_review_reason}`:""}</p>;
+}
 function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange}: {tenders:Tender[];profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
     <small>{[tender.reference,tender.work_location].filter(Boolean).join(" · ")||"Brak numeru lub miejsca robót"}</small>
-    <small>{currentLocation(tender,profile).label}</small>
+    <small>{currentLocation(tender,profile).label}</small><GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
@@ -615,6 +619,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const mapTenders=tenderRows.filter(tender=>matchesPhase(tender.status,mapPhase));
   const countLocations=(rows:Tender[])=>{const counts={inside:0,borderline:0,unknown:0,outside:0};for(const tender of rows)counts[currentLocation(tender,effectiveProfile).bucket]++;return counts;};
   const locationCounts=countLocations(filtered),mapCounts=countLocations(mapTenders);
+  const unknownBreakdown=geoReviewCounts(mapTenders.filter(tender=>currentLocation(tender,effectiveProfile).bucket==="unknown"));
   const visible=filtered.filter(tender=>locationFilter==="all"||locationFilter===currentLocation(tender,effectiveProfile).bucket).sort((a,b)=>compareOfferDeadline(a,b,now));
   const mapVisible=mapTenders.filter(tender=>mapLocation==="all"||mapLocation===currentLocation(tender,effectiveProfile).bucket).sort((a,b)=>compareOfferDeadline(a,b,now));
   const counts = tenderRows.reduce((value, tender) => ({ ...value, [tender.status]: (value[tender.status] ?? 0) + 1 }), {} as Partial<Record<Phase, number>>);
@@ -654,6 +659,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknij kategorię, aby przejrzeć krótką listę pod mapą. Wszystkie znane punkty z wybranego etapu pozostają na mapie.</p></div>
               {(["inside","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={mapLocation===bucket} onClick={()=>setMapLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Zgodne z bieżącym promieniem",borderline:"Sprawdź dokładny adres",unknown:"Brak potwierdzonych współrzędnych",outside:"Znane miejsce poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts[bucket]}</strong></button>)}
               <button type="button" className={styles.button} aria-pressed={mapLocation==="all"} onClick={()=>setMapLocation("all")}>Wszystkie miejsca ({mapTenders.length})</button>
+              {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Dlaczego nie ma pinezki?</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p>
             </section>
           </div>
