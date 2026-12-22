@@ -6,6 +6,7 @@ import workspaceStyles from "./TenderWorkspace.module.css";
 import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
 import TenderRadiusMap from "./TenderRadiusMap";
+import TenderRotationSettings from "./TenderRotationSettings";
 import TenderMarketComparison from "./TenderMarketComparison";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
 import type { TenderValue,StoredValueThresholds } from "@/lib/tenders/value";
@@ -15,7 +16,7 @@ import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
-import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, type WorksiteFields} from "./tender-loop-view";
+import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, mapPhaseLabel, type WorksiteFields} from "./tender-loop-view";
 import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
 import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,type AgendaFilters,type AgendaKind,type AgendaPeriod,type AgendaRow,type AgendaCounts,type AgendaPage} from "./tender-agenda-view";
 type Tender = {
@@ -72,6 +73,7 @@ function sourceLink(value: string | null | undefined, text: string) {
 }
 function formString(data: FormData, key: string) { return String(data.get(key) ?? "").trim(); }
 function lines(value: string) { return value.split(/[\r\n,]+/).map((v) => v.trim()).filter(Boolean); }
+function asObject(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
 function stripText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(stripText).filter(Boolean).join("\n");
@@ -126,6 +128,7 @@ function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings;
         {!last && <p className={styles.muted}>Brak uruchomień do pokazania.</p>}
         {runs.slice(0, 5).map((run, i) => <div key={run.id ?? i} className={styles.listItem}>
           <div className={styles.inline}><strong>{displayDate(run.finished_at ?? run.started_at ?? run.created_at)}</strong><span className={styles.chip}>{({ ok: "Zakończony", completed: "Zakończony", success: "Zakończony", partial: "Częściowy", failed: "Błąd", error: "Błąd", running: "W toku", skipped: "Pominięty" } as Record<string, string>)[run.status ?? ""] ?? (run.status || "Status nieznany")}</span></div>
+          {(()=>{const review=(asObject(run.summary)?.deferredReview);const stats=asObject(review);return stats?<p className={styles.notice}>Kolejka do weryfikacji lokalizacji: <strong>{typeof stats.queued==="number"?stats.queued:"nieustalona"}</strong> · dodano {Number(stats.admitted??0)} · przywrócono {Number(stats.replayed??0)}{Number(stats.exhausted??0)>0?<> · bez automatycznych prób {Number(stats.exhausted)}</>:null}{Number(stats.overflow??0)>0?<> · poza limitem kolejki {Number(stats.overflow)}</>:null}{Number(stats.failed??0)>0?<> · błąd kolejki {Number(stats.failed)}</>:null}. Kandydaci nie mają potwierdzonej lokalizacji; po ponownym dopuszczeniu są widoczni w filtrze „Nieustalone / niepełne miejsce”.</p>:null;})()}
           {(run.error || run.message || run.details || run.summary) ? <p className={styles.body}>{run.error || run.message || stripText(run.details ?? run.summary)}</p> : null}
         </div>)}
       </div>
@@ -527,8 +530,8 @@ function ServerPageControls({count,total,page,hasNext,pending,onPrevious,onNext,
   return <div className={workspaceStyles.pagination}><span>Strona {page} · {count} z {total} {unit}</span><div className={styles.actions}><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onFirst}>Pierwsza</button><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onPrevious}>← Poprzednia</button><button type="button" className={styles.primary} disabled={pending||!hasNext} onClick={onNext}>Następna →</button></div></div>;
 }
 function PhaseSelect({value,onChange}:{value:string;onChange:(value:string)=>void}) {
-  return <Field label="Udział / etap"><select value={value} onChange={event=>onChange(event.target.value)}>
-    <option value="active">Aktywne (w tym nowe i obserwowane)</option><option value="participating">W analizie / wycenione / złożone</option><option value="notParticipating">Bez aktywnego udziału</option><option value="all">Wszystkie</option>
+  return <Field label="Etap / status udziału"><select value={value} onChange={event=>onChange(event.target.value)}>
+    <option value="active">Aktywne (w tym nowe i obserwowane)</option><option value="participating">Analiza, wycena lub oferta złożona</option><option value="notParticipating">Bez aktywnego udziału</option><option value="all">Wszystkie</option>
     {Object.entries(PHASES).map(([key,label])=><option key={key} value={key}>{label}</option>)}
   </select></Field>;
 }
@@ -753,7 +756,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} updating={pendingMap} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
@@ -822,6 +825,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
           <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          <TenderRotationSettings key={workspaceId} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
         {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}

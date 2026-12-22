@@ -20,6 +20,8 @@ import { parseIndexQuery,indexRpcArgs,indexCursor,TenderIndexInputError,type Ind
 
 import {parseAgendaQuery,agendaRpcArgs,agendaCursor,type AgendaItem} from "@/lib/tenders/tender-agenda";
 
+import {parseRotationSettings} from "@/lib/tenders/regional-rotation";
+
 export const runtime = "nodejs";
 export const maxDuration = 150;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,6 +159,9 @@ export async function GET(request:Request){
       ]);
       return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
     }
+    if(params.get("format")==="rotation"){
+      return reply({rotation:checked(await db.rpc("read_tender_rotation",{p_workspace:workspaceId}))});
+    }
     if(params.get("format")==="agenda"){
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle());
       const profile=settings??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
@@ -205,7 +210,7 @@ export async function POST(request:Request){
     const workspaceId=uuid(b.workspaceId,"firma");
     const action=trim(b.action,35);
     const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
-    const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds"].includes(action)?"admin":"write");
+    const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds","rotationSettings"].includes(action)?"admin":"write");
     const db=createServiceSupabaseClient();
     if(action==="settings"){
       const x=object(b.settings);
@@ -225,6 +230,17 @@ export async function POST(request:Request){
       const settings=checked(await db.from("tender_settings").upsert(row,{onConflict:"workspace_id"}).select("*").single());
       await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources,industries:row.industries,radius_km:row.radius_km});
       return reply({ok:true,settings});
+    }
+    if(action==="rotationSettings"){
+      const rotation=parseRotationSettings(b.rotation);
+      if(!rotation)throw new InputError("Wybierz maksymalnie 4 województwa, przedziały publikacji i częstotliwość 1, 2, 3 lub 7 dni.");
+      if(rotation.enabled){
+        const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>());
+        if(!settings?.enabled||!settings.sources.includes("bzp"))throw new InputError("Włącz zapisany skaner i źródło BZP przed uruchomieniem rotacji.");
+      }
+      checked(await db.from("tender_regional_rotation").upsert({workspace_id:workspaceId,...rotation},{onConflict:"workspace_id"}));
+      await insertEvent(db,workspaceId,null,user.id,"regional_rotation_changed",rotation);
+      return reply({ok:true,rotation:checked(await db.rpc("read_tender_rotation",{p_workspace:workspaceId}))});
     }
     if(action==="valueThresholds"){
       const thresholds=parseValueThresholds(b.thresholds);

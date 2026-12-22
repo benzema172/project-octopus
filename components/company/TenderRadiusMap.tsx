@@ -5,22 +5,22 @@ import styles from "./TenderRadiusMap.module.css";
 import shared from "./TenderLoop.module.css";
 import TenderOfflineBasemap from "./TenderOfflineBasemap";
 import {localMapIncludes} from "@/lib/tenders/basemap";
-import {PHASES,type Phase,tenderMapSites,worksiteSummary,pointLocation,mapClusterDistance,type TenderCoordinates,type TenderMapSite} from "./tender-loop-view";
+import {PHASES,PHASE_PARTICIPATION,MAP_STAGE_GROUPS,type Phase,tenderMapSites,worksiteSummary,pointLocation,mapClusterDistance,type TenderCoordinates,type TenderMapSite} from "./tender-loop-view";
 import {mapDeadline,valueInfo,VALUE_TIER_LEGEND,type TenderMapInfo} from "./tender-map-info";
 export type MapTender=TenderCoordinates & TenderMapInfo & {id:string;title:string;status:Phase;work_location?:string|null};
 type MapPinEntry={tender:MapTender;site:TenderMapSite;range:ReturnType<typeof pointLocation>};
 type PinGroup={x:number;y:number;items:MapPinEntry[]};
-type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean};
+type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string};
 type ViewOverride={key:string;view:MapView};
 function PinInfo({entry}:{entry:MapPinEntry}){
   const {tender:item,site,range}=entry;
   const deadline=mapDeadline(item),value=valueInfo(item),summary=worksiteSummary(item);
-  return <div className={styles.pinInfo}><div className={styles.pinInfoTop}><span data-phase={item.status} className={styles.statusChip}>{PHASES[item.status]}</span><b className={styles.value} data-unknown={!value.tier}>{value.label}</b></div><strong>{item.title}</strong>
+  return <div className={styles.pinInfo}><div className={styles.pinInfoTop}><span data-phase={item.status} className={styles.statusChip}>{PHASES[item.status]}</span><b className={styles.value} data-unknown={!value.tier}>{value.label}</b></div><strong>{item.title}</strong><small className={styles.participation}>{PHASE_PARTICIPATION[item.status]}</small>
     <div className={styles.siteInfo}><b>{site.label}</b><small data-site-range={range.bucket}>{range.label}</small>{summary&&<small>{summary.complete?"Pełny zestaw":"Niepełny zestaw"}: {summary.known}{summary.expected!=null?`/${summary.expected}`:""} miejsc</small>}
     {(site.registry||site.source)&&<small>Źródło: {[site.registry,site.source].filter(Boolean).join(" · ").slice(0,160)}</small>}{site.location_accuracy_km!=null&&<small>Dokładność: ±{site.location_accuracy_km} km</small>}</div>
     <small>Termin: {deadline.date} · <b data-deadline={deadline.state}>{deadline.label}</b></small>{value.amount&&<small>Wartość: {value.amount}</small>}</div>;
 }
-export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating}:Props){
+export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel}:Props){
   const tooltipId=useId();
   const key=`${lat}:${lon}:${radius}`;
   const valid=[lat,lon,radius].every(Number.isFinite)&&Math.abs(lat)<=80&&Math.abs(lon)<=180&&radius>=1&&radius<=150;
@@ -38,6 +38,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   const [dragging,setDragging]=useState(false);
   const [viewportWidth,setViewportWidth]=useState(MAP_WIDTH);
   const viewportRef=useRef<HTMLDivElement>(null);
+  const pinDetailsRef=useRef<HTMLDivElement>(null);
   const pointers=useRef(new Map<number,MapPixel>());
   const pinchState=useRef<{distance:number;center:MapPixel}|null>(null);
   const wheelAt=useRef(0);
@@ -51,6 +52,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
     observer.observe(node);
     return()=>observer.disconnect();
   },[valid]);
+  useEffect(()=>{if(openPin)pinDetailsRef.current?.scrollIntoView({block:"nearest",behavior:"auto"});},[openPin]);
   const normalized=(clientX:number,clientY:number):MapPixel=>{
     const rect=viewportRef.current?.getBoundingClientRect();
     return rect?{x:(clientX-rect.left)*MAP_WIDTH/Math.max(1,rect.width),y:(clientY-rect.top)*MAP_HEIGHT/Math.max(1,rect.height)}:{x:MAP_WIDTH/2,y:MAP_HEIGHT/2};
@@ -63,6 +65,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
     const onWheel=(event:WheelEvent)=>{
       // Deliberately allow surrounding page scrolling; explicit opt-in or Ctrl+wheel zooms.
       if(!event.ctrlKey&&!scrollZoom)return;
+      if(event.deltaY===0)return;
       event.preventDefault();
       if(Date.now()-wheelAt.current<100)return;
       wheelAt.current=Date.now();
@@ -75,6 +78,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   },[key,fitted,scrollZoom,model]);
   const pointerStart=(event:PointerEvent<HTMLDivElement>)=>{
     if(event.pointerType==="mouse"&&event.button!==0)return;
+    if(event.pointerType==="touch"&&!scrollZoom)return;
     if((event.target as Element).closest("button,a"))return;
     if(pointers.current.size>=2)return;
     event.currentTarget.focus({preventScroll:true});
@@ -129,19 +133,26 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   if(!model)return <p className={shared.notice}>Wprowadź poprawne współrzędne, aby zobaczyć mapę zasięgu.</p>;
   const expanded=groups.find(group=>group.items.some(entry=>entry.site.key===openPin));
   const hovered=groups.find(group=>group.items.some(entry=>entry.site.key===(focusPin??hoverPin)));
+  const tooltipGroup=hovered===expanded?undefined:hovered;
+  const compactTooltip=viewportWidth<480;
   const fitPins=()=>{const points=allSites.map(({site})=>({lat:site.latitude,lon:site.longitude}));setOverride({key,view:fitMapLocations(lat,lon,radius,points)});setHoverPin(null);};
   return <section className={styles.card} aria-label="Mapa promienia wyszukiwania">
     <div className={styles.header}><div><small>{tenders?"MAPA POSTĘPOWAŃ":"OBSZAR WYSZUKIWANIA"}</small><strong>{area||"Wybrany środek"}</strong></div><b className={styles.radiusPill}>{radius} km</b></div>
+    {scopeLabel&&<p className={styles.scope}><b>Widok:</b> {scopeLabel}</p>}
     {onRadiusChange&&<div className={styles.slider}><label><span>Promień wyszukiwania</span><strong>{radius} km</strong><input type="range" min={1} max={150} step={1} value={radius} onChange={event=>{setOverride(null);onRadiusChange(Number(event.currentTarget.value));}} aria-label="Promień wyszukiwania w kilometrach" aria-valuetext={`${radius} kilometrów`}/></label><div><span>1 km</span><span>50</span><span>100</span><span>150 km</span></div></div>}
     {updating&&<p className={styles.offlineNote} role="status">Aktualizuję punkty dla wybranego obszaru. Dotychczasowe pinezki mogą dotyczyć poprzednich filtrów.</p>}
     {dataset?.truncated&&<p className={styles.offlineNote}>Mapa pokazuje {tenders?.length??0} z {dataset.mappable} postępowań z punktami. Zawęź filtry, aby zobaczyć pozostałe.</p>}
     <div className={styles.controls}>
-      <div className={styles.zoomGroup}><button type="button" aria-label="Powiększ mapę" disabled={view.zoom>=MAX_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom+1))}>+</button><button type="button" aria-label="Pomniejsz mapę" disabled={view.zoom<=MIN_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom-1))}>−</button></div>
-      <button type="button" onClick={reset}>◎ Promień</button>{tenders&&<button type="button" onClick={fitPins}>⌖ Wszystkie punkty</button>}
-      {showTiles&&<div className={styles.basemapControl} aria-label="Wybór podkładu mapy"><button type="button" aria-pressed={useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("osm");}}>OSM</button><button type="button" aria-pressed={!useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("offline");}}>Offline</button></div>}
-      <button type="button" aria-pressed={scrollZoom} onClick={()=>setScrollZoom(value=>!value)}>Scroll: {scrollZoom?"mapa":"strona"}</button>
+      <div className={styles.controlGroup} aria-label="Powiększenie i dopasowanie">
+        <div className={styles.zoomGroup}><button type="button" aria-label="Powiększ mapę" disabled={view.zoom>=MAX_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom+1))}>+</button><button type="button" aria-label="Pomniejsz mapę" disabled={view.zoom<=MIN_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom-1))}>−</button></div>
+        <button type="button" title="Wyśrodkuj mapę w promieniu profilu" onClick={reset}>◎ Promień</button>{tenders&&<button type="button" aria-label="⌖ Wszystkie punkty" title="Dopasuj wszystkie dostępne punkty i promień" onClick={fitPins}><span className={styles.fitLong}>⌖ Wszystkie punkty</span><span className={styles.fitShort} aria-hidden="true">⌖ Wszystkie</span></button>}
+      </div>
+      <div className={styles.controlGroup} aria-label="Podkład i gesty">
+        {showTiles&&<div className={styles.basemapControl} aria-label="Wybór podkładu mapy"><button type="button" aria-pressed={useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("osm");}}>OSM</button><button type="button" aria-pressed={!useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("offline");}}>Offline</button></div>}
+        <button type="button" className={styles.gestureToggle} aria-pressed={scrollZoom} title={scrollZoom?"Wyłącz przechwytywanie kółka i gestów dotykowych":"Włącz powiększanie kółkiem oraz przesuwanie i powiększanie palcami"} onClick={()=>{setScrollZoom(value=>!value);setHoverPin(null);}}>Kółko i gesty: {scrollZoom?"mapa":"strona"}</button>
+      </div>
     </div>
-    <div ref={viewportRef} tabIndex={0} role="region" aria-label="Interaktywna mapa. Przeciągnij, użyj strzałek, plus, minus lub Home. Ctrl i kółko myszy powiększa mapę." className={styles.viewport} data-dragging={dragging}
+    <div ref={viewportRef} tabIndex={0} role="region" aria-label="Interaktywna mapa. Przeciągnij, użyj strzałek, plus, minus lub Home. Ctrl i kółko myszy powiększa mapę." className={styles.viewport} data-dragging={dragging} data-gesture-mode={scrollZoom?"map":"page"}
       onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} onKeyDown={keyboard}>
       <TenderOfflineBasemap view={view}/>
       {useOnlineTiles&&model.tiles.map(tile=>
@@ -158,22 +169,33 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
         const info=valueInfo(item),deadline=mapDeadline(item),cluster=group.items.length>1,caseCount=new Set(group.items.map(entry=>entry.tender.id)).size;
         const summary=worksiteSummary(item),mixedRange=new Set(group.items.map(entry=>entry.range.bucket)).size>1;
         return <button type="button" className={styles.pin} data-phase={item.status} data-selected={active} data-site-range={mixedRange?"mixed":chosen.range.bucket} data-partial={group.items.some(entry=>worksiteSummary(entry.tender)?.complete===false)} data-mixed={new Set(group.items.map(entry=>entry.tender.status)).size>1} key={group.items[0].site.key} style={{left:`${100*group.x/MAP_WIDTH}%`,top:`${100*group.y/MAP_HEIGHT}%`}}
-          aria-label={cluster?`${group.items.length} miejsca robót, ${caseCount} postępowania w klastrze`:`${item.title}, ${chosen.site.label}, ${PHASES[item.status]}, ${chosen.range.label}, ${summary&&!summary.complete?"niepełny zestaw miejsc, ":""}${deadline.date}, ${deadline.label}, ${info.label}`} aria-pressed={active} aria-describedby={hovered===group?tooltipId:undefined}
-          onPointerEnter={()=>setHoverPin(group.items[0].site.key)} onPointerLeave={()=>setHoverPin(null)} onFocus={()=>setFocusPin(group.items[0].site.key)} onBlur={()=>setFocusPin(null)} onClick={()=>{setOpenPin(group.items[0].site.key);if(!cluster)onSelect?.(item.id)}}>{cluster?group.items.length:info.tier??"●"}</button>;
+          aria-label={cluster?`${group.items.length} miejsca robót, ${caseCount} postępowania w klastrze`:`${item.title}, ${chosen.site.label}, ${PHASES[item.status]}, ${chosen.range.label}, ${summary&&!summary.complete?"niepełny zestaw miejsc, ":""}${deadline.date}, ${deadline.label}, ${info.label}`} aria-pressed={active} aria-describedby={tooltipGroup===group?tooltipId:undefined}
+          onPointerEnter={()=>setHoverPin(group.items[0].site.key)} onPointerLeave={()=>setHoverPin(null)} onFocus={()=>setFocusPin(group.items[0].site.key)} onBlur={()=>setFocusPin(null)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setHoverPin(null);setFocusPin(null);setOpenPin(null);setScrollZoom(false);viewportRef.current?.focus({preventScroll:true});}}} onClick={()=>{setHoverPin(null);setFocusPin(null);if(!cluster&&onSelect){setOpenPin(null);onSelect(item.id);}else setOpenPin(group.items[0].site.key);}}>{cluster?group.items.length:info.tier??"●"}</button>;
       })}
-      {hovered&&<div id={tooltipId} role="tooltip" className={styles.tooltip} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*hovered.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(42,100*hovered.y/MAP_HEIGHT-20))}%`} as CSSProperties}>
-        {hovered.items.length>1&&<b>{hovered.items.length} miejsc · {new Set(hovered.items.map(entry=>entry.tender.id)).size} postępowań · kliknij, by otworzyć klaster</b>}{hovered.items.slice(0,hovered.items.length>1?2:1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}{hovered.items.length>2&&<small>+ {hovered.items.length-2} kolejnych miejsc</small>}
+      {tooltipGroup&&!compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.tooltip} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*tooltipGroup.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(37,100*tooltipGroup.y/MAP_HEIGHT-24))}%`} as CSSProperties}>
+        {tooltipGroup.items.length>1&&<b>{tooltipGroup.items.length} miejsc · {new Set(tooltipGroup.items.map(entry=>entry.tender.id)).size} postępowań · kliknij, by otworzyć klaster</b>}{tooltipGroup.items.slice(0,tooltipGroup.items.length>1?2:1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}{tooltipGroup.items.length>2&&<small>+ {tooltipGroup.items.length-2} kolejnych miejsc</small>}
       </div>}
       {!useOnlineTiles&&<span className={styles.mapStatus}>{unavailable?"Mapa offline · podkład OSM niedostępny":"Mapa offline · dane ogólne"}{!localMapIncludes(view.lat,view.lon)?" · ograniczony zakres":""}</span>}
       <span className={styles.mapAttribution}>{useOnlineTiles?<>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</>:<><a href="https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/" target="_blank" rel="noopener noreferrer">GUGiK PRG 2026</a> · <a href="https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-ogolnogeograficznych-bdoo/" target="_blank" rel="noopener noreferrer">BDOO 2026</a></>}</span>
     </div>
-    {!useOnlineTiles&&<p className={styles.offlineNote}>Mapa przeglądowa GUGiK: granice Polski, powiaty, główne drogi i wody w ośmiu województwach wokół Wągrowca. Nie pokazuje dokładnego przebiegu ulic ani adresów.</p>}
-    <p className={styles.help}>Przeciągnij mapę · dwoma palcami przybliż / oddal · Ctrl + kółko lub włącz scroll mapy. Przyciski +/− działają też klawiaturą.</p>
-    {tenders&&<><div className={styles.legend} aria-label="Legenda statusów postępowań">{Object.entries(PHASES).map(([phase,label])=><span key={phase} data-phase={phase}><i/>{label}</span>)}<span className={styles.mixedLegend}><i/>Kilka statusów</span></div>
-      <div className={styles.metrics}><b>{visibleCases} postępowań na mapie</b><span>{visibleSites} miejsc robót</span><span>{dataset?dataset.matching-dataset.mappable:unknown} postępowań bez punktów{dataset?" w dopasowanym zbiorze":""}</span><span>{offscreen} postępowań w całości poza widokiem</span>{offscreenSites>0&&<span>{offscreenSites} miejsc poza widokiem</span>}{partialCases>0&&<span>W tym {partialCases} postępowań z niepełnym zestawem miejsc</span>}</div><div className={styles.rangeLegend}><span data-site-range="inside">● W promieniu</span><span data-site-range="borderline">◐ Granica</span><span data-site-range="outside">○ Poza promieniem</span><span data-site-range="mixed">◎ Różne położenia</span><span>Przerywany obrys: niepełna lista miejsc</span></div>
-      <div className={styles.tierLegend}>{VALUE_TIER_LEGEND} · Przy braku danych: wartość nieznana.</div>
-      {expanded&&<div className={styles.pinDetails}><div className={styles.detailHeading}><b>{expanded.items.length>1?`${expanded.items.length} miejsc robót · ${new Set(expanded.items.map(entry=>entry.tender.id)).size} postępowań`:"Wybrane miejsce"}</b><button type="button" onClick={()=>setOpenPin(null)}>Zamknij</button></div>{expanded.items.map(entry=><button type="button" className={styles.pinChoice} key={entry.site.key} aria-pressed={selected===entry.tender.id} onClick={()=>onSelect?.(entry.tender.id)}><PinInfo entry={entry}/></button>)}</div>}
-      {!groups.length&&<p className={styles.metrics}>Brak punktów z ustaloną lokalizacją w widocznym obszarze. Dopasuj mapę do wszystkich punktów lub sprawdź kolejki obok.</p>}</>}
-    <div className={styles.footer}><span><i/> Promień w linii prostej</span><span>Nie jest to odległość dojazdu.</span></div>
+    {tooltipGroup&&compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.mobileTooltip}><b>{tooltipGroup.items.length>1?`Klaster: ${tooltipGroup.items.length} miejsc · dotknij, by rozwinąć`:"Wybrane miejsce"}</b>{tooltipGroup.items.slice(0,1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}</div>}
+    {expanded&&<div ref={pinDetailsRef} className={styles.pinDetails} aria-label="Miejsca robót w wybranym punkcie"><div className={styles.detailHeading}><b>{expanded.items.length>1?`Miejsca: ${expanded.items.length} · postępowania: ${new Set(expanded.items.map(entry=>entry.tender.id)).size}`:"Wybrane miejsce"}</b><button type="button" onClick={()=>setOpenPin(null)}>Zamknij</button></div>{expanded.items.map(entry=><button type="button" className={styles.pinChoice} key={entry.site.key} aria-pressed={selected===entry.tender.id} onClick={()=>onSelect?.(entry.tender.id)}><PinInfo entry={entry}/></button>)}</div>}
+    <p className={styles.gestureHint}>{scrollZoom?"Tryb mapy włączony: kółko powiększa mapę, gesty przesuwają ją. Przełącz na stronę, aby przewijać.":compactTooltip?"Przewijanie strony włączone. Włącz gesty mapy, aby przesuwać i zbliżać palcami. +/− zawsze działa.":"Przewijanie strony włączone. Przeciągaj myszą; Ctrl + kółko, +/− lub włącz gesty mapy."}</p>
+    {tenders&&<>
+      <div className={styles.metrics}><b>{visibleCases} postępowań na mapie</b><span>{visibleSites} miejsc robót</span>{(dataset?dataset.matching-dataset.mappable:unknown)>0&&<span>{dataset?dataset.matching-dataset.mappable:unknown} postępowań bez punktów{dataset?" w dopasowanym zbiorze":""}</span>}{offscreen>0&&<span>{offscreen} postępowań w całości poza widokiem</span>}{offscreenSites>0&&<span>{offscreenSites} miejsc poza widokiem</span>}{partialCases>0&&<span>{partialCases} postępowań z niepełnym zestawem miejsc</span>}</div>
+      {!groups.length&&<p className={styles.metrics}>Brak punktów z ustaloną lokalizacją w widocznym obszarze. Dopasuj mapę do wszystkich punktów lub sprawdź kolejki obok.</p>}
+    </>}
+    <details className={styles.mapHelp}>
+      <summary>{tenders?"Legenda i obsługa mapy":"Jak korzystać z mapy"}{tenders&&<span className={styles.summaryHint}>Kolor: etap · obrys: zasięg · $: wartość</span>}</summary>
+      {tenders&&<>
+        <p>Kolor pinezki oznacza etap postępowania. Analiza lub wycena nie oznacza złożenia oferty. Obrys oznacza położenie względem promienia, a $ oznacza kategorię wartości.</p>
+        <div className={styles.legend} aria-label="Legenda statusów postępowań">{MAP_STAGE_GROUPS.map(group=><div className={styles.legendGroup} key={group.label}><b>{group.label}</b><div>{group.phases.map(phase=><span key={phase} data-phase={phase}><i/>{PHASES[phase]}</span>)}</div></div>)}<span className={styles.mixedLegend}><i/>Kilka statusów</span></div>
+        <div className={styles.rangeLegend}><span data-site-range="inside">● W promieniu</span><span data-site-range="borderline">◐ Granica</span><span data-site-range="outside">○ Poza promieniem</span><span data-site-range="mixed">◎ Różne położenia</span><span>Przerywany obrys: niepełna lista miejsc</span></div>
+        <p>{VALUE_TIER_LEGEND} · Przy braku danych: wartość nieznana.</p>
+      </>}
+      <p>Przeciągnij myszą. W trybie mapy przesuwaj jednym palcem i zmieniaj przybliżenie dwoma. Ctrl + kółko zawsze przybliża mapę; strzałki, plus/minus, Home i Escape działają po ustawieniu fokusu na mapie.</p>
+      {!useOnlineTiles&&<p>Mapa przeglądowa GUGiK: granice Polski, powiaty, główne drogi i wody w ośmiu województwach wokół Wągrowca. Nie pokazuje dokładnego przebiegu ulic ani adresów.</p>}
+      <div className={styles.footer}><span><i/> Promień w linii prostej</span><span>Nie jest to odległość dojazdu.</span></div>
+    </details>
   </section>;
 }

@@ -9,6 +9,7 @@ import { fetchTenderFeeds,localityPriority } from "./scanner";
 import { isBzpProvince,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,regionalRunKey,regionalWindowRange,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 import { regionalDeadlineEvidence,regionalRevisionMatches,type RegionalDeadlineEvidence } from "./regional-deadlines";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
+import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
 import { reviewPatch,reviewPendingLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
@@ -67,17 +68,52 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let sourceResults:Feeds["sources"]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
+  const deferredSummary={queued:null as number|null,admitted:0,replayed:0,overflow:0,exhausted:0,notEligible:0,failed:0};
+  const deferredEntries:DeferredEntry[]=[];
+  const deferredDone:Pick<DeferredEntry,"source"|"external_id">[]=[];
+  const deferredClaims=new Map<string,DeferredClaim>();
+  const deferredKnown=new Map<string,DeferredKnown>();
+  const deferredEnabled=input.reprocessExisting!==false;
+  const finishDeferred=(n:Notice,replayed=false)=>{
+    if(!deferredClaims.has(deferredKey(n))||deferredDone.some(x=>deferredKey(x)===deferredKey(n)))return;
+    deferredDone.push({source:n.source,external_id:n.external_id});if(replayed)deferredSummary.replayed++;
+  };
   let status:"ok"|"partial"|"error"="error";
   try {
     const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,deferAddresses:true,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province,regionalWindow:window}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     try{valueUpdated=await enrichStoredTenderValues(db,workspaceId,feeds.notices,now);}catch{failed++;}
     const validLink=(u?:string)=>u?externalLink(u):null;
-    const sorted = feeds.notices.map(n=>({...n})).sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
+    // Only ten oldest durable discoveries may re-enter the usual admission
+    // path. Fresh official data supersedes cached worksite evidence, and
+    // an older original notice cannot undo a stored verified amendment.
+    const all=feeds.notices.map(n=>({...n}));
+    if(deferredEnabled){
+      try{
+        const claim=await db.rpc("claim_tender_deferred_discovery",{p_workspace_id:workspaceId,p_now:now.toISOString(),p_updates:deferredAmendments(all)});
+        const result=claim.data as {claims?:DeferredClaim[];known?:DeferredKnown[]}|null;
+        if(claim.error||!Array.isArray(result?.claims)||!Array.isArray(result?.known))throw claim.error??new Error("Nie odczytano kolejki.");
+        for(const row of result.known.slice(0,400))deferredKnown.set(deferredKey(row),row);
+        for(const n of all)if(!n.is_update){const known=deferredKnown.get(deferredKey(n));if(known?.revision_published_at)n.offer_deadline=known.offer_deadline;}
+        for(const row of result.claims.slice(0,DEFERRED_REPLAY_LIMIT)){
+          const snapshot=row.notice;
+          if(!snapshot||snapshot.external_id!==row.external_id||snapshot.source!==row.source||!plausibleDeferredWorksite(snapshot,settings)||Date.parse(row.offer_deadline)<=now.valueOf())continue;
+          if(!settings.sources.includes(row.source))continue;
+          const key=deferredKey(row);
+          deferredClaims.set(key,row);
+          const fresh=all.find(n=>!n.is_update&&deferredKey(n)===key);
+          if(fresh){if(row.revision_published_at)fresh.offer_deadline=row.offer_deadline;}
+          else all.push({...snapshot,offer_deadline:row.offer_deadline});
+        }
+      }catch{deferredSummary.failed++;}
+    }
+    const sorted = all.sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
+      Number(deferredClaims.has(deferredKey(b)))-Number(deferredClaims.has(deferredKey(a))) ||
       (Date.parse(a.published_at ?? "") || 0)-(Date.parse(b.published_at ?? "") || 0));
     // A regional historical notice is eligible only with an actual future offer
     // deadline; a newer explicitly linked update may legitimately extend it.
-    const regionalDeadlines=mode==="regional"?regionalDeadlineEvidence(sorted):null;
+    const allDeadlineEvidence=regionalDeadlineEvidence(sorted);
+    const regionalDeadlines=mode==="regional"?allDeadlineEvidence:null;
     const insertedDeadlineEvidence=new Map<string,RegionalDeadlineEvidence>();
     const trackedById=new Map<string,CaseRecord>(), trackedByRef=new Map<string,CaseRecord|null>();
     const sourceList=[...new Set(sorted.filter(n=>n.is_update).map(n=>n.source))];
@@ -111,7 +147,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     // cooldowns. Shared public feeds remain unmodified between workspaces.
     // 15 locality + max 5 address calls per feed; no extra nationwide scan.
     const addressCandidates=sorted.filter(n=>{
-      if(n.is_update||!validAddressQuery(n.address_query)||n.address_attempted||n.location_accuracy_km===0.1||!isTenderRelevant(n,settings.keywords,settings.industries)||localityPriority(n,[settings])<50)return false;
+      if(deferredClaims.has(deferredKey(n))||n.is_update||!validAddressQuery(n.address_query)||n.address_attempted||n.location_accuracy_km===0.1||!isTenderRelevant(n,settings.keywords,settings.industries)||localityPriority(n,[settings])<50)return false;
       const old=existingGeo.get(`${n.source}:${n.external_id}`);if(!old)return true;
       if(old.status!=="new"||old.location_review_source?.startsWith("ręczna ")||(old.location_accuracy_km??Infinity)<=0.1)return false;
       if(old.location_review_next_at&&Date.parse(old.location_review_next_at)>now.valueOf())return false;
@@ -174,11 +210,17 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(next)existing.offer_deadline=next;
           updated++;continue;
         }
-        if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;continue;}
+        if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;finishDeferred(n);continue;}
         const due = asDate(n.offer_deadline);
-        const extended=regionalDeadlines?.get(`${source}:${ext}`);
+        const queued=deferredClaims.get(deferredKey(n));
+        const known=deferredKnown.get(deferredKey(n));
+        if(known?.revision_conflict){filtered++;continue;}
+        const latest=allDeadlineEvidence.get(deferredKey(n));
+        // Replayed deadlines use the most recent exact linked revision only.
+        const extended=known?(latest&&(!known.revision_published_at||latest.published>Date.parse(known.revision_published_at))?latest:undefined):regionalDeadlines?.get(deferredKey(n));
         const eligibleDue=extended?.due??due;
-        if(extended?.ambiguous||(mode==="regional"&&!eligibleDue)||(eligibleDue&&Date.parse(eligibleDue)<=now.valueOf())){filtered++;continue;}
+        if(extended?.ambiguous){filtered++;if(queued)deferredSummary.failed++;continue;}
+        if((mode==="regional"&&!eligibleDue)||(eligibleDue&&Date.parse(eligibleDue)<=now.valueOf())){filtered++;finishDeferred(n);continue;}
         const latitude=typeof n.latitude==="number"&&Number.isFinite(n.latitude)&&Math.abs(n.latitude)<=90?n.latitude:null;
         const longitude=typeof n.longitude==="number"&&Number.isFinite(n.longitude)&&Math.abs(n.longitude)<=180?n.longitude:null;
         const complete = latitude!==null && longitude!==null;
@@ -192,6 +234,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const acceptedDistance=locationState==="inside"?range:null;
         const old=existingGeo.get(`${source}:${ext}`);
         if(old){
+          finishDeferred(n);
           const manual=old.location_review_source?.startsWith("ręczna ");
           const previousPoint=old.latitude!==null&&old.longitude!==null;
           const upgraded=previousPoint&&(old.location_accuracy_km??0)>0.1&&accuracy===0.1;
@@ -224,17 +267,29 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           }
           duplicate++;continue;
         }
-        if(locationState==="outside"){outside++;continue;}
+        if(locationState==="outside"){outside++;finishDeferred(n);continue;}
         // Do not turn a nationwide unresolved notice into a local opportunity.
         // Only a candidate with a plausible locality hint can join review.
         // The dashboard separates these from verified in-radius results.
-        if(locationState==="unknown"&&!pointLocal&&((!n.address_query&&!n.locality_query&&n.location_review_status!=="multi_site"&&n.location_review_status!=="area")||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
+        if(queued&&locationState==="unknown"&&!plausibleDeferredWorksite(n,settings)){unknownDeferred++;deferredSummary.notEligible++;finishDeferred(n);continue;}
+        if(locationState==="unknown"&&!pointLocal&&(!plausibleDeferredWorksite(n,settings)||unknown>=25)){
+          unknownDeferred++;
+          // Fresh unknowns with actual nearby evidence are retained even when
+          // this run's cap is full. Nationwide uncertainty is not queued.
+          if(deferredEnabled){
+            const revision=latest&&!latest.ambiguous&&(!known?.revision_published_at||latest.published>Date.parse(known.revision_published_at))?latest:undefined;
+            const candidate=deferredSnapshot(n,revision?.due??eligibleDue,now,settings,revision);
+            if(candidate&&deferredEntries.length<DEFERRED_ADMISSION_LIMIT){deferredEntries.push(candidate);}
+            else if(candidate){deferredSummary.overflow++;}else deferredSummary.notEligible++;
+          }
+          continue;
+        }
         const ref=n.reference?.trim().slice(0,200) || null;
         if(ref&&n.buyer){
           const cross=await db.from("tender_cases").select("id").eq("workspace_id",workspaceId).eq("reference",ref)
             .eq("buyer",n.buyer.trim().slice(0,250)).limit(1);
           if(cross.error) throw cross.error;
-          if(cross.data?.length){duplicate++;continue;}
+          if(cross.data?.length){duplicate++;finishDeferred(n);continue;}
         }
         const officialValue=noticeValuePatch(n,now);
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
@@ -242,15 +297,23 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
           latitude:!hasMulti&&complete?latitude:null,longitude:!hasMulti&&complete?longitude:null,location_accuracy_km:hasMulti?null:accuracy,distance_km:hasMulti?null:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),
           status:"new",...reviewPatch(hasMulti?{...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined}:n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
-        if(insert.error?.code==="23505"){duplicate++;continue;}
+        if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
+          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
         if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        created++; if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
+        created++;finishDeferred(n,true); if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
+    }
+    if(deferredEnabled){
+      try{
+        const saved=await db.rpc("store_tender_deferred_discovery",{p_workspace_id:workspaceId,p_now:now.toISOString(),p_entries:deferredEntries,p_done:deferredDone});
+        if(saved.error||!saved.data)throw saved.error??new Error("Nie zapisano kolejki.");
+        const result=saved.data as {queued:number;admitted:number;overflow:number;exhausted:number};
+        deferredSummary.queued=result.queued;deferredSummary.admitted=result.admitted;deferredSummary.overflow+=result.overflow;deferredSummary.exhausted=result.exhausted;
+      }catch{deferredSummary.failed++;}
     }
     // Resolve older, previously unlocated records from this same workspace;
     // new record review fields prevent immediately repeating the feed's lookup.
@@ -259,9 +322,9 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
       catch{locationReview={...EMPTY_LOCATION_REVIEW,failed:1};}
     }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
-    status=successfulSources===0?"error":failed||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
+    status=successfulSources===0?"error":failed||deferredSummary.failed||deferredSummary.overflow||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,valueUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={created,updated,valueUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
