@@ -11,6 +11,11 @@ const lekno={type:"city","found objects":2,results:{
   "2":{city:"Łekno",simc:"0302451",voivodeship:"zachodniopomorskie",county:"koszaliński",commune:"Będzino",x:"16.0222559612386",y:"54.2189909884687",accuracy:"1"},
 }};
 describe("official locality geocoding",()=>{
+  it("uses bounded geocoder budget for plausible local evidence first",async()=>{
+    const rows=[{locality_query:"Pruszków"},{locality_query:"Warszawa"},{locality_query:"Łekno, powiat wągrowiecki"}];
+    const stub=vi.fn(async(input:URL)=>{expect(input.searchParams.get("address")).toBe("Łekno");return Response.json(lekno);});
+    expect(await enrichLocalities(rows,stub as unknown as typeof fetch,1,n=>n.locality_query.startsWith("Łekno")?100:10)).toMatchObject({attempted:1,matched:1,deferred:2});
+  });
   it("does not choose a nearest namesake or incomplete results",()=>{
     expect(parseUugLocality(lekno,parseLocalityQuery("Łekno")!)).toBeNull();
     expect(parseUugLocality({...lekno,"found objects":3},parseLocalityQuery("Łekno, powiat wągrowiecki")!)).toBeNull();

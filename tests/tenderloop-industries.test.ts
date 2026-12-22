@@ -66,11 +66,11 @@ describe("TenderLoop scan entrypoint", () => {
   function query(data: unknown = null) {
     const response = { data, error: null };
     const q = {
-      insert: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), in: vi.fn(), order: vi.fn(), limit: vi.fn(),
+      insert: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), in: vi.fn(), is:vi.fn(), order: vi.fn(), limit: vi.fn(),
       single: vi.fn().mockResolvedValue(response), maybeSingle: vi.fn().mockResolvedValue(response),
       returns: vi.fn().mockResolvedValue(response), then: vi.fn().mockImplementation(resolve => resolve(response)),
     };
-    for (const step of [q.insert, q.update, q.select, q.eq, q.in, q.order, q.limit]) step.mockReturnValue(q);
+    for (const step of [q.insert, q.update, q.select, q.eq, q.in, q.is, q.order, q.limit]) step.mockReturnValue(q);
     return q;
   }
 
@@ -84,7 +84,7 @@ describe("TenderLoop scan entrypoint", () => {
     expect(feeds.notices).toHaveLength(1);
     const run=async(radius:number,industries:typeof defaults.industries,expectedInsert:boolean)=>{
       const insert=query({id:"case"});
-      const calls=[query({id:"run"}),...(expectedInsert?[query([]),insert,query()]:[]),query()];
+      const calls=[query({id:"run"}),query([]),...(expectedInsert?[query([]),insert,query()]:[]),query()];
       createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
       const result=await runTenderScan({workspaceId:"workspace",now,mode:"manual",settings:{...defaults,industries,radius_km:radius},feeds});
       expect(calls).toHaveLength(0);
@@ -107,7 +107,7 @@ describe("TenderLoop scan entrypoint", () => {
     const updateCase = query({ id: tracked.id });
     const changeEvent = query();
     const apply: Array<ReturnType<typeof query>> = [
-      query({ id: "run" }), query([tracked]), current, addEvent, query([]), query(), updateCase, changeEvent, query(),
+      query({ id: "run" }), query([tracked]), query([]), current, addEvent, query([]), query(), updateCase, changeEvent, query(),
     ];
     const from = vi.fn().mockImplementation(() => {
       const expected = apply.shift();
@@ -143,5 +143,16 @@ describe("TenderLoop scan entrypoint", () => {
     expect(updateCase.update).toHaveBeenCalledWith(expect.objectContaining({ revision_key: "V2" }));
     expect(changeEvent.insert).toHaveBeenCalledWith(expect.objectContaining({ kind: "source_change", tender_id: tracked.id }));
     expect(apply).toHaveLength(0);
+  });
+  it("defers nationwide unknowns and repairs only the existing new candidate with verified coordinates",async()=>{
+    const existing={id:"case",external_id:"local",status:"new",latitude:null,longitude:null};
+    const update=query({id:"case"}),audit=query(),done=query();const calls=[query({id:"run"}),query([existing]),update,audit,done];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const n={source:"bzp",reference:"",buyer:"",title:"Budowa garażu",source_url:"https://example.test/tender"};
+    const result=await runTenderScan({workspaceId:"workspace",settings:defaults,mode:"repair",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:2}],notices:[{...n,external_id:"national",title:"Remont obiektu w Pruszkowie",locality_query:"Pruszków"},{...n,external_id:"local",work_location:"Oborniki",latitude:52.652469,longitude:16.841869,location_accuracy_km:2}]}});
+    expect(result).toMatchObject({status:"ok",summary:{geolocationUpdated:1,unknownDeferred:1,created:0}});
+    expect(update.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Oborniki",distance_km:expect.any(Number)}));
+    expect(update.eq).toHaveBeenCalledWith("workspace_id","workspace");expect(update.eq).toHaveBeenCalledWith("status","new");
+    expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"location_enriched"}));expect(calls).toHaveLength(0);
   });
 });

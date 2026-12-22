@@ -5,6 +5,7 @@
  * https://docs.ted.europa.eu/api/latest/search.html
  */
 import { enrichLocalities } from "./geocode";
+import { distanceKm } from "./policy";
 export type TenderFeedNotice = {
   source: string;
   external_id: string;
@@ -19,6 +20,8 @@ export type TenderFeedNotice = {
   location_accuracy_km?: number;
   location_registry?: string;
   locality_query?: string;
+  /** Buyer province may only prioritize review; never confirms worksite. */
+  region_hint?: string;
   offer_deadline?: string;
   published_at?: string;
   cpv?: string[];
@@ -28,7 +31,7 @@ export type TenderFeedNotice = {
 };
 type FeedStatus = { source: string; status: "ok" | "partial" | "error"; message?: string; count?: number };
 type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[]; geocoding?: Awaited<ReturnType<typeof enrichLocalities>> };
-type FeedOptions = { now?: Date; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean };
+type FeedOptions = { now?: Date; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number };
 type JsonRecord = Record<string, unknown>;
 type BzpType = "ContractNotice" | "NoticeUpdateNotice";
 const BZP = "https://ezamowienia.gov.pl/mo-board/api/v1/notice";
@@ -94,6 +97,54 @@ const PLACES = [
   ["Kalisz", 51.751331, 18.133981, ["kalisz", "kaliszu"]],
 ] as const;
 type Place = (typeof PLACES)[number];
+// Grammatical inflections are not coordinates. A candidate from this mapping
+// only becomes a pin after exact GUGiK UUG/TERYT matching (ambiguous names stay unknown).
+const BOUNDED_ALIAS:Record<string,string[]>={
+  "Łekno":["lekno","leknie"],"Jabłkowo":["jablkowo","jablkowie"],"Owińska":["owinska","owinskach"],
+  "Zielonka":["zielonka","zielonce"],"Potasze":["potasze","potaszach"],"Czerwonak":["czerwonak","czerwonaku"],
+  "Koziegłowy":["kozieglowy","kozieglowach"],"Piła":["pila","pile"],"Wysoka":["wysoka","wysokiej"],
+  "Nakło nad Notecią":["naklo nad notecia","nakle nad notecia"],"Żnin":["znin","zninie"],"Szubin":["szubin","szubinie"],
+  "Łabiszyn":["labiszyn","labiszynie"],"Mrocza":["mrocza","mroczy"],"Janowiec Wielkopolski":["janowiec wielkopolski","janowcu wielkopolskim"],
+  "Mogilno":["mogilno","mogilnie"],"Czarnków":["czarnkow","czarnkowie"],"Trzcianka":["trzcianka","trzciance"],
+  "Sępólno Krajeńskie":["sepolno krajenskie","sepolnie krajenskim"],"Chojnice":["chojnice","chojnicach"],
+  "Swarzędz":["swarzedz","swarzedzu"],"Murowana Goślina":["murowana goslina","murowanej goslinie"],
+  "Pruszków":["pruszkow","pruszkowie"],"Wrocław":["wroclaw","wroclawiu"],"Szczecin":["szczecin","szczecinie"],
+  "Łódź":["lodz","lodzi"],"Warszawa":["warszawa","warszawie"],"Kraków":["krakow","krakowie"],"Koszalin":["koszalin","koszalinie"],
+  "Bielsko-Biała":["bielsko-biala","bielsku-bialej"],"Legionowo":["legionowo","legionowie"],"Luboń":["lubon","luboniu"],
+  "Bydgoszcz":["bydgoszcz","bydgoszczy"],"Zielona Góra":["zielona gora","zielonej gorze"],"Leszno":["leszno","lesznie"],
+  "Słupsk":["slupsk","slupsku"],"Kęty":["kety","ketach"],"Mońki":["monki","monkach"],"Golina":["golinie","golina"],
+  "Krosno Odrzańskie":["krosno odrzanskie","krosnie odrzanskim"],"Rzeczyca":["rzeczyca","rzeczycy"],"Suszec":["suszec","suszcu"],
+};
+// Wągrowiec region names are review-priority hints only. Geographic confirmation
+// always uses the source worksite and registry coordinates, never the buyer's HQ.
+const LOCAL_HINTS=new Set(["Łekno","Jabłkowo","Owińska","Zielonka","Potasze","Czerwonak","Koziegłowy","Piła","Wysoka","Nakło nad Notecią","Żnin","Szubin","Łabiszyn","Mrocza","Janowiec Wielkopolski","Mogilno","Czarnków","Trzcianka","Sępólno Krajeńskie","Chojnice","Swarzędz","Murowana Goślina"].map(fold));
+export type SearchCenter={center_lat:number;center_lon:number;radius_km:number};
+export function localityPriority(notice:TenderFeedNotice,centers:readonly SearchCenter[]):number {
+  const name=fold((notice.locality_query??notice.work_location??"").split(",")[0]);
+  const place=PLACES.find(entry=>entry[3].some(alias=>alias===name));
+  if(place&&centers.some(c=>distanceKm(c.center_lat,c.center_lon,place[1],place[2])<=Number(c.radius_km)+20))return 100;
+  const nearby=centers.some(c=>distanceKm(c.center_lat,c.center_lon,52.808,17.199)<=Number(c.radius_km)+110);
+  if(nearby&&LOCAL_HINTS.has(name))return 90;
+  if(nearby&&["PL30","PL04"].includes(notice.region_hint??"")&&notice.locality_query)return 55;
+  return notice.locality_query?10:0;
+}
+function namedScopeLocation(scope:string):string[] {
+  const normalized=fold(scope);
+  if(!TECH_TITLE.test(normalized))return [];
+  const output=new Set<string>();let unresolvedMultiple=false;
+  const choices=[...PLACES.map(p=>[p[0],p[3]] as const),...Object.entries(BOUNDED_ALIAS)];
+  for(const [name,aliases] of choices)for(const alias of aliases){
+    const escaped=alias.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const match=new RegExp(`\\b(?:w|we|w miejscowosci|na terenie miasta|na terenie miejscowosci) ${escaped}\\b`).exec(normalized);
+    if(!match)continue;
+    const before=normalized.slice(Math.max(0,match.index-45),match.index),after=normalized.slice(match.index+match[0].length);
+    if(/\b(?:dla|na rzecz|na potrzeby|siedziba zamawiajacego)\b/.test(before))continue;
+    if(/^\s*(?:,\s*)?(?:i|oraz|lub|i okolicach)\b/.test(after))unresolvedMultiple=true;
+    output.add(name);
+  }
+  if(unresolvedMultiple&&output.size===1)return [];
+  return [...output];
+}
 
 function location(title: string, explicitPlaces: string[] = []): Partial<TenderFeedNotice> {
   const names = new Map(explicitPlaces.map((p) => [fold(p), p]));
@@ -123,13 +174,16 @@ function location(title: string, explicitPlaces: string[] = []): Partial<TenderF
       const county=/\bpowiat(?:u|ie)? wagrowieck(?:i|im|iego)\b/.test(scope);
       return {work_location:"Łekno",locality_query:county?"Łekno, powiat wągrowiecki":"Łekno"};
     }
+    const candidates=namedScopeLocation(title);
+    if(candidates.length===1)return {work_location:candidates[0],locality_query:candidates[0]};
+    if(candidates.length>1)return {work_location:candidates.join(", ")};
     return {};
   }
   const [work_location, latitude, longitude] = place;
   const scope = fold(title);
   if (["Skoki", "Rogoźno", "Budzyń", "Oborniki"].includes(work_location) &&
       !/\b(?:wielkopolsk\w*|powiat(?:u|ie)? (?:wagrowieck\w*|obornick\w*|chodziesk\w*))\b/.test(scope)) {
-    return { work_location, ...(explicit.length===1&&{locality_query:work_location}) };
+    return { work_location, locality_query:work_location };
   }
   // The consumer applies the workspace radius to this representative locality pin.
   return { work_location, latitude, longitude, location_accuracy_km: 2 };
@@ -176,7 +230,11 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   // Prefer an explicitly labelled performance field even when unknown.
   const explicit = [...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia)\s*:\s*([^;.]{2,100})(?=[;.]|$)/gi)]
     .map((match) => match[1].trim());
-  const geo = location(title, explicit);
+  // Only the procurement scope (not the preceding buyer/address section) may
+  // provide missing worksite evidence. Keep conflicting/multi-site names unpinned.
+  const description=/4\.2\.2\.\)?\s*Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/i.exec(text)?.[1]??"";
+  const titleLocation=location(title,explicit);
+  const geo=titleLocation.work_location?titleLocation:location(description,namedScopeLocation(description));
   const reference = OCID.test(tenderId) ? tenderId : (prior?.[1] ?? external_id.slice(0, -3));
   const changedDeadline = /Termin składania ofert\s+Przed zmianą:\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+Po zmianie:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/i.exec(text);
   const prior_external_id = prior && (prior[2] || prior[3])
@@ -195,6 +253,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
     published_at,
     offer_deadline: (changedDeadline && warsawTime(changedDeadline[1], changedDeadline[2])) || safeISO(raw.submittingOffersDate),
     cpv,
+    ...(/^(?:PL)?\d{2}$/.test(str(raw.organizationProvince))&&{region_hint:str(raw.organizationProvince).replace(/^([0-9]{2})$/,"PL$1")}),
     ...geo,
   };
 }
@@ -388,6 +447,6 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     };
   }));
   const notices=reads.flatMap((result)=>result.rows);
-  const geocoding=options.geocodeFetchImpl||!options.fetchImpl?await enrichLocalities(options.geocodeRelevant?notices.filter(options.geocodeRelevant):notices,options.geocodeFetchImpl??fetch):undefined;
+  const geocoding=options.geocodeFetchImpl||!options.fetchImpl?await enrichLocalities(options.geocodeRelevant?notices.filter(options.geocodeRelevant):notices,options.geocodeFetchImpl??fetch,20,options.geocodePriority):undefined;
   return { notices, sources: reads.map((result) => result.status), ...(geocoding&&{geocoding}) };
 }

@@ -1,8 +1,8 @@
 import "server-only";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
-import { defaults, distanceKm, externalLink, warsawSlot } from "./policy";
+import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
-import { fetchTenderFeeds } from "./scanner";
+import { fetchTenderFeeds,localityPriority } from "./scanner";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
@@ -18,22 +18,16 @@ function asDate(value: string | undefined) {
 export function isTenderRelevant(notice: Pick<Notice,"title"|"cpv">, keywords: readonly string[], industries?: readonly string[]) {
   return matchesTenderIndustry(notice, industries, keywords);
 }
-export function tenderScanDistance(distance: number | null, radius: number, accuracy: number | null){
-  if(distance===null)return "unknown";
-  const margin=accuracy??0;
-  if(distance>radius+margin)return "outside";
-  if(margin>0&&distance+margin>=radius)return "borderline";
-  return "inside";
-}
+export { tenderScanDistance } from "./policy";
 async function event(db: Database, workspaceId: string, tenderId: string, kind: string, detail: object) {
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
-  const runKey = mode === "daily" ? `daily:${warsawSlot(now).date}` : `manual:${Math.floor(now.valueOf()/120000)}`;
+  const runKey = mode === "manual" ? `manual:${Math.floor(now.valueOf()/120000)}` : `${mode}:${warsawSlot(now).date}`;
   const claim = await db.from("tender_scan_runs").insert({workspace_id: workspaceId, run_key:runKey,status:"running"}).select("id").single();
   if (claim.error?.code === "23505") {
     const current=await db.from("tender_scan_runs").select("id,status,summary,created_at").eq("workspace_id",workspaceId).eq("run_key",runKey).maybeSingle();
@@ -42,12 +36,12 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   }
   if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
   const runId = claim.data.id as string;
-  let created=0, updated=0, unknown=0, borderline=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
+  let created=0, updated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   let geocoding:Feeds["geocoding"];
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries)}));
+    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,sources:settings.sources,geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     const validLink=(u?:string)=>u?externalLink(u):null;
     const sorted = [...feeds.notices].sort((a,b)=>Number(Boolean(a.is_update))-Number(Boolean(b.is_update)) ||
@@ -72,6 +66,13 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           }
         }
       }
+    }
+    // Existing unlocated NEW cases can be promoted when a later official feed
+    // resolves their worksite. Query only exact source IDs with coordinates.
+    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string}>();
+    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&n.latitude!==undefined&&n.longitude!==undefined).map(n=>n.source))]){
+      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&n.latitude!==undefined&&n.longitude!==undefined).map(n=>n.external_id.trim().slice(0,200)))];
+      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,latitude,longitude").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
     }
     const seen=new Set<string>();
     for(const n of sorted) {
@@ -124,9 +125,21 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const accuracy = complete && typeof n.location_accuracy_km==="number" &&
           Number.isFinite(n.location_accuracy_km) && n.location_accuracy_km>=0 ? n.location_accuracy_km : null;
         const locationState=tenderScanDistance(range,settings.radius_km,accuracy);
-        if(locationState==="outside"){outside++;continue;}
-        if(locationState==="unknown"&&unknown>=25){unknownDeferred++;continue;}
         const acceptedDistance=locationState==="inside"?range:null;
+        const old=existingGeo.get(`${source}:${ext}`);
+        if(old){
+          if(old.status==="new"&&old.latitude===null&&old.longitude===null&&complete&&accuracy!==null){
+            const change=await db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude,longitude,location_accuracy_km:accuracy,distance_km:acceptedDistance}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").is("latitude",null).is("longitude",null).select("id").maybeSingle();
+            if(change.error)throw change.error;
+            if(change.data){await event(db,workspaceId,old.id,"location_enriched",{source_url:sourceUrl,location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null});geolocationUpdated++;}
+          }
+          duplicate++;continue;
+        }
+        if(locationState==="outside"){outside++;continue;}
+        // Do not turn a nationwide unresolved notice into a local opportunity.
+        // Only a candidate with a plausible locality hint can join review.
+        // The dashboard separates these from verified in-radius results.
+        if(locationState==="unknown"&&(!n.locality_query||localityPriority(n,[settings])<50||unknown>=25)){unknownDeferred++;continue;}
         const ref=n.reference?.trim().slice(0,200) || null;
         if(ref&&n.buyer){
           const cross=await db.from("tender_cases").select("id").eq("workspace_id",workspaceId).eq("reference",ref)
@@ -145,13 +158,13 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           location_state:locationState,location_accuracy_km:accuracy,location_registry:n.location_registry??null});
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++;
+        created++; if(locationState==="unknown")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
     }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, day:warsawSlot(now).date};
+  const summary={created,updated,geolocationUpdated,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,mode, day:warsawSlot(now).date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

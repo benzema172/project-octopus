@@ -87,7 +87,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222200000_tenderloop_market_comparison.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);
@@ -106,6 +106,11 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     }
     const created = await post("create", { tender: { title: "Syntetyczna sieć wodociągowa" } }, 201);
     tenderId = created.tender.id;
+    await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:false}},400);
+    const pin=await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},200);
+    expect(pin.tender).toMatchObject({status:"new",latitude:52.81,longitude:17.2});expect(Number(pin.tender.location_accuracy_km)).toBe(0);
+    const changed=await post("update",{patch:{work_location:"Zmieniona lokalizacja"}},200);
+    expect(changed.tender).toMatchObject({latitude:null,longitude:null,distance_km:null});
     await post("update", { patch: { status: "formal" } }, 200);
     await post("saveEstimate", { estimate: { rows: [] } }, 409);
     await post("update", { patch: { status: "detailed" } }, 200);

@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
-import { fetchTenderFeeds } from "./scanner";
+import { fetchTenderFeeds, localityPriority } from "./scanner";
 import { runTenderScan, isTenderRelevant, type ScanSettings } from "./run-scan";
 import { warsawSlot } from "./policy";
 import { operationalLog, requestIdFrom } from "../observability/server-logger";
@@ -11,16 +11,17 @@ const json=(value:unknown,status=200)=>NextResponse.json(value,{status,headers:{
 function equalSecret(a: string, b: string) {
   return Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 }
-function validScheduledSignature(authorization:string|null,secret:string,now:Date) {
+function validScheduledSignature(authorization:string|null,secret:string,now:Date,repairWorkspace?:string) {
   const match=authorization?.match(/^TenderLoop v1:(\d{10}):([a-f0-9]{64})$/);
   if(!match)return false;
   const issued=Number(match[1]);
   const elapsed=Math.floor(now.valueOf()/1000)-issued;
   if(elapsed< -30||elapsed>300||warsawSlot(new Date(issued*1000)).date!==warsawSlot(now).date)return false;
-  const expected=createHmac("sha256",secret).update(`tenderloop:daily:v1:${issued}`).digest("hex");
+  const message=repairWorkspace?`tenderloop:repair:v1:${repairWorkspace}:${issued}`:`tenderloop:daily:v1:${issued}`;
+  const expected=createHmac("sha256",secret).update(message).digest("hex");
   return equalSecret(expected,match[2]);
 }
-export async function tenderDailyCron(request: Request, secret: string | undefined, options: { signed?: boolean } = {}) {
+export async function tenderDailyCron(request: Request, secret: string | undefined, options: { signed?: boolean; repairWorkspace?: string } = {}) {
   const requestId=requestIdFrom(request);
   const started=performance.now();
   const route=new URL(request.url).pathname;
@@ -29,7 +30,7 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
   const authorization=request.headers.get("authorization");
   const now=new Date();
   const given=authorization?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
-  if(!secret || !(options.signed?validScheduledSignature(authorization,secret,now):given&&equalSecret(secret,given)))
+  if(!secret || !(options.signed?validScheduledSignature(authorization,secret,now,options.repairWorkspace):given&&equalSecret(secret,given)))
     { log("warn","tenderloop_cron.unauthorized",401,{configured:Boolean(secret)}); return json({error:"Brak uprawnień do automatyzacji."},401); }
   const slot=warsawSlot(now);
   // One UTC schedule for CEST and one for CET; the out-of-window invocation
@@ -37,17 +38,18 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
   if(!options.signed&&slot.hour!==20)return json({ok:true,skipped:"poza godziną 20:00 Europe/Warsaw",day:slot.date});
   try{
     const db=createServiceSupabaseClient();
-    const {data,error}=await db.from("tender_settings").select("*").eq("enabled",true).order("workspace_id").limit(51).returns<Array<ScanSettings & {workspace_id:string}>>();
+    const profiles=db.from("tender_settings").select("*").eq("enabled",true);
+    const {data,error}=await (options.repairWorkspace?profiles.eq("workspace_id",options.repairWorkspace):profiles).order("workspace_id").limit(51).returns<Array<ScanSettings & {workspace_id:string}>>();
     if(error)throw error;
     if(!data?.length){log("info","tenderloop_cron.no_profiles",200);return json({ok:true,workspaces:0});}
     // Public feed results can be fetched once, then filtered per workspace.
     let all: ReturnType<typeof fetchTenderFeeds> | undefined;
-    const loadShared=()=>all??=fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries))});
+    const loadShared=()=>all??=fetchTenderFeeds({now,sources:[...new Set(data.flatMap(s=>s.sources))],geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,data.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
     const results=[];
     for(const settings of data.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
-        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:"daily",now,
+        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:options.repairWorkspace?"repair":"daily",now,
           loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});
       }catch{results.push({workspaceId:settings.workspace_id,status:"error"});}
