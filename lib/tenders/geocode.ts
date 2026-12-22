@@ -15,7 +15,7 @@ const namePattern = /^[\p{L}][\p{L} -]{1,79}$/u;
 type Qualifier = { field: "county" | "commune" | "voivodeship"; value: string };
 export function parseLocalityQuery(value:string) {
   const [name,...parts]=value.split(",").map(x=>x.trim());
-  if(!namePattern.test(name)||/\b(?:i|oraz|lub|okolice|teren|miejscowosc)\b/.test(fold(name)))return null;
+  if(!namePattern.test(name)||/\b(?:i|oraz|lub|okolice|teren|miejscowosc)\b/.test(fold(name))||/^(?:ul|ulica|al|aleja|pl|plac|os|osiedle|dz|dzialka|gm|woj|nr|adres|obreb|obiekt|m)$/u.test(fold(name)))return null;
   const qualifiers:Qualifier[]=[];
   for(const part of parts){
     const match=/^(powiat|gmina|woj(?:ewództwo)?\.?)\s+(.+)$/iu.exec(part);
@@ -56,11 +56,28 @@ const exactOne=(v:unknown)=>v===1||v==="1";
 export function parseUugAddress(response:unknown,query:AddressQuery){
  if(!validAddressQuery(query))return null;
  const root=object(response),entries=object(root?.results);
- if(!root||root.type!=="address"||!entries||!exactOne(root["only exact numbers"])||!exactOne(root["returned objects"])||!Number.isInteger(root["found objects"])||Number(root["found objects"])<1||Object.keys(entries).length!==1)return null;
- const row=object(Object.values(entries)[0]);if(!row)return null;
- const actualStreet=addressFold(text(row.street)),requestedStreet=addressFold(query.street);
- const exactStreet=actualStreet===requestedStreet||(requestedStreet.length>=5&&actualStreet.endsWith(" "+requestedStreet));
- if(addressFold(text(row.city))!==addressFold(query.city)||text(row.number).toUpperCase()!==query.number.toUpperCase()||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactStreet||!query.simcs.includes(text(row.simc)))return null;
+ const returned=Number(root?.["returned objects"]),found=Number(root?.["found objects"]),max=Number(root?.["max results limit"]??15);
+ if(!root||root.type!=="address"||!entries||!exactOne(root["only exact numbers"])||!Number.isInteger(returned)||returned<1||returned>15||!Number.isInteger(found)||found<returned||!Number.isInteger(max)||max<returned||found>max||Object.keys(entries).length!==returned)return null;
+ const rows=Object.values(entries).map(object);if(rows.some(r=>!r))return null;
+ const requestedStreet=addressFold(query.street),requestedCity=addressFold(query.city);
+ const matchesCityNumber=(r:Record<string,unknown>)=>addressFold(text(r.city))===requestedCity&&text(r.number).toUpperCase()===query.number.toUpperCase();
+ let row:Record<string,unknown>|null;
+ if(returned===1){
+   row=rows[0]??null;if(!row)return null;
+   const actualStreet=addressFold(text(row.street));
+   const exactStreet=actualStreet===requestedStreet||(requestedStreet.length>=5&&actualStreet.endsWith(" "+requestedStreet));
+   if(!matchesCityNumber(row)||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactStreet)return null;
+ }else{
+   // In a complete returned batch the same numeric address on a fuzzy
+   // street may coexist with a fully accurate row (e.g. Gniezno Chrobrego
+   // versus Śmiałego). Count exact city/street/number matches nationwide
+   // BEFORE filtering SIMC: two genuine namesakes are not a single address.
+   const exactRows=rows.filter((r):r is Record<string,unknown>=>!!r&&matchesCityNumber(r)&&addressFold(text(r.street))===requestedStreet);
+   if(exactRows.length!==1)return null;
+   row=exactRows[0];
+   if(!exactOne(row.accuracy)||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactOne(row.street_accuracy))return null;
+ }
+ if(!query.simcs.includes(text(row.simc)))return null;
  if(typeof row.street_accuracy!=="string"&&typeof row.street_accuracy!=="number")return null;
  const streetAccuracy=Number(row.street_accuracy);if(!Number.isFinite(streetAccuracy)||streetAccuracy<=0||streetAccuracy>1)return null;
  const longitude=Number(text(row.x)),latitude=Number(text(row.y));

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
 import workspaceStyles from "./TenderWorkspace.module.css";
-import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, deadlineAgenda, compareOfferDeadline, canEstimate, type WorkspaceView, type TenderDetailView, type TenderDeadline } from "./tender-workspace-view";
+import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
 import TenderRadiusMap from "./TenderRadiusMap";
 import TenderMarketComparison from "./TenderMarketComparison";
@@ -15,7 +15,9 @@ import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
 import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
-import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesPhase, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, type WorksiteFields} from "./tender-loop-view";
+import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, type WorksiteFields} from "./tender-loop-view";
+import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
+import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,type AgendaFilters,type AgendaKind,type AgendaPeriod,type AgendaRow,type AgendaCounts,type AgendaPage} from "./tender-agenda-view";
 type Tender = {
   id: string; title: string; reference?: string | null; buyer?: string | null; work_location?: string | null;
   latitude?: number | null; longitude?: number | null; distance_km?: number | null; location_accuracy_km?: number | null; source?: string | null;
@@ -27,7 +29,11 @@ type Settings = { enabled: boolean; radius_km: number; center_lat: number | null
 type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
 type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
 type Revision = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version?: number | string | null; created_at?: string | null };
-type Index = { tenders: Tender[]; settings?: Partial<Settings> | null; runs?: Run[] };
+type Index = { tenders: Tender[]; settings?: Partial<Settings> | null; runs?: Run[]; counts:IndexCounts; index:IndexPage };
+type ReadResult={key:string;workspaceId:string;data:Index};
+type AgendaResult={deadlines:AgendaRow[];counts:AgendaCounts;agenda:AgendaPage;settings?:Partial<Settings>|null};
+type AgendaRead={key:string;workspaceId:string;data:AgendaResult};
+function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useState(value);useEffect(()=>{const timer=window.setTimeout(()=>setStable(value),delay);return ()=>window.clearTimeout(timer);},[value,delay]);return stable;}
 type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
 type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
 const FORMAL_FIELDS = { scope: "Zakres i części", qualifications: "Kwalifikacje i referencje", documents: "Dokumenty i tryb złożenia", deadline: "Terminy i zmiany", site_visit: "Wizja lokalna", wadium: "Wadium i zabezpieczenia" };
@@ -517,14 +523,8 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     </div>
   </article>)}</div>;
 }
-function CaseRows({tenders,...props}:React.ComponentProps<typeof TenderCards>) {
-  const [page,setPage]=useState(1);
-  const pageSize=18, pages=Math.max(1,Math.ceil(tenders.length/pageSize));
-  const current=Math.min(page,pages), start=(current-1)*pageSize;
-  return <>
-    <TenderCards {...props} tenders={tenders.slice(start,start+pageSize)}/>
-    {pages>1&&<div className={workspaceStyles.pagination}><span>{start+1}–{Math.min(start+pageSize,tenders.length)} z {tenders.length} postępowań</span><div className={styles.actions}><button type="button" className={styles.button} disabled={current===1} onClick={()=>setPage(value=>Math.max(1,Math.min(value,pages)-1))}>← Poprzednia</button><span>Strona {current} z {pages}</span><button type="button" className={styles.button} disabled={current===pages} onClick={()=>setPage(value=>Math.min(pages,value+1))}>Następna →</button></div></div>}
-  </>;
+function ServerPageControls({count,total,page,hasNext,pending,onPrevious,onNext,onFirst,unit="dopasowanych postępowań"}:{count:number;total:number;page:number;hasNext:boolean;pending:boolean;onPrevious:()=>void;onNext:()=>void;onFirst:()=>void;unit?:string}){
+  return <div className={workspaceStyles.pagination}><span>Strona {page} · {count} z {total} {unit}</span><div className={styles.actions}><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onFirst}>Pierwsza</button><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onPrevious}>← Poprzednia</button><button type="button" className={styles.primary} disabled={pending||!hasNext} onClick={onNext}>Następna →</button></div></div>;
 }
 function PhaseSelect({value,onChange}:{value:string;onChange:(value:string)=>void}) {
   return <Field label="Udział / etap"><select value={value} onChange={event=>onChange(event.target.value)}>
@@ -532,40 +532,41 @@ function PhaseSelect({value,onChange}:{value:string;onChange:(value:string)=>voi
     {Object.entries(PHASES).map(([key,label])=><option key={key} value={key}>{label}</option>)}
   </select></Field>;
 }
-function DeadlineRows({rows,onSelect,now}:{rows:TenderDeadline[];onSelect:(id:string)=>void;now:number}) {
-  return <div className={workspaceStyles.deadlineList}>{rows.map(item=><article className={workspaceStyles.deadlineRow} key={item.tenderId+":"+item.kind}>
-    <time dateTime={item.at}>{displayDate(item.at)}<small>{DEADLINE_LABELS[item.kind]}</small></time>
-    <div><b>{item.title}</b><small>{PHASES[item.status]}</small></div>
-    <div><span className={styles.deadline} data-state={deadlineInfo(item.at,now).state}>{deadlineInfo(item.at,now).label}</span></div>
-    <button type="button" className={styles.button} onClick={()=>onSelect(item.tenderId)}>Otwórz kartę</button>
-  </article>)}</div>;
+function DeadlineSelect({value,onChange,counts}:{value:DeadlineFilter;onChange:(value:DeadlineFilter)=>void;counts?:IndexCounts["deadlineCounts"]}){
+ return <Field label="Termin ofert"><select value={value} onChange={event=>onChange(event.target.value as DeadlineFilter)}>{Object.entries(DEADLINE_FILTERS).map(([key,label])=><option key={key} value={key}>{label}{counts&&key!=="all"?` (${counts[key as DeadlineFilter]??0})`:""}</option>)}</select></Field>;
 }
-function Deadlines({tenders,onSelect,now}:{tenders:Tender[];onSelect:(id:string)=>void;now:number}) {
-  const [includeClosed,setIncludeClosed]=useState(false);
-  const agenda=deadlineAgenda(tenders,now,includeClosed);
-  return <div className={styles.stack}>
-    <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Terminy z zapisanych postępowań</h2><p>Czas polski · najbliższe terminy ofert, pytań i wizji lokalnych.</p></div><label className={styles.check}><input type="checkbox" checked={includeClosed} onChange={event=>setIncludeClosed(event.target.checked)}/> Pokaż również odrzucone i zarchiwizowane</label></div>
-      <div className={styles.summary}><div data-summary="Analiza formalna"><small>Najbliższe 7 dni</small><strong>{agenda.upcoming.length}</strong></div><div><small>Późniejsze</small><strong>{agenda.later.length}</strong></div><div><small>Po terminie</small><strong>{agenda.past.length}</strong></div><div><small>Brak terminu ofert</small><strong>{agenda.undated.length}</strong></div></div>
-      <p className={styles.muted}>Zapisane godziny mają charakter informacyjny. Sprawdź najnowsze dokumenty źródłowe przed złożeniem oferty.</p>
-    </section>
-    <section className={`${styles.panel} ${workspaceStyles.deadlineGroup}`}><h3>Najbliższe 7 dni ({agenda.upcoming.length})</h3>{agenda.upcoming.length?<DeadlineRows rows={agenda.upcoming} onSelect={onSelect} now={now}/>:<p className={styles.muted}>Nie znaleziono zapisanych terminów w najbliższym tygodniu.</p>}</section>
-    <section className={`${styles.panel} ${workspaceStyles.deadlineGroup}`}><h3>Późniejsze terminy ({agenda.later.length})</h3>{agenda.later.length?<DeadlineRows rows={agenda.later} onSelect={onSelect} now={now}/>:<p className={styles.muted}>Brak późniejszych terminów.</p>}</section>
-    <details className={styles.panel}><summary>Terminy, które minęły ({agenda.past.length})</summary>{agenda.past.length?<DeadlineRows rows={agenda.past} onSelect={onSelect} now={now}/>:<p className={styles.muted}>Brak zapisanych terminów po dacie.</p>}</details>
-    <details className={styles.panel}><summary>Brak ustalonego terminu ofert ({agenda.undated.length})</summary><div className={workspaceStyles.deadlineList}>{agenda.undated.map(tender=><article className={styles.listItem} key={tender.id}><div className={styles.toolbar}><div><b>{tender.title}</b><p className={styles.muted}>{PHASES[tender.status]}</p></div><button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Sprawdź termin</button></div></article>)}{!agenda.undated.length&&<p className={styles.muted}>Wszystkie widoczne postępowania mają zapisany termin ofert.</p>}</div></details>
-  </div>;
+function AgendaRows({rows,onSelect,reference}:{rows:AgendaRow[];onSelect:(id:string)=>void;reference:number}){
+ return <div className={styles.agendaGroups}>{agendaGroups(rows).map(group=><section className={styles.agendaGroup} key={group.key} aria-label={group.label}>
+    <h3>{group.label}</h3>
+    <div className={workspaceStyles.deadlineList}>{group.rows.map(item=><article className={workspaceStyles.deadlineRow} key={agendaRowKey(item)}>
+      <time dateTime={item.at}>{new Date(item.at).toLocaleTimeString("pl-PL",{timeZone:TZ,hour:"2-digit",minute:"2-digit"})}<small>{DEADLINE_LABELS[item.kind]}</small></time>
+      <div><b>{item.title}</b><div className={styles.agendaBadges}><span className={styles.chip} data-phase={item.status}>{PHASES[item.status]??item.status}</span><span className={styles.agendaRange} data-location={item.location_bucket}>{LOCATION_LABELS[item.location_bucket]??"Lokalizacja nieustalona"}</span></div></div>
+      <div><span className={styles.deadline} data-state={deadlineInfo(item.at,reference).state}>{deadlineInfo(item.at,reference).label}</span></div>
+      <button type="button" className={styles.button} onClick={()=>onSelect(item.tenderId)}>Otwórz kartę</button>
+    </article>)}</div>
+  </section>)}</div>;
 }
 
 export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: { workspaceId: string; canWrite: boolean; canApprove: boolean; canSettings: boolean }) {
-  const [index, setIndex] = useState<Index | null>(null);
+  const [indexResult,setIndexResult]=useState<ReadResult|null>(null);
+  const [mapResult,setMapResult]=useState<ReadResult|null>(null);
+  const [metadata,setMetadata]=useState<{workspaceId:string;settings?:Partial<Settings>|null;runs:Run[]}|null>(null);
+  const [paging,setPaging]=useState<PageCursor|null>(null);
+  const [indexError,setIndexError]=useState<{key:string;message:string}|null>(null);
+  const [mapError,setMapError]=useState<{key:string;message:string}|null>(null);
+  const [agendaResult,setAgendaResult]=useState<AgendaRead|null>(null);
+  const [agendaError,setAgendaError]=useState<{key:string;message:string}|null>(null);
+  const [agendaPaging,setAgendaPaging]=useState<PageCursor|null>(null);
+  const [agendaPeriod,setAgendaPeriod]=useState<AgendaPeriod>("upcoming");
+  const [agendaDays,setAgendaDays]=useState(30);
+  const [agendaKind,setAgendaKind]=useState<AgendaKind>("all");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [selected, setSelected] = useState("");
   const [view,setView]=useState<WorkspaceView>("overview");
   const [returnView,setReturnView]=useState<Exclude<WorkspaceView,"detail">>("overview");
   const [filter, setFilter] = useState("active");
-  const [locationFilter, setLocationFilter] = useState<LocationFilter>("all");
-  const [mapPhase,setMapPhase]=useState("active");
-  const [mapLocation,setMapLocation]=useState<LocationFilter>("inside");
-  const [mapSyncLocation,setMapSyncLocation]=useState(false);
+  const [locationFilter, setLocationFilter] = useState<LocationFilter>("local");
+  const [deadlineFilter,setDeadlineFilter]=useState<DeadlineFilter>("open");
   const [previewRadius,setPreviewRadius]=useState<number|null>(null);
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -588,17 +589,66 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
     if (!data || typeof data !== "object") throw new Error("Serwer nie zwrócił danych przetargów.");
     return data as T;
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    api<Index>(base, { signal: controller.signal }).then(setIndex).catch((err) => {
-      if (!controller.signal.aborted) setError(err.message);
-    });
-    return () => controller.abort();
-  }, [api, base, reload]);
+  const stablePhrase=useDebounced(phrase,250),stableRadius=useDebounced(previewRadius,250);
+  const agendaView=view==="deadlines"||(view==="detail"&&returnView==="deadlines");
+  const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius};
+  const pageSize=30;
+  const criteria=buildReadQuery("index",filters,pageSize);
+  const pagingKey=`${workspaceId}:${reload}:${criteria}`;
+  const pageState=readCursor(paging,pagingKey,now);
+  const indexQuery=buildReadQuery("index",filters,pageSize,pageState.cursor);
+  const indexKey=`${workspaceId}:${reload}:${indexQuery}`;
+  const mapQuery=buildReadQuery("map",filters,250);
+  const mapKey=`${workspaceId}:${reload}:${mapQuery}`;
+  const rawPending=stableRadius!==previewRadius||stablePhrase!==phrase;
+  const agendaFilters:AgendaFilters={phase:filter,location:locationFilter,q:stablePhrase,radius:stableRadius,period:agendaPeriod,days:agendaDays,kind:agendaKind};
+  const agendaPagingKey=`${workspaceId}:${reload}:${buildAgendaQuery(agendaFilters)}`;
+  const agendaPageState=readCursor(agendaPaging,agendaPagingKey,now);
+  const agendaQuery=buildAgendaQuery(agendaFilters,30,agendaPageState.cursor);
+  const agendaKey=`${workspaceId}:${reload}:${agendaQuery}`;
+  const agendaData=agendaResult?.workspaceId===workspaceId?agendaResult.data:null;
+  const agendaReady=agendaResult?.key===agendaKey&&!rawPending;
+  const index=indexResult?.workspaceId===workspaceId?indexResult.data:null;
+  const mapData=mapResult?.workspaceId===workspaceId?mapResult.data:null;
+  const indexReady=indexResult?.key===indexKey&&!rawPending;
+  const mapReady=mapResult?.key===mapKey&&!rawPending;
+  const activeMetadata=metadata?.workspaceId===workspaceId?metadata:null;
+  useEffect(()=>{
+    // Debounce search/radius and cancel superseded reads before another one starts.
+    if(rawPending||agendaView)return;
+    const controller=new AbortController();
+    api<Index>(`${base}&${indexQuery}`,{signal:controller.signal}).then(data=>{
+      if(controller.signal.aborted)return;
+      assertPaginated(data,"index");
+      setIndexResult({workspaceId,key:indexKey,data});
+      setIndexError(null);
+      setMetadata(previous=>({workspaceId,settings:data.settings??(previous?.workspaceId===workspaceId?previous.settings:null),runs:data.runs??(previous?.workspaceId===workspaceId?previous.runs:[])}));
+    }).catch(err=>{if(!controller.signal.aborted)setIndexError({key:indexKey,message:err instanceof Error?err.message:"Nie udało się odczytać indeksu."});});
+    return()=>controller.abort();
+  },[api,base,indexQuery,indexKey,workspaceId,rawPending,agendaView]);
+  useEffect(()=>{
+    if(view!=="overview"||rawPending)return;
+    const controller=new AbortController();
+    api<Index>(`${base}&${mapQuery}`,{signal:controller.signal}).then(data=>{
+      if(controller.signal.aborted)return;
+      assertPaginated(data,"map");setMapResult({workspaceId,key:mapKey,data});setMapError(null);
+    }).catch(err=>{if(!controller.signal.aborted)setMapError({key:mapKey,message:err instanceof Error?err.message:"Nie udało się odczytać mapy."});});
+    return()=>controller.abort();
+  },[api,base,mapQuery,mapKey,workspaceId,view,rawPending]);
+  useEffect(()=>{
+    if(view!=="deadlines"||rawPending)return;
+    const controller=new AbortController();
+    api<AgendaResult>(`${base}&${agendaQuery}`,{signal:controller.signal}).then(data=>{
+      if(controller.signal.aborted)return;
+      assertAgenda(data);setAgendaResult({workspaceId,key:agendaKey,data});setAgendaError(null);
+      setMetadata(previous=>({workspaceId,settings:data.settings??(previous?.workspaceId===workspaceId?previous.settings:null),runs:previous?.workspaceId===workspaceId?previous.runs:[]}));
+    }).catch(err=>{if(!controller.signal.aborted)setAgendaError({key:agendaKey,message:err instanceof Error?err.message:"Nie udało się odczytać terminarza."});});
+    return()=>controller.abort();
+  },[api,base,agendaQuery,agendaKey,workspaceId,rawPending,view]);
   useEffect(() => {
     if (!selected||view!=="detail") return;
     const controller = new AbortController();
-    api<Detail>(`${base}&tenderId=${encodeURIComponent(selected)}`, { signal: controller.signal }).then(setDetail).catch((err) => {
+    api<Detail>(`${base}&tenderId=${encodeURIComponent(selected)}`, { signal: controller.signal }).then(data=>{if(!controller.signal.aborted)setDetail(data);}).catch((err) => {
       if (!controller.signal.aborted) setError(err.message);
     });
     return () => controller.abort();
@@ -616,7 +666,8 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspaceId, action, ...extra }),
       });
       if (action === "create" && result.tender?.id) selectTender(result.tender.id);
-      if(action==="settings"&&result.settings){const nextSettings=result.settings;setIndex(current=>current?{...current,settings:{...current.settings,...nextSettings}}:current);setPreviewRadius(null);}
+      if(action==="settings"&&result.settings){const nextSettings=result.settings;setMetadata(current=>current?.workspaceId===workspaceId?{...current,settings:{...current.settings,...nextSettings}}:current);setPreviewRadius(null);}
+      setPaging(null);setAgendaPaging(null);
       setReload((count) => count + 1);
       setNotice(result.scan?.message ?? result.message ?? message);
       return true;
@@ -625,84 +676,137 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
       return false;
     } finally { setBusy(false); }
   };
-  const profile: Settings = { ...DEFAULTS, ...(index?.settings ?? {}), keywords: index?.settings?.keywords ?? [], sources: index?.settings?.sources ?? DEFAULTS.sources, industries:index?.settings?.industries??DEFAULTS.industries };
+  const profile: Settings={...DEFAULTS,...(activeMetadata?.settings??{}),keywords:activeMetadata?.settings?.keywords??[],sources:activeMetadata?.settings?.sources??DEFAULTS.sources,industries:activeMetadata?.settings?.industries??DEFAULTS.industries};
   const effectiveProfile={...profile,radius_km:previewRadius??Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(Number(profile.radius_km))))};
   const radiusChanged=effectiveProfile.radius_km!==Number(profile.radius_km);
-  const tenderRows=index?.tenders??[];
-  const filtered = useMemo(() => (index?.tenders ?? []).filter(tender=>matchesPhase(tender.status,filter)&&(!phrase.trim()||[tender.title,tender.reference,tender.buyer,tender.work_location,...(tender.worksite_set?.points??[]).map(site=>site.label),...(tender.worksite_set?.unresolved??[])].join(" ").toLocaleLowerCase("pl-PL").includes(phrase.trim().toLocaleLowerCase("pl-PL")))),[index,filter,phrase]);
-  const mapTenders=tenderRows.filter(tender=>matchesPhase(tender.status,mapPhase));
-  const countLocations=(rows:Tender[])=>{const counts={inside:0,borderline:0,mixed:0,unknown:0,outside:0};for(const tender of rows)counts[currentLocation(tender,effectiveProfile).bucket]++;return counts;};
-  const locationCounts=countLocations(filtered),mapCounts=countLocations(mapTenders);
-  const partialCount=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,"partial")).length,multiCount=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,"multi")).length;
-  const unknownBreakdown=geoReviewCounts(mapTenders.filter(tender=>tenderMapSites(tender).length===0));
-  const visible=filtered.filter(tender=>matchesLocation(tender,effectiveProfile,locationFilter)).sort((a,b)=>compareOfferDeadline(a,b,now));
-  const mapVisible=mapTenders.filter(tender=>matchesLocation(tender,effectiveProfile,mapLocation)).sort((a,b)=>compareOfferDeadline(a,b,now));
-  const counts = tenderRows.reduce((value, tender) => ({ ...value, [tender.status]: (value[tender.status] ?? 0) + 1 }), {} as Partial<Record<Phase, number>>);
-  const upcomingCount=deadlineAgenda(tenderRows,now).upcoming.length;
+  const countsData=indexReady?index?.counts:undefined;
+  const mapCounts=countsData?.locationCounts;
+  const counts=countsData?.phaseCounts;
+  const exactCount=(location:LocationFilter)=>exactLocationCount(countsData,location);
+  const tenderRows=indexReady?index?.tenders??[]:[];
+  // Never claim page/map-derived subset counts are global. The server now supplies exact subset facets.
+  const subsetFallback=countsData&&!countsData.worksiteSubsetCounts;
+  const visible=subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")?tenderRows.filter(tender=>matchesLocation(tender,effectiveProfile,locationFilter)):tenderRows;
+  const mapTenders=mapData?.tenders??[];
+  const partialCount=countsData?.worksiteSubsetCounts?.partial,multiCount=countsData?.worksiteSubsetCounts?.multi;
+  const unknownBreakdown=geoReviewCounts(mapReady?mapTenders.filter(tender=>tenderMapSites(tender).length===0):[]);
+  const currentIndexError=!rawPending&&indexError?.key===indexKey?indexError.message:null;
+  const currentMapError=!rawPending&&mapError?.key===mapKey?mapError.message:null;
+  const pendingIndex=!indexReady&&!currentIndexError;
+  const pendingMap=!mapReady&&!currentMapError;
+  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");};
+  const changePhase=(phase:string)=>{setPaging(null);setAgendaPaging(null);setFilter(phase);};
+  const changeLocation=(location:LocationFilter)=>{setPaging(null);setAgendaPaging(null);setLocationFilter(location);};
+  const changeDeadline=(deadline:DeadlineFilter)=>{setPaging(null);setDeadlineFilter(deadline);};
+  const changePhrase=(value:string)=>{setPaging(null);setAgendaPaging(null);setPhrase(value.slice(0,100));};
+  const changeRadius=(km:number)=>{setPaging(null);setAgendaPaging(null);setPreviewRadius(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(km))));};
+  const nextPage=()=>{if(indexReady&&index?.index.nextCursor)setPaging({key:pagingKey,cursors:[...pageState.cursors,index.index.nextCursor],startedAt:Date.parse(index.index.asOf)||Date.now()});};
+  const previousPage=()=>setPaging(pageState.cursors.length>1?{key:pagingKey,cursors:pageState.cursors.slice(0,-1),startedAt:paging?.startedAt??Date.now()}:null);
+  const pageControls=indexReady&&index?<ServerPageControls count={visible.length} total={index.counts.total} page={pageState.page} hasNext={!!index.index.nextCursor} pending={pendingIndex} onPrevious={previousPage} onNext={nextPage} onFirst={()=>setPaging(null)}/>:null;
+  const agendaCounts=agendaReady?agendaData?.counts:undefined;
+  const currentAgendaError=!rawPending&&agendaError?.key===agendaKey?agendaError.message:null;
+  const agendaPending=!agendaReady&&!currentAgendaError;
+  const nextAgenda=()=>{if(agendaReady&&agendaData?.agenda.nextCursor)setAgendaPaging({key:agendaPagingKey,cursors:[...agendaPageState.cursors,agendaData.agenda.nextCursor],startedAt:Date.parse(agendaData.agenda.asOf)||Date.now()});};
+  const previousAgenda=()=>setAgendaPaging(agendaPageState.cursors.length>1?{key:agendaPagingKey,cursors:agendaPageState.cursors.slice(0,-1),startedAt:agendaPaging?.startedAt??Date.now()}:null);
+  const changeAgendaPeriod=(period:AgendaPeriod)=>{setAgendaPaging(null);setAgendaPeriod(period);};
+  const changeAgendaKind=(kind:AgendaKind)=>{setAgendaPaging(null);setAgendaKind(kind);};
+  const changeAgendaDays=(days:number)=>{setAgendaPaging(null);setAgendaDays(Math.max(1,Math.min(90,Math.round(days))));};
+  const agendaControls=agendaReady&&agendaData?<ServerPageControls unit="terminów" count={agendaData.deadlines.length} total={agendaData.counts.total} page={agendaPageState.page} hasNext={!!agendaData.agenda.nextCursor} pending={agendaPending} onPrevious={previousAgenda} onNext={nextAgenda} onFirst={()=>setAgendaPaging(null)}/>:null;
+  const facetNumber=(value:number|null|undefined)=>value??"…";
+  const sharedFilters=<div className={styles.filters}>
+    <Field label="Szukaj w tytule, numerze lub miejscowości"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} onClick={()=>changePhrase("")} aria-label="Wyczyść wyszukiwanie">×</button>}</div></Field>
+    <PhaseSelect value={filter} onChange={changePhase}/>
+    <DeadlineSelect value={deadlineFilter} onChange={changeDeadline} counts={countsData?.deadlineCounts}/>
+    <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}{countsData&&exactCount(key as LocationFilter)!=null?` (${exactCount(key as LocationFilter)})`:""}</option>)}</select></Field>
+  </div>;
+  const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki…</p>:null;
   const quickChange=(tender:Tender,status:Phase)=>{
     void mutate("update",{tenderId:tender.id,patch:{status}},`Zapisano etap: ${PHASES[status].toLowerCase()}.`).then(ok=>{if(ok&&status==="formal")selectTender(tender.id);});
   };
   const cardProps={profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange};
-  const openCases=(phase:string,location:LocationFilter)=>{setFilter(phase);setLocationFilter(location);setPhrase("");navigate("cases");};
-  const viewCounts:Partial<Record<WorkspaceView,number>>={cases:tenderRows.length,deadlines:upcomingCount};
+  const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setFilter(phase);setLocationFilter(location);navigate("cases");};
+  const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
   return <main className={`co-page ${styles.shell}`}>
     <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
     {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
-    {!index && !error && <p role="status" className={styles.panel}>Wczytuję postępowania…</p>}
-    {index && <>
+    {!activeMetadata&&!index&&<>{pageStatus??<p role="status" className={styles.panel}>Wczytuję postępowania…</p>}</>}
+    {(activeMetadata||index) && <>
       {!canWrite && !canApprove && !canSettings && <p className={styles.notice}>Masz dostęp tylko do odczytu. Zmiany i zatwierdzenia wykonuje uprawniona osoba.</p>}
-      {tenderRows.length>=250&&<p className={styles.notice}>Widok obejmuje najnowsze 250 zapisanych postępowań zwróconych przez skaner. Liczniki i terminy dotyczą tego zestawu; starsze rekordy mogą pozostawać w rejestrze.</p>}
+
       <nav ref={navRef} className={workspaceStyles.navigation} data-selected={!!selected} aria-label="Nawigacja po TenderLoop">
         {(Object.entries(WORKSPACE_VIEWS) as [WorkspaceView,{label:string;description:string}][]).filter(([key])=>key!=="detail"||!!selected).map(([key,item])=><button type="button" className={workspaceStyles.navButton} key={key} aria-current={view===key?"page":undefined} onClick={()=>navigate(key)}><span><strong>{item.label}</strong><small>{item.description}</small></span>{viewCounts[key]!==undefined&&<b className={workspaceStyles.navCount}>{viewCounts[key]}</b>}</button>)}
       </nav>
       <div className={workspaceStyles.view} aria-label={WORKSPACE_VIEWS[view].label}>
         {view==="overview"&&<>
           <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
-            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new","all")}><small>Nowe do decyzji</small><strong>{counts.new??0}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed","all")}><small>Obserwowane</small><strong>{counts.observed??0}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating","all")}><small>Udział / analiza</small><strong>{(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0)}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>navigate("deadlines")}><small>Terminy w 7 dni</small><strong>{upcomingCount}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><small>Oferty otwarte · bieżące filtry</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"}</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>setReload(value=>value+1)}>Odśwież</button></div></div>
-            {radiusChanged&&<div className={`${styles.notice} ${styles.toolbar}`}><span>Podgląd: {effectiveProfile.radius_km} km. Zapisany promień skanera: {profile.radius_km} km. {canSettings?"Możesz zapisać ten obszar na kolejne skany.":"Zmiana nie dotyczy profilu skanera."}</span><div className={styles.actions}>{canSettings&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu.")}>Zapisz promień skanera</button>}<button type="button" className={styles.button} disabled={busy} onClick={()=>setPreviewRadius(null)}>Przywróć zapisany</button></div></div>}
-            <PhaseSelect value={mapPhase} onChange={setMapPhase}/>
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"} · domyślnie lokalne, aktywne, otwarte.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button></div></div>
+            {radiusChanged&&<div className={`${styles.notice} ${styles.toolbar}`}><span>Podgląd: {effectiveProfile.radius_km} km. Zapisany promień skanera: {profile.radius_km} km. {canSettings?"Możesz zapisać ten obszar na kolejne skany.":"Zmiana nie dotyczy profilu skanera."}</span><div className={styles.actions}>{canSettings&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu.")}>Zapisz promień skanera</button>}<button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setPreviewRadius(null);}}>Przywróć zapisany</button></div></div>}
+            {sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry działają na całym rejestrze, nie tylko na wczytanej stronie.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div>
+            {pageStatus}
           </section>
           <div className={styles.mapDashboard}>
-            <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapSyncLocation?mapVisible:mapTenders} selected={selected} onSelect={selectTender} {...{onRadiusChange:(km:number)=>setPreviewRadius(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(km))))}}/>
+            <div className={styles.stack}>
+              {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} updating={pendingMap} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+            </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
-              <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknij kategorię, aby filtrować listę. Każde postępowanie liczymy tylko raz, nawet jeśli ma wiele miejsc robót.</p></div>
-              {(["inside","mixed","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={mapLocation===bucket} onClick={()=>setMapLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Wszystkie znane miejsca i pełny zestaw",mixed:"Pełny zestaw: część w zasięgu, część poza nim",borderline:"Sprawdź dokładność miejsc",unknown:"Brak punktów lub niepełny zestaw",outside:"Wszystkie miejsca poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts[bucket]}</strong></button>)}
-              <label className={styles.check}><input type="checkbox" checked={mapSyncLocation} onChange={event=>setMapSyncLocation(event.target.checked)}/> Filtruj również punkty na mapie</label>
-              <button type="button" className={styles.button} aria-pressed={mapLocation==="all"} onClick={()=>setMapLocation("all")}>Wszystkie miejsca ({mapTenders.length})</button>
-              {(partialCount>0||multiCount>0)&&<div className={styles.worksiteFilters}><small>Filtry dodatkowe (podzbiory, nie nowe postępowania)</small><button type="button" className={styles.button} aria-pressed={mapLocation==="partial"} onClick={()=>setMapLocation("partial")}>Niepełne zestawy ({partialCount})</button><button type="button" className={styles.button} aria-pressed={mapLocation==="multi"} onClick={()=>setMapLocation("multi")}>Wiele miejsc ({multiCount})</button></div>}
-              {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Dlaczego nie ma pinezki?</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
+              <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
+              <button type="button" className={styles.locationTile} data-location="inside" aria-pressed={locationFilter==="local"} onClick={()=>changeLocation("local")}><span><b>Lokalne łącznie</b><small>W promieniu, graniczne i mieszane</small></span><strong>{facetNumber(exactCount("local"))}</strong></button>
+              {(["inside","mixed","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={locationFilter===bucket} onClick={()=>changeLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Wszystkie miejsca i pełny zestaw",mixed:"Część w zasięgu, część poza nim",borderline:"Sprawdź dokładność miejsc",unknown:"Brak punktów lub niepełny zestaw",outside:"Wszystkie miejsca poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts?mapCounts[bucket]??0:"…"}</strong></button>)}
+              <button type="button" className={styles.button} aria-pressed={locationFilter==="all"} onClick={()=>changeLocation("all")}>Wszystkie miejsca ({facetNumber(exactCount("all"))})</button>
+              <div className={styles.worksiteFilters}><small>Filtry dodatkowe (podzbiory, nie nowe postępowania)</small><button type="button" className={styles.button} aria-pressed={locationFilter==="partial"} onClick={()=>changeLocation("partial")}>Niepełne zestawy ({facetNumber(partialCount)})</button><button type="button" className={styles.button} aria-pressed={locationFilter==="multi"} onClick={()=>changeLocation("multi")}>Wiele miejsc ({facetNumber(multiCount)})</button>{subsetFallback&&<small>Serwer nie zwrócił liczników podzbiorów. Nie szacujemy ich z wczytanej strony.</small>}</div>
+              {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Brak pinezki w wczytanym zbiorze</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p>
             </section>
           </div>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[mapLocation]} ({mapVisible.length})</h2><p>Do 6 postępowań, najbliższe terminy ofert na początku. Miejsca jednego postępowania nie powielają karty.</p></div><button type="button" className={styles.primary} onClick={()=>openCases(mapPhase,mapLocation)}>Pełna lista ({mapVisible.length}) →</button></div>
-            {mapVisible.length?<TenderCards {...cardProps} tenders={mapVisible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji lub przejdź do pełnej listy. Nieustalone miejsca nie są automatycznie uznawane za lokalne.</p>{mapCounts.unknown>0&&<button type="button" className={styles.button} onClick={()=>setMapLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts.unknown})</button>}</div>}
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
+            {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
         </>}
         {view==="cases"&&<>
           <div className={styles.overviewStats} aria-label="Podsumowanie etapów postępowań">
-            {Object.entries(PHASES).map(([phase,label])=><button type="button" className={styles.stageStat} data-phase={phase} key={phase} aria-pressed={filter===phase} onClick={()=>setFilter(filter===phase?"active":phase)}><small>{label}</small><strong>{counts[phase as Phase]??0}</strong></button>)}
+            {Object.entries(PHASES).map(([phase,label])=><button type="button" className={styles.stageStat} data-phase={phase} key={phase} aria-pressed={filter===phase} onClick={()=>changePhase(filter===phase?"active":phase)}><small>{label}</small><strong>{counts?counts[phase as Phase]??0:"…"}</strong></button>)}
           </div>
           {canWrite && <details className={styles.panel}><summary>Dodaj postępowanie ręcznie</summary><TenderForm busy={busy} onSubmit={(tender) => mutate("create", { tender }, "Dodano postępowanie.")} /></details>}
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Lista postępowań">
-            <div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({visible.length})</h2><p>Przypadki w wybranym filtrze; najbliższe oferty na początku.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("overview")}>← Mapa</button><button type="button" className={styles.button} onClick={()=>{setFilter("active");setLocationFilter("all");setPhrase("");}}>Wyczyść filtry</button></div></div>
-            <div className={styles.filters}>
-              <Field label="Szukaj w tytule, numerze lub miejscowości"><input type="search" value={phrase} onChange={(event) => setPhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…" /></Field>
-              <PhaseSelect value={filter} onChange={setFilter}/>
-              <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>setLocationFilter(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select></Field>
-            </div>
+            <div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Wyniki z całego rejestru · kolejność utworzenia postępowań, najnowsze najpierw.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setPaging(null);navigate("overview");}}>← Mapa</button><button type="button" className={styles.button} onClick={resetFilters}>Wyczyść filtry</button></div></div>
+            {sharedFilters}
             {radiusChanged&&<p className={styles.notice}>Filtr lokalizacji korzysta z podglądu {effectiveProfile.radius_km} km, nie zapisanego promienia skanera ({profile.radius_km} km).</p>}
-            {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc. Otwórz szczegóły i sprawdź adres w dokumentach przed decyzją.</p>}
-            <CaseRows key={filter+":"+locationFilter+":"+phrase+":"+effectiveProfile.radius_km} {...cardProps} tenders={visible}/>
-            {!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań w tym widoku</h3><p>Nie kwalifikujemy przetargów bez potwierdzonej lokalizacji do wybranego obszaru.</p>{locationCounts.unknown>0&&<button type="button" className={styles.primary} onClick={()=>setLocationFilter("unknown")}>Sprawdź nieustalone miejsca ({locationCounts.unknown})</button>}{locationCounts.borderline>0&&<button type="button" className={styles.button} onClick={()=>setLocationFilter("borderline")}>Sprawdź graniczne ({locationCounts.borderline})</button>}</div>}
+            {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc.</p>}
+            {subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")&&<p className={styles.notice}>Starsza odpowiedź serwera: dodatkowy podzbiór zweryfikowano jedynie na bieżącej stronie; licznik globalny nie jest potwierdzony.</p>}
+            {pageStatus}
+            {indexReady&&visible.length>0&&<TenderCards {...cardProps} tenders={visible}/>}
+            {indexReady&&!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań na tej stronie</h3><p>Zmień filtry lub przejdź do następnej strony, jeżeli jest dostępna.</p></div>}
+            {pageControls}
           </section>
         </>}
-        {view==="deadlines"&&<Deadlines tenders={tenderRows} onSelect={selectTender} now={now}/>}
+        {view==="deadlines"&&<>
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
+            <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Pełny rejestr · zapisane daty ofert, pytań i wizji lokalnych. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
+            <div className={styles.agendaFilters}>
+              <Field label="Szukaj w postępowaniach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} aria-label="Wyczyść wyszukiwanie" onClick={()=>changePhrase("")}>×</button>}</div></Field>
+              <PhaseSelect value={filter} onChange={changePhase}/>
+              <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
+              <Field label="Liczba dni"><select value={agendaDays} onChange={event=>changeAgendaDays(Number(event.target.value))}>{[1,7,14,30,60,90].map(days=><option key={days} value={days}>{days} {days===1?"dzień":"dni"}</option>)}</select></Field>
+            </div>
+            <div className={styles.agendaPeriod} aria-label="Okres terminarza"><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="upcoming"} onClick={()=>changeAgendaPeriod("upcoming")}>Nadchodzące</button><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="past"} onClick={()=>changeAgendaPeriod("past")}>Minione</button></div>
+            <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert z rejestru nie ogranicza pytań ani wizji.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>
+          </section>
+          <div className={styles.agendaKinds} aria-label="Rodzaj terminu">{(Object.entries(AGENDA_LABELS) as [AgendaKind,string][]).map(([kind,label])=><button type="button" key={kind} data-kind={kind} aria-pressed={agendaKind===kind} onClick={()=>changeAgendaKind(kind)}><span>{label}</span><strong>{agendaCounts?(kind==="all"?Object.values(agendaCounts.kindCounts).reduce((sum,n)=>sum+n,0):agendaCounts.kindCounts[kind]??0):"…"}</strong></button>)}</div>
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">
+            <div className={workspaceStyles.viewHead}><div><h2>{agendaPeriod==="upcoming"?"Nadchodzące terminy":"Minione terminy"} {agendaDays} dni</h2>{agendaReady&&agendaData?<p>{agendaData.counts.total} terminów · {agendaData.counts.caseTotal} postępowań · od {displayDate(agendaData.agenda.from)} do {displayDate(agendaData.agenda.to)}</p>:<p>Liczniki obejmują cały dopasowany rejestr, niezależnie od strony.</p>}</div><button type="button" className={styles.button} onClick={()=>{setPaging(null);setDeadlineFilter("unknown");navigate("cases");}}>Postępowania bez terminu ofert</button></div>
+            {currentAgendaError&&<div className={styles.alert} role="alert">{currentAgendaError} <button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>}
+            {agendaPending&&<p className={styles.notice} role="status">Aktualizuję terminarz i dokładne liczniki…</p>}
+            {agendaReady&&agendaData&&<>{agendaData.deadlines.length?<><AgendaRows rows={agendaData.deadlines} onSelect={selectTender} reference={Date.parse(agendaData.agenda.asOf)}/>{agendaControls}</>:<div className={styles.emptyState}><h3>Brak terminów w wybranym zakresie</h3><p>Zwiększ liczbę dni lub wybierz inne filtry. Nieustalone daty nie są wpisywane do terminarza.</p></div>}</>}
+            <small className={styles.muted}>Terminy bez ustalonej daty nie występują w terminarzu. Poszczególne rodzaje dat jednego postępowania pozostają osobnymi pozycjami.</small>
+          </section>
+        </>}
         {view==="scanner"&&<>
           <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł</h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
@@ -717,10 +821,10 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             </form>
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
-          <Profile key={JSON.stringify(profile)} profile={profile} runs={index.runs ?? []} canWrite={canSettings} busy={busy} mutate={mutate} />
+          <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail key={selected} workspaceId={workspaceId} detail={detail} profile={profile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
   </main>;

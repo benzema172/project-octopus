@@ -14,7 +14,11 @@ import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/ma
 import { isIndustry } from "@/lib/tenders/industries";
 import { isBzpProvince,BZP_PROVINCES,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,REGIONAL_WINDOWS } from "@/lib/tenders/bzp-regions";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
-import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier } from "@/lib/tenders/value";
+import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier,type TenderValue } from "@/lib/tenders/value";
+
+import { parseIndexQuery,indexRpcArgs,indexCursor,TenderIndexInputError,type IndexCounts } from "@/lib/tenders/tender-index";
+
+import {parseAgendaQuery,agendaRpcArgs,agendaCursor,type AgendaItem} from "@/lib/tenders/tender-agenda";
 
 export const runtime = "nodejs";
 export const maxDuration = 150;
@@ -93,9 +97,10 @@ async function pendingClarificationsForCase(db:Db, workspaceId:string, tenderId:
   return pending.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||a.id.localeCompare(b.id));
 }
 function recover(error:unknown){
+  if(error instanceof TenderIndexInputError)return reply({error:error.message},400);
   if(error instanceof InputError)return reply({error:error.message},error.status);
   const code=typeof error==="object"&&error&&"code" in error?String(error.code):"";
-  if(code==="42P01"||code==="PGRST205")return reply({error:"Moduł wymaga zastosowania migracji TenderLoop w Supabase."},503);
+  if(code==="42P01"||code==="PGRST205"||code==="PGRST202"||code==="42883")return reply({error:"Moduł wymaga zastosowania migracji TenderLoop w Supabase."},503);
   if(code==="23505")return reply({error:"Taki zapis już istnieje. Odśwież dane."},409);
   return reply({error:"Nie udało się wykonać operacji w TenderLoop."},500);
 }
@@ -151,6 +156,32 @@ export async function GET(request:Request){
         parseWorksiteSet(tender.worksite_set)?db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle():Promise.resolve({data:null,error:null}),
       ]);
       return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
+    }
+    if(params.get("format")==="agenda"){
+      const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle());
+      const profile=settings??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
+      const q=parseAgendaQuery(params,workspaceId,profile);
+      const raw=checked(await db.rpc("read_tender_agenda",agendaRpcArgs(q))) as {deadlines:AgendaItem[];total:number;caseTotal:number;kindCounts:Record<string,number>};
+      if(!raw||!Array.isArray(raw.deadlines))throw new Error("Missing tender agenda result");
+      const {deadlines:rows,...counts}=raw,hasMore=rows.length>q.limit,deadlines=rows.slice(0,q.limit);
+      return reply({deadlines,settings:{...profile,...thresholds},counts,
+        agenda:{asOf:q.asOf,from:q.from,to:q.to,period:q.period,days:q.days,kind:q.kind,limit:q.limit,hasMore,
+        nextCursor:hasMore?agendaCursor(q,deadlines[deadlines.length-1]):null,radius:q.radius,phase:q.phase,location:q.location,
+        order:q.period==="past"?"date_id_kind_desc":"date_id_kind_asc"}});
+    }
+    if(params.get("format")==="index"||params.get("format")==="map"){
+      const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle());
+      const profile=settings??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
+      const q=parseIndexQuery(params,workspaceId,profile);
+      const raw=checked(await db.rpc("read_tender_index",indexRpcArgs(q))) as IndexCounts & {tenders:Array<{id:string;created_at:string} & TenderValue & Record<string,unknown>>};
+      if(!raw||!Array.isArray(raw.tenders))throw new Error("Missing tender index result");
+      const {tenders:rows,...counts}=raw;
+      const hasMore=rows.length>q.limit,page=rows.slice(0,q.limit);
+      const tenders=page.map(row=>withTenderValueTier(row,thresholds));
+      const runs=q.format==="index"&&!q.afterId?checked(await db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20))??[]:undefined;
+      return reply({tenders,settings:{...profile,...thresholds},...(runs!==undefined?{runs}:{}),counts,
+        index:{format:q.format,limit:q.limit,asOf:q.asOf,hasMore,truncated:q.format==="map"&&hasMore,nextCursor:q.format==="index"&&hasMore?indexCursor(q,page[page.length-1]):null,
+        order:q.format==="map"?"local_first_created_at_desc_id_desc":"created_at_desc_id_desc",radius:q.radius,phase:q.phase,deadline:q.deadline,location:q.location}});
     }
     const [cases,settings,runs] = await Promise.all([
       db.from("tender_cases").select("*").eq("workspace_id",workspaceId).order("updated_at",{ascending:false}).limit(250),

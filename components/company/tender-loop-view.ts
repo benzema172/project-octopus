@@ -7,15 +7,15 @@ export const PHASES = {
 } as const;
 export type Phase=keyof typeof PHASES;
 export type LocationBucket="inside"|"borderline"|"mixed"|"unknown"|"outside";
-export type LocationFilter=LocationBucket|"all"|"partial"|"multi";
-export const LOCATION_LABELS:Record<LocationFilter,string>={inside:"W promieniu",borderline:"Granica promienia",mixed:"W zasięgu i poza nim",unknown:"Nieustalone / niepełne miejsce",outside:"Poza promieniem",all:"Wszystkie miejsca",partial:"Niepełny zestaw miejsc",multi:"Wiele miejsc robót"};
+export type LocationFilter=LocationBucket|"all"|"local"|"partial"|"multi";
+export const LOCATION_LABELS:Record<LocationFilter,string>={inside:"W promieniu",borderline:"Granica promienia",mixed:"W zasięgu i poza nim",unknown:"Nieustalone / niepełne miejsce",outside:"Poza promieniem",all:"Wszystkie miejsca",local:"Lokalne: w promieniu, graniczne i mieszane",partial:"Niepełny zestaw miejsc",multi:"Wiele miejsc robót"};
 export type Coordinates={latitude?:number|null;longitude?:number|null;location_accuracy_km?:number|null};
 export type WorksitePoint={label:string;latitude:number;longitude:number;accuracy_km:number;simc:string;registry:string;source:string};
 export type WorksiteSet={completeness:"complete"|"partial";expected_count:number|null;points:WorksitePoint[];unresolved:string[]};
 export type WorksiteRange="all_inside"|"all_outside"|"mixed"|"borderline"|"unknown";
 export type SitePointRange={simc:string;label:string;distance_km:number|null;range:"inside"|"outside"|"borderline"|"unknown"};
 export type WorksiteFields={worksite_set?:WorksiteSet|null;worksite_range?:WorksiteRange|null;worksite_point_ranges?:SitePointRange[]|null};
-export type TenderCoordinates=Coordinates & WorksiteFields & {work_location?:string|null;location_registry?:string|null};
+export type TenderCoordinates=Coordinates & WorksiteFields & {work_location?:string|null;location_registry?:string|null;location_review_source?:string|null;location_review_status?:string|null};
 type Profile={center_lat:number|null;center_lon:number|null;radius_km:number};
 export function hasCoordinates(t:Coordinates): t is Coordinates & {latitude:number;longitude:number}{
   return typeof t.latitude==="number"&&typeof t.longitude==="number"&&Number.isFinite(t.latitude)&&Number.isFinite(t.longitude)&&Math.abs(t.latitude)<=85.05112878&&Math.abs(t.longitude)<=180;
@@ -43,14 +43,14 @@ export function tenderMapSites(tender:TenderCoordinates&{id:string}):TenderMapSi
     }
     return sites;
   }
-  return hasCoordinates(tender)?[{key:`${tender.id}:legacy`,label:tender.work_location??"Miejsce robót",latitude:tender.latitude,longitude:tender.longitude,location_accuracy_km:tender.location_accuracy_km,registry:tender.location_registry,legacy:true}]:[];
+  return hasCoordinates(tender)?[{key:`${tender.id}:legacy`,label:tender.work_location??"Miejsce robót",latitude:tender.latitude,longitude:tender.longitude,location_accuracy_km:tender.location_accuracy_km,registry:tender.location_registry??tender.location_review_source,legacy:true}]:[];
 }
 export function worksiteSummary(tender:TenderCoordinates){
   if(tender.worksite_set==null)return null;
   const sites=tenderMapSites({...tender,id:"summary"});
   const set=tender.worksite_set;
   const complete=set.completeness==="complete"&&sites.length>0&&(set.unresolved??[]).length===0&&(set.expected_count==null||set.expected_count===sites.length)&&sites.length===(set.points??[]).length;
-  return {complete,known:sites.length,expected:set.expected_count,unresolved:set.unresolved??[],multi:sites.length+(set.unresolved??[]).length>1||(set.expected_count??0)>1};
+  return {complete,known:sites.length,expected:set.expected_count,unresolved:set.unresolved??[],multi:tender.location_review_status!=="area"&&(sites.length+(set.unresolved??[]).length>1||(set.expected_count??0)>1)};
 }
 export function tenderLocation(tender:TenderCoordinates,profile:Profile){
   const summary=worksiteSummary(tender);
@@ -66,6 +66,7 @@ export function tenderLocation(tender:TenderCoordinates,profile:Profile){
 }
 export function matchesLocation(tender:TenderCoordinates,profile:Profile,filter:LocationFilter){
   if(filter==="all")return true;
+  if(filter==="local")return ["inside","borderline","mixed"].includes(tenderLocation(tender,profile).bucket);
   const summary=worksiteSummary(tender);
   if(filter==="partial")return !!summary&&!summary.complete;
   if(filter==="multi")return !!summary?.multi;

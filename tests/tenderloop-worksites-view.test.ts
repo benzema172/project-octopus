@@ -25,6 +25,7 @@ describe("multi-worksite TenderLoop rendering and classification",()=>{
    expect(matchesLocation(tender,profile,"unknown")).toBe(true);
    expect(matchesLocation(tender,profile,"mixed")).toBe(false);
  });
+ it("distinguishes partial linear area from multiple discrete sites",()=>{const t={...caseWith([inside],"partial",["Przebieg całego odcinka"]),location_review_status:"area"};expect(matchesLocation(t,profile,"partial")).toBe(true);expect(matchesLocation(t,profile,"multi")).toBe(false);});
  it("never uses a legacy centroid when an authoritative worksite_set exists but is empty",()=>{
    const t={...caseWith([],"partial"),latitude:52.9,longitude:17.3};
    expect(tenderMapSites(t)).toEqual([]);
@@ -37,9 +38,9 @@ describe("multi-worksite TenderLoop rendering and classification",()=>{
    expect(tenderLocation(dup,profile).bucket).toBe("unknown");
  });
  it("preserves legacy single-location behavior and null worksite_set",()=>{
-   const t={id:"legacy",latitude:52.803,longitude:17.205,work_location:"Wągrowiec",worksite_set:null};
+   const t={id:"legacy",latitude:52.803,longitude:17.205,work_location:"Wągrowiec",location_review_source:"GUGiK UUG",worksite_set:null};
    expect(tenderLocation(t,profile).bucket).toBe("inside");
-   expect(tenderMapSites(t).map(p=>p.key)).toEqual(["legacy:legacy"]);
+   expect(tenderMapSites(t).map(p=>p.key)).toEqual(["legacy:legacy"]);expect(tenderMapSites(t)[0].registry).toBe("GUGiK UUG");
    expect(matchesLocation(t,profile,"multi")).toBe(false);
  });
 });
