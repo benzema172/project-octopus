@@ -13,6 +13,7 @@ vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: async () => "o
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: () => ({ from: mocks.from }) }));
 vi.mock("@/lib/tenders/estimates", () => import("../lib/tenders/estimates"));
 vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"));
+vi.mock("@/lib/tenders/worksite-set", () => import("../lib/tenders/worksite-set"));
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
@@ -20,7 +21,7 @@ vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
-vi.mock("@/lib/tenders/run-scan", () => ({ emptyScanSettings: vi.fn(), runTenderScan: vi.fn() }));
+vi.mock("@/lib/tenders/run-scan", async () => {const {defaults}=await import("../lib/tenders/policy");return {emptyScanSettings:(workspace_id:string)=>({...defaults,workspace_id}),runTenderScan:vi.fn()};});
 
 type Row = Record<string, unknown>;
 
@@ -89,7 +90,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql", "20261222220000_tenderloop_multiple_worksites.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);
@@ -126,14 +127,29 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const valueEvents=await db.query("select kind,detail from public.tender_events where tender_id=$1 and kind='tender_value_changed' order by created_at",[tenderId]);
     expect(valueEvents.rows).toHaveLength(2);
 
+    const point=(label:string,simc:string,latitude:number,longitude:number)=>({label,simc,latitude,longitude,accuracy_km:5,registry:"GUGiK PRNG 2026-12-22; SIMC "+simc,source:"miejsce wskazane w ogłoszeniu"});
+    const verifiedSites={completeness:"complete",expected_count:2,points:[point("Zielonka","0590131",52.555,17.11167),point("Potasze","0581965",52.5225,17.01889)],unresolved:[]};
+    await db.query("update public.tender_cases set worksite_set=$1::jsonb, location_review_status='multi_site' where id=$2",[JSON.stringify(verifiedSites),tenderId]);
+    for(const invalid of [{...verifiedSites,expected_count:3},{...verifiedSites,points:[verifiedSites.points[0],verifiedSites.points[0]]},{...verifiedSites,points:[{...verifiedSites.points[0],latitude:999},verifiedSites.points[1]]},{...verifiedSites,private:"unexpected"}])await expect(db.query("update public.tender_cases set worksite_set=$1::jsonb where id=$2",[JSON.stringify(invalid),tenderId])).rejects.toThrow();
+    await expect(db.query("update public.tender_cases set latitude=52.5,longitude=17.1 where id=$1",[tenderId])).rejects.toThrow();
+    const siteDetail=await (await get()).json();
+    expect(siteDetail.tender).toMatchObject({worksite_set:verifiedSites,worksite_range:"all_inside",latitude:null,longitude:null,worksite_point_ranges:[expect.objectContaining({range:"inside"}),expect.objectContaining({range:"inside"})]});
+    const siteList=await (await GET(new Request(endpoint+"?workspaceId="+workspaceId))).json();
+    expect(siteList.tenders).toEqual(expect.arrayContaining([expect.objectContaining({worksite_range:"all_inside",worksite_set:verifiedSites})]));
+    await db.exec("reset role; set role authenticated;");
+    await expect(db.query("select worksite_set from public.tender_cases where id=$1",[tenderId])).rejects.toThrow();
+    await db.exec("reset role; set role service_role;");
     const publicAddress={city:"Poznań",street:"Zamenhofa",number:"142",simcs:["0969400"],source:"opis przedmiotu zamówienia"};
     await db.query("update public.tender_cases set location_review_address=$1::jsonb where id=$2",[JSON.stringify(publicAddress),tenderId]);
     for(const invalid of [{...publicAddress,private:"unexpected"},{...publicAddress,simcs:["not-simc"]},{...publicAddress,source:"buyer address"}]){
       await expect(db.query("update public.tender_cases set location_review_address=$1::jsonb where id=$2",[JSON.stringify(invalid),tenderId])).rejects.toThrow();
     }
     await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:false}},400);
+    await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},409);
+    const correction=await post("update",{patch:{work_location:"Skorygowane jedno miejsce robót"}},200);
+    expect(correction.tender).toMatchObject({worksite_set:null,location_review_status:"pending"});
     const pin=await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},200);
-    expect(pin.tender).toMatchObject({status:"new",latitude:52.81,longitude:17.2,location_review_status:"located",location_review_source:"ręczna weryfikacja użytkownika",location_review_address:null});expect(Number(pin.tender.location_accuracy_km)).toBe(0);
+    expect(pin.tender).toMatchObject({status:"new",latitude:52.81,longitude:17.2,location_review_status:"located",location_review_source:"ręczna weryfikacja użytkownika",location_review_address:null,worksite_set:null});expect(Number(pin.tender.location_accuracy_km)).toBe(0);
     const changed=await post("update",{patch:{work_location:"Zmieniona lokalizacja"}},200);
     expect(changed.tender).toMatchObject({latitude:null,longitude:null,distance_km:null,location_review_status:"pending",location_review_source:"ręczna edycja użytkownika"});
     await post("update", { patch: { status: "formal" } }, 200);

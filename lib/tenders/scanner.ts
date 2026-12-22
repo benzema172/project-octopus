@@ -7,7 +7,8 @@
 import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
 import { tedProcedureEstimate } from "./ted-value";
-import { extractWorksite,type LocationReviewStatus } from "./worksite";
+import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
+import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
 import { isBzpProvince,isRegionalWindow,regionalWindowRange,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 export type TenderFeedNotice = {
@@ -25,6 +26,7 @@ export type TenderFeedNotice = {
   location_registry?: string;
   locality_query?: string;
   address_query?: import("./worksite-address").AddressQuery;
+  worksite_set?: import("./worksite-set").WorksiteSet;
   address_attempted?:boolean;
   address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed";
   location_review_status?:LocationReviewStatus;
@@ -96,6 +98,7 @@ export function localityPriority(notice:TenderFeedNotice,centers:readonly Search
   if(typeof notice.latitude==="number"&&typeof notice.longitude==="number"&&typeof notice.location_accuracy_km==="number"){
     return centers.some(c=>distanceKm(c.center_lat,c.center_lon,notice.latitude!,notice.longitude!)-notice.location_accuracy_km!<=c.radius_km)?100:0;
   }
+  if(notice.worksite_set&&centers.some(c=>worksiteRanges(notice.worksite_set,c).worksite_point_ranges.some(p=>p.range==="inside"||p.range==="borderline")))return 100;
   const names=notice.locality_query?[notice.locality_query.split(",")[0]]:(notice.work_location??"").split(",").map(x=>x.trim());
   const candidates=names.flatMap(name=>lookupRegistry(name).all);
   if(candidates.some(row=>row[6]!==null&&row[7]!==null&&centers.some(c=>distanceKm(c.center_lat,c.center_lon,row[6]!,row[7]!)<=Number(c.radius_km)+20)))return 100;
@@ -136,12 +139,15 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
   const scopeSections=[...text.matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
   const description=scopeSections.join("; ");
   const explicit=[...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia|miejsce świadczenia usług|lokalizacja inwestycji|adres inwestycji)\s*:\s*([^;]{2,250}?)(?=\s+\d\.\d(?:\.\d)?\.?\)?\s|\.(?=\s*[A-ZĄĆĘŁŃÓŚŹŻ]|$)|;|$)/giu)].map(m=>m[1].trim()).filter(Boolean);
+  const base=extractWorksite({title,officialPlaces:explicit,scope:description,storedLocation});
   if(scopeSections.length>1){
-    const lotResults=scopeSections.map(scope=>extractWorksite({title:"",scope}));
-    const names=uniq(lotResults.filter(x=>x.work_location&&["located","ambiguous","pending","multi_site"].includes(x.location_review_status)).map(x=>x.work_location!));
-    if(names.length>1)return {work_location:names.join(", ").slice(0,250),location_review_status:"multi_site" as const,location_review_reason:"Poszczególne części zamówienia wskazują różne miejsca robót; sprawdź każdy obiekt osobno.",location_review_source:"opisy poszczególnych części BZP"};
+    const multi=combineWorksiteLots(scopeSections.map(scope=>extractWorksite({title:"",scope})));
+    if(multi){
+      if(base.location_review_status==="area"){const set=multi.worksite_set;return {...base,...(set&&{worksite_set:makeWorksiteSet(set.points,[...set.unresolved,"Geometria obszaru lub odcinka niezweryfikowana"],false)??undefined})};}
+      return multi;
+    }
   }
-  return extractWorksite({title,officialPlaces:explicit,scope:description,storedLocation});
+  return base;
 }
 
 function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | undefined {
@@ -207,7 +213,8 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   const officialValue=is_update?null:tedProcedureEstimate(raw);
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
   // Scope matching belongs to the individual workspace, not a shared feed.
-  const geo = extractWorksite({title,officialPlaces:uniq([...arr(raw["place-of-performance-city-proc"]), ...arr(raw["place-of-performance-city-lot"])]),
+  const cityProc=arr(raw["place-of-performance-city-proc"]),cityLots=arr(raw["place-of-performance-city-lot"]),subdivLots=arr(raw["place-of-performance-subdiv-lot"]);
+  const geo = extractWorksite({title,officialPlaces:uniq([...cityProc,...cityLots]),officialPlacesComplete:Math.max(cityLots.length,subdivLots.length)<=1||cityLots.length>=subdivLots.length,
     worksiteNuts:uniq([...arr(raw["place-of-performance-subdiv-proc"]),...arr(raw["place-of-performance-subdiv-lot"])]),
     scope:[localized(raw["description-proc"]),localized(raw["description-lot"])].filter(Boolean).join("; ")});
   const dates = uniq(arr(raw["deadline-receipt-tender-date-lot"]));
