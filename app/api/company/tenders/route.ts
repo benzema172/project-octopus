@@ -1,0 +1,321 @@
+import { createHash, randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { getRequestUser } from "@/lib/auth";
+import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
+import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
+import { createServiceSupabaseClient } from "@/lib/supabase/service";
+import { validateEstimate } from "@/lib/tenders/estimates";
+import { draftTenderQuestions } from "@/lib/tenders/questions";
+import { canTransitionTender, defaults, externalLink, questionDraftingAvailable, sourceChoices, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
+import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
+
+export const runtime = "nodejs";
+export const maxDuration = 150;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+type Db = ReturnType<typeof createServiceSupabaseClient>;
+type Bag = Record<string, unknown>;
+class InputError extends Error { constructor(message: string, public status = 400) { super(message); } }
+const reply = (value: unknown, status=200) => NextResponse.json(value, {status,headers:{"Cache-Control":"no-store"}});
+const trim = (v: unknown, max=250) => typeof v==="string"?v.trim().slice(0,max):"";
+const object = (v:unknown):Bag => v && typeof v==="object"&&!Array.isArray(v)?v as Bag:{};
+const hash = (v:string) => createHash("sha256").update(v).digest("hex");
+function uuid(v:unknown, label:string){const s=trim(v,50);if(!uuidPattern.test(s))throw new InputError(`Nieprawidłowy identyfikator: ${label}.`);return s;}
+function num(v:unknown,min:number,max:number,label:string) {
+  const x = typeof v==="number"?v:typeof v==="string"&&v.trim()?Number(v):NaN;
+  if(!Number.isFinite(x)||x<min||x>max)throw new InputError(`Nieprawidłowa wartość: ${label}.`);
+  return x;
+}
+function url(v:unknown){if(v==null||v==="")return null;const p=externalLink(trim(v,2048));if(!p)throw new InputError("Adres źródła musi być poprawnym adresem HTTPS.");return p;}
+function timestamp(v:unknown){
+  if(v==null||v==="")return null;
+  const s=trim(v,64);
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(s)||!Number.isFinite(Date.parse(s)))throw new InputError("Nieprawidłowa data: wymagana strefa czasowa.");
+  return new Date(s).toISOString();
+}
+function requiredText(v:unknown,max:number,label:string){if(typeof v!=="string"||!v.trim()||v.trim().length>max)throw new InputError(`${label}: wymagany tekst do ${max} znaków.`);return v.trim();}
+function checked<T>(r:{data:T;error:unknown}){if(r.error)throw r.error;return r.data;}
+function normalizePatch(raw:unknown) {
+  const x=object(raw), patch:Bag={};
+  if("title" in x)patch.title=requiredText(x.title,350,"Nazwa");
+  for(const key of ["reference","buyer","work_location","notes"] as const)if(key in x)patch[key]=trim(x[key],key==="notes"?8000:250)||null;
+  for(const key of ["source_url","procedure_url"] as const)if(key in x)patch[key]=url(x[key]);
+  for(const key of ["offer_deadline","questions_deadline","site_visit_at"] as const)if(key in x)patch[key]=timestamp(x[key]);
+  if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
+  if("formal_checklist" in x){
+    const rows=Object.entries(object(x.formal_checklist));
+    if(rows.length>30 || rows.some(([k,v])=>!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    patch.formal_checklist=Object.fromEntries(rows);
+  }
+  return patch;
+}
+async function auth(request:Request,workspaceId:string,level:AccessLevel){
+  const u=await getRequestUser(request);
+  if(!u)throw new InputError("Brak aktywnej sesji.",401);
+  if(!await getWorkspaceRoleForUser(u,workspaceId) || !await hasDomainAccess({workspaceId,userId:u.id,domain:"investments",level}))
+    throw new InputError("Brak dostępu do modułu Przetargi w tej firmie.",403);
+  return u;
+}
+async function findCase(db:Db,workspace:string,id:string){
+  const row=checked(await db.from("tender_cases").select("*").eq("workspace_id",workspace).eq("id",id).maybeSingle());
+  if(!row)throw new InputError("Nie znaleziono przetargu w tej firmie.",404);
+  return row;
+}
+async function insertEvent(db:Db, workspaceId:string,tenderId:string|null, actorId:string,kind:string,detail:Bag={}){
+  checked(await db.from("tender_events").insert({workspace_id:workspaceId,tender_id:tenderId,actor_id:actorId,kind,detail}));
+}
+async function pendingClarificationsForCase(db:Db, workspaceId:string, tenderId:string) {
+  // Unlike the activity feed, action items never age out. Read both event kinds
+  // under the same tenant and tender scope, using a stable keyset rather than offsets.
+  const pageSize=100;
+  const pending:Array<{id:string;kind:string;detail:unknown;created_at:string}>=[];
+  let after:string|undefined;
+  while(true){
+    const base=db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId)
+      .eq("tender_id",tenderId).eq("kind","clarification_logged");
+    const page=checked(await (after?base.gt("id",after):base).order("id",{ascending:true}).limit(pageSize))??[];
+    if(!page.length)break;
+    // The existing unique index permits at most one resolution per logged event.
+    const resolved=checked(await db.from("tender_events").select("detail").eq("workspace_id",workspaceId)
+      .eq("tender_id",tenderId).eq("kind","clarification_resolved")
+      .in("detail->>event_id",page.map(row=>row.id)).limit(pageSize))??[];
+    const resolvedIds=new Set(resolved.map(row=>object(row.detail).event_id));
+    pending.push(...page.filter(row=>!resolvedIds.has(row.id)));
+    if(page.length<pageSize)break;
+    after=page[page.length-1].id;
+  }
+  return pending.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||a.id.localeCompare(b.id));
+}
+function recover(error:unknown){
+  if(error instanceof InputError)return reply({error:error.message},error.status);
+  const code=typeof error==="object"&&error&&"code" in error?String(error.code):"";
+  if(code==="42P01"||code==="PGRST205")return reply({error:"Moduł wymaga zastosowania migracji TenderLoop w Supabase."},503);
+  if(code==="23505")return reply({error:"Taki zapis już istnieje. Odśwież dane."},409);
+  return reply({error:"Nie udało się wykonać operacji w TenderLoop."},500);
+}
+export async function GET(request:Request){
+  try{
+    const params=new URL(request.url).searchParams;
+    const workspaceId=uuid(params.get("workspaceId"),"firma");
+    await auth(request,workspaceId,"read");
+    const db=createServiceSupabaseClient();
+    const rawTender=params.get("tenderId");
+    if(rawTender){
+      const tenderId=uuid(rawTender,"przetarg");
+      const tender=await findCase(db,workspaceId,tenderId);
+      const format=params.get("format");
+      if(format==="estimate"||format==="xlsx"){
+        const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)
+          .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(2))??[];
+        if(format==="xlsx"){
+          if(!current)throw new InputError("Nie ma zapisanej wersji kosztorysu.",404);
+          const {exportEstimateWorkbook}=await import("@/lib/tenders/estimate-workbook");
+          const bytes=exportEstimateWorkbook({...current.snapshot,revision:current.revision});
+          return new NextResponse(new Uint8Array(bytes).buffer,{headers:{
+            "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition":'attachment; filename="TenderLoop_kosztorys_v'+current.revision+'.xlsx"',
+            "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+        }
+        return reply({estimates:current?{...current.snapshot,revision:current.revision}:{rows:[],overhead:0,profit:0,labor_rate:30,revision:0},
+          previousEstimate:previous?{...previous.snapshot,revision:previous.revision}:null});
+      }
+      const [docs,questions,events,estimateRef,pendingClarifications]=await Promise.all([
+        db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75),
+        db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).limit(150),
+        db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(50),
+        db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle(),
+        pendingClarificationsForCase(db,workspaceId,tenderId),
+      ]);
+      return reply({tender,documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
+    }
+    const [cases,settings,runs] = await Promise.all([
+      db.from("tender_cases").select("*").eq("workspace_id",workspaceId).order("updated_at",{ascending:false}).limit(250),
+      db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle(),
+      db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
+    ]);
+    return reply({tenders:checked(cases)??[],settings:checked(settings)??emptyScanSettings(workspaceId),runs:checked(runs)??[]});
+  }catch(e){return recover(e);}
+}
+export async function POST(request:Request){
+  try{
+    // Do not accept cross-origin browser mutation requests. Same-origin cookie auth
+    // and explicitly authorized internal Bearer clients keep their existing behavior.
+    if(request.headers.get("sec-fetch-site")==="cross-site")throw new InputError("Żądanie spoza aplikacji.",403);
+    if(!/^application\/json(?:;|$)/i.test(request.headers.get("content-type")??""))throw new InputError("Wymagany JSON.",415);
+    if(Number(request.headers.get("content-length")||0)>512000)throw new InputError("Żądanie jest za duże.",413);
+    let b:Bag;
+    try{const raw=await request.text();if(raw.length>512000)throw new InputError("Żądanie jest za duże.",413);b=object(JSON.parse(raw));}
+    catch(e){if(e instanceof InputError)throw e;throw new InputError("Nieprawidłowy JSON.");}
+    const workspaceId=uuid(b.workspaceId,"firma");
+    const action=trim(b.action,35);
+    const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
+    const user=await auth(request,workspaceId,approvalAction?"approve":action==="settings"?"admin":"write");
+    const db=createServiceSupabaseClient();
+    if(action==="settings"){
+      const x=object(b.settings);
+      const sources=(Array.isArray(x.sources)?x.sources:[]).filter((value):value is typeof sourceChoices[number]=>sourceChoices.some(s=>s===value));
+      if(x.enabled===true&&!sources.length)throw new InputError("Włącz co najmniej jedno obsługiwane źródło.");
+      const row={...defaults,workspace_id:workspaceId,enabled:x.enabled===true,
+        area_label:trim(x.area_label,100)||defaults.area_label,radius_km:num(x.radius_km,1,200,"promień"),
+        center_lat:num(x.center_lat,-90,90,"szerokość"),center_lon:num(x.center_lon,-180,180,"długość"),
+        sources:[...new Set(sources)],keywords:[...new Set((Array.isArray(x.keywords)?x.keywords:[]).map(k=>trim(k,70)).filter(Boolean))].slice(0,30)};
+      const settings=checked(await db.from("tender_settings").upsert(row,{onConflict:"workspace_id"}).select("*").single());
+      await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources});
+      return reply({ok:true,settings});
+    }
+    if(action==="scan"){
+      const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>());
+      if(!settings?.enabled)throw new InputError("Włącz i zapisz profil skanera przed uruchomieniem.");
+      const scan=await runTenderScan({workspaceId,settings,mode:"manual"});
+      const message=scan.status==="ok"?"Skan ukończony. Wynik jest w historii profilu.":scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
+      return reply({ok:scan.status!=="error",scan:{...scan,message}});
+    }
+    if(action==="create"){
+      const data=normalizePatch(b.tender);
+      if(!data.title)throw new InputError("Wpisz nazwę postępowania.");
+      const row=checked(await db.from("tender_cases").insert({...data,workspace_id:workspaceId,source:"manual",external_id:randomUUID(),status:"new"}).select("*").single());
+      await insertEvent(db,workspaceId,row.id,user.id,"case_created");
+      return reply({ok:true,tender:row},201);
+    }
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent"].includes(action))
+      throw new InputError("Nieobsługiwana operacja.");
+    const tenderId=uuid(b.tenderId,"przetarg");
+    const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="saveEstimate"){
+      if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Wycena wymaga zatwierdzenia analizy szczegółowej.",409);
+      const data=object(b.estimate);
+      const revision=num(data.revision??0,0,1000000,"wersja kosztorysu");
+      if(!Number.isInteger(revision)||!Array.isArray(data.rows)||data.rows.length>750)throw new InputError("Nieprawidłowa wersja lub liczba pozycji kosztorysu.");
+      const row=(r:unknown)=>{
+        const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","labor_hours","equipment","transport","disposal","other","note"];
+        return Object.fromEntries(keys.filter(k=>k in x).map(k=>[k,x[k]]));
+      };
+      const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate};
+      if(validateEstimate(snapshot).some(x=>x.severity==="error"&&x.code!=="empty_variant"))
+        throw new InputError("Uzupełnij brakujące lub błędne wartości w kosztorysie.");
+      const latest=checked(await db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId)
+        .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+      if((latest?.revision??0)!==revision)throw new InputError("Kosztorys ma nowszą wersję. Odśwież przed zapisem.",409);
+      const saved=checked(await db.from("tender_estimate_revisions").insert({workspace_id:workspaceId,tender_id:tenderId,
+        revision:revision+1,snapshot,author_id:user.id}).select("revision").single());
+      if(!saved)throw new Error("Nie zapisano kosztorysu.");
+      return reply({ok:true,revision:saved.revision,message:"Zapisano kosztorys – wersja "+saved.revision},201);
+    }
+    if(action==="recordClarification"){
+      const x=object(b.clarification);
+      const baseline=checked(await db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId)
+        .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+      await insertEvent(db,workspaceId,tenderId,user.id,"clarification_logged",
+        {title:requiredText(x.title,250,"Tytuł"),source_url:url(x.source_url),excerpt:requiredText(x.excerpt,18000,"Odpowiedź"),
+          impact:requiredText(x.impact,3000,"Wpływ na zakres lub wycenę"),baseline_revision:baseline?.revision??0});
+      return reply({ok:true,message:"Zapisano odpowiedź do rozstrzygnięcia."},201);
+    }
+    if(action==="resolveClarification"){
+      if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Wymagana analiza szczegółowa.",409);
+      const eventId=uuid(b.eventId,"zmiana"), resolution=requiredText(b.resolution,3000,"Decyzja o wpływie");
+      const change=checked(await db.from("tender_events").select("id,created_at,detail").eq("workspace_id",workspaceId)
+        .eq("tender_id",tenderId).eq("kind","clarification_logged").eq("id",eventId).maybeSingle());
+      if(!change)throw new InputError("Nie znaleziono odpowiedzi w tym postępowaniu.",404);
+      if(typeof b.affectsEstimate!=="boolean")throw new InputError("Wybierz, czy odpowiedź wpływa na wycenę.");
+      const affectsEstimate=b.affectsEstimate;
+      const latest=checked(await db.from("tender_estimate_revisions").select("revision,created_at").eq("workspace_id",workspaceId)
+        .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+      const baseline=object(change.detail).baseline_revision;
+      const isAfter=latest&&(typeof baseline==="number"?latest.revision>baseline && Date.parse(latest.created_at)>=Date.parse(change.created_at):
+        Date.parse(latest.created_at)>Date.parse(change.created_at));
+      if(affectsEstimate&&(!latest||latest.revision!==b.revision||!isAfter))
+        throw new InputError("Najpierw zapisz nowy kosztorys po tej odpowiedzi i odśwież kartę.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"clarification_resolved",
+        {event_id:eventId,estimate_revision:affectsEstimate?latest?.revision:null,resolution});
+      return reply({ok:true,message:"Zatwierdzono rozstrzygnięcie."});
+    }
+    if(action==="update"){
+      const x=object(b.patch), patch=normalizePatch(x);
+      if("status" in x){
+        const next=x.status as TenderStatus;
+        if(!tenderStatuses.includes(next)||!canTransitionTender(tender.status as TenderStatus,next))throw new InputError("Niedozwolone przejście. Krańcowe decyzje wykonuj w kolejności z karty przetargu.",409);
+        if(next==="priced"&&tender.status!=="priced"){
+          const latest=checked(await db.from("tender_estimate_revisions").select("snapshot").eq("workspace_id",workspaceId)
+            .eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+          if(!latest||validateEstimate(latest.snapshot).some(issue=>issue.severity==="error"))
+            throw new InputError("Przed oznaczeniem jako wycenione zapisz komplet trzech wariantów kosztorysu.",409);
+          if((await pendingClarificationsForCase(db,workspaceId,tenderId)).length)
+            throw new InputError("Przed oznaczeniem jako wycenione rozpatrz zapisane odpowiedzi zamawiającego.",409);
+        }
+        patch.status=next;
+      }
+      if(!Object.keys(patch).length)throw new InputError("Brak pól do zapisu.");
+      const row=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"case_changed",{from:tender.status,to:row.status,fields:Object.keys(patch)});
+      return reply({ok:true,tender:row});
+    }
+    if(action==="document"){
+      const x=object(b.document),title=requiredText(x.title,250,"Tytuł dokumentu"),excerpt=trim(x.content_excerpt,18000)||null,src=url(x.source_url);
+      if(!src&&!excerpt)throw new InputError("Podaj cytat z dokumentu lub bezpieczny link.");
+      // First store fingerprint-like deduplication in the read path; revisions are append-only.
+      // Same title is a series, never an update-in-place of previous evidence.
+      const last=checked(await db.from("tender_documents").select("id,version,content_excerpt,source_url").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("title",title).order("version",{ascending:false}).limit(1).maybeSingle());
+      if(last?.content_excerpt===excerpt&&last?.source_url===src)return reply({ok:true,duplicate:true});
+      const doc=checked(await db.from("tender_documents").insert({workspace_id:workspaceId,tender_id:tenderId,
+        title,source_url:src,content_excerpt:excerpt,version:(last?.version??0)+1}).select("id,version").single());
+      if(!doc)throw new Error("Nie zapisano wersji dokumentu.");
+      await insertEvent(db,workspaceId,tenderId,user.id,"document_added",{document_id:doc.id,version:doc.version});
+      return reply({ok:true,document:doc},201);
+    }
+    if(action==="draftQuestions"){
+      if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Najpierw zatwierdź drugi etap: analizę szczegółową.",409);
+      const rows=checked(await db.from("tender_documents").select("id,title,source_url,content_excerpt,version")
+        .eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("version",{ascending:false}).order("created_at",{ascending:false}).limit(60));
+      const latest=Array.from(new Map((rows??[]).slice().reverse().map(d=>[String(d.title).trim().toLowerCase(),d])).values());
+      const proposals=await draftTenderQuestions({title:tender.title,reference:tender.reference??undefined,notes:tender.notes??undefined,formal_checklist:tender.formal_checklist},latest);
+      if(!proposals.length)return reply({ok:true,created:0,message:"W aktualnych fragmentach nie ma zweryfikowanej rozbieżności. Niczego nie wygenerowano."});
+      const records=proposals.map(q=>({...q,workspace_id:workspaceId,tender_id:tenderId,status:"draft"}));
+      const saved=checked(await db.from("tender_questions").upsert(records,{onConflict:"workspace_id,tender_id,dedupe_key",ignoreDuplicates:true}).select("id"));
+      await insertEvent(db,workspaceId,tenderId,user.id,"question_drafts_generated",{created:saved?.length??0});
+      return reply({ok:true,created:saved?.length??0});
+    }
+    if(action==="saveQuestion"){
+      if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Szkice są dostępne po zatwierdzeniu analizy szczegółowej.",409);
+      const x=object(b.question);
+      const title=requiredText(x.title,250,"Temat pytania"),body=requiredText(x.body,10000,"Treść pytania"),evidence=trim(x.evidence,6000);
+      if(x.id){
+        const questionId=uuid(x.id,"pytanie"),version=num(x.version,1,1000000,"wersja");
+        const row=checked(await db.from("tender_questions").update({title,body,evidence,version:version+1,status:"draft",approved_at:null,approved_by:null})
+          .eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("id",questionId).eq("version",version).eq("status","draft").select("id,version").maybeSingle());
+        if(!row)throw new InputError("Edytować można aktualną, roboczą wersję.",409);
+        await insertEvent(db,workspaceId,tenderId,user.id,"question_edited",{question_id:row.id,version:row.version});
+        return reply({ok:true,question:row});
+      }
+      const dedupe_key=`manual:${hash(body.toLocaleLowerCase("pl-PL").replace(/\s+/g," "))}`;
+      const row=checked(await db.from("tender_questions").insert({workspace_id:workspaceId,tender_id:tenderId,title,body,evidence,dedupe_key}).select("id,version").single());
+      if(!row)throw new Error("Nie zapisano pytania.");
+      await insertEvent(db,workspaceId,tenderId,user.id,"question_created",{question_id:row.id,version:row.version});
+      return reply({ok:true,question:row},201);
+    }
+    const questionId=uuid(b.questionId,"pytanie"),version=num(b.version,1,1000000,"wersja");
+    if(!Number.isInteger(version))throw new InputError("Wersja musi być całkowita.");
+    const now=new Date().toISOString();
+    if(action==="approveQuestion"){
+      if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Zatwierdzanie pytań jest dostępne w analizie szczegółowej.",409);
+      if(tender.questions_deadline&&Date.parse(tender.questions_deadline)<Date.now())throw new InputError("Zapisany termin pytań już minął. Zweryfikuj termin na oficjalnej karcie.",409);
+      const draft=checked(await db.from("tender_questions").select("id,document_id,updated_at")
+        .eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("id",questionId).eq("version",version).eq("status","draft").maybeSingle());
+      if(!draft)throw new InputError("Można zatwierdzić wyłącznie aktualny szkic.",409);
+      if(draft.document_id){
+        const recent=checked(await db.from("tender_documents").select("id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).gt("created_at",draft.updated_at).limit(1));
+        if(recent?.length)throw new InputError("Po przygotowaniu szkicu dodano dokument. Sprawdź odwołania, zanim ponownie zapiszesz i zatwierdzisz pytanie.",409);
+      }
+      const approved=checked(await db.from("tender_questions").update({status:"approved",approved_at:now,approved_by:user.id})
+        .eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("id",questionId).eq("version",version).eq("status","draft").select("id,version").maybeSingle());
+      if(!approved)throw new InputError("Można zatwierdzić wyłącznie aktualny szkic.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"question_approved",{question_id:questionId,version});
+      return reply({ok:true,question:approved,sent:false});
+    }
+    const receipt=requiredText(b.receipt,1200,"Potwierdzenie ręcznej wysyłki");
+    const sent=checked(await db.from("tender_questions").update({status:"sent",sent_at:now,receipt}).eq("workspace_id",workspaceId)
+      .eq("tender_id",tenderId).eq("id",questionId).eq("version",version).eq("status","approved").select("id,version").maybeSingle());
+    if(!sent)throw new InputError("Zapis ręcznej wysyłki wymaga zatwierdzonej wersji.",409);
+    await insertEvent(db,workspaceId,tenderId,user.id,"question_sent_reported",{question_id:questionId,version});
+    return reply({ok:true,question:sent,reportedByUser:true});
+  }catch(e){return recover(e);}
+}

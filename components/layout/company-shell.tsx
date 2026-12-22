@@ -12,6 +12,7 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   FileStack,
+  ClipboardList,
   FolderKanban,
   LayoutDashboard,
   LogOut,
@@ -92,6 +93,7 @@ export function CompanyShell({ workspaceId, companyName, userEmail, allowedDomai
   const allItems: NavItem[] = [
     { href: base, label: "Pulpit", icon: LayoutDashboard, exact: true, group: "primary" },
     { href: `${base}/investments`, label: "Inwestycje", icon: FolderKanban, projectRoutes: true, domain: "investments", group: "primary" },
+    { href: `${base}/tenders`, label: "Przetargi", icon: ClipboardList, domain: "investments", group: "primary" },
     { href: `${base}/finances`, label: "Finanse", icon: WalletCards, domain: "finance", group: "primary" },
     { href: `${base}/hr`, label: "Kadry", icon: UsersRound, domain: "hr", group: "primary" },
     { href: `${base}/warehouse`, label: "Magazyn", icon: Boxes, domain: "warehouse", group: "primary" },

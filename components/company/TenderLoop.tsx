@@ -1,0 +1,486 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import styles from "./TenderLoop.module.css";
+import TenderEstimate from "./TenderEstimate";
+
+const PHASES = {
+  new: "Nowe", formal: "Analiza formalna", observed: "Obserwowane",
+  detailed: "Analiza szczegółowa", priced: "Wycenione", submitted: "Oferta złożona",
+  rejected: "Odrzucone", archived: "Zarchiwizowane",
+} as const;
+type Phase = keyof typeof PHASES;
+type Tender = {
+  id: string; title: string; reference?: string | null; buyer?: string | null; work_location?: string | null;
+  latitude?: number | null; longitude?: number | null; distance_km?: number | null; source?: string | null;
+  source_url?: string | null; procedure_url?: string | null; status: Phase; offer_deadline?: string | null;
+  questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
+  notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
+};
+type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[] };
+type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
+type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
+type Revision = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version?: number | string | null; created_at?: string | null };
+type Index = { tenders: Tender[]; settings?: Partial<Settings> | null; runs?: Run[] };
+type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
+type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
+const FORMAL_FIELDS = { scope: "Zakres i części", qualifications: "Kwalifikacje i referencje", documents: "Dokumenty i tryb złożenia", deadline: "Terminy i zmiany", site_visit: "Wizja lokalna", wadium: "Wadium i zabezpieczenia" };
+const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"] };
+const TZ = "Europe/Warsaw";
+const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function displayDate(value?: string | null) {
+  if (!value) return "Nie ustalono";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short", timeZone: TZ });
+}
+function localDate(value?: string | null) {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? inputDateFormat.format(date).replace(" ", "T") : "";
+}
+function dateForApi(value: string) {
+  if (!value) return null;
+  // Convert the selected Warsaw time without relying on the browser's locale or time zone.
+  const nominal = Date.parse(`${value}:00Z`);
+  if (!Number.isFinite(nominal)) throw new Error("Nieprawidłowa data lub godzina.");
+  const matched = [1, 2].map((h) => new Date(nominal - h * 3600000)).filter((date) => localDate(date.toISOString()) === value);
+  if (!matched.length) throw new Error("Ta godzina nie istnieje w strefie Europe/Warsaw.");
+  if (matched.length > 1) throw new Error("Godzina jest niejednoznaczna z powodu zmiany czasu. Zapisz termin poza powtarzaną godziną lub wpisz go w notatce do potwierdzenia.");
+  return matched[0].toISOString();
+}
+function parseURL(value?: string | null) {
+  try {
+    if (!value) return null;
+    const url = new URL(value);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+function sourceLink(value: string | null | undefined, text: string) {
+  const href = parseURL(value);
+  return href && <a className={styles.button} href={href} target="_blank" rel="noopener noreferrer">{text} ↗</a>;
+}
+function formString(data: FormData, key: string) { return String(data.get(key) ?? "").trim(); }
+function lines(value: string) { return value.split(/[\r\n,]+/).map((v) => v.trim()).filter(Boolean); }
+function stripText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(stripText).filter(Boolean).join("\n");
+  if (value && typeof value === "object") return Object.entries(value).map(([k, v]) => `${k}: ${stripText(v)}`).join("\n");
+  return value == null ? "" : String(value);
+}
+function formatQuestion(question: Question) { return [question.title, question.body].filter(Boolean).join("\n\n"); }
+function Field({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
+  return <label className={styles.field + (full ? " " + styles.full : "")}>{label}{children}</label>;
+}
+function Fact({ title, children }: { title: string; children: ReactNode }) { return <div><dt>{title}</dt><dd>{children || "Nie ustalono"}</dd></div>; }
+type Mutate = (action: string, extra?: Record<string, unknown>, message?: string) => Promise<boolean>;
+
+function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings; runs: Run[]; canWrite: boolean; busy: boolean; mutate: Mutate }) {
+  const profileKey = JSON.stringify(profile);
+  const last = runs[0];
+  return <details className={styles.panel}>
+    <summary>Profil skanera · {profile.enabled ? "włączony" : "wyłączony"} · {profile.area_label} + {profile.radius_km} km</summary>
+    <div className={styles.stack}>
+      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
+      {canWrite && <form key={profileKey} className={`${styles.grid} ${styles.fieldset}`} onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        void mutate("settings", { settings: { enabled: data.has("enabled"), area_label: formString(data, "area"), radius_km: Number(data.get("radius")), center_lat: Number(data.get("lat")), center_lon: Number(data.get("lon")), keywords: lines(formString(data, "keywords")), sources: lines(formString(data, "sources")) } }, "Profil zapisany.");
+      }}>
+        <label className={`${styles.check} ${styles.full}`}><input name="enabled" type="checkbox" defaultChecked={profile.enabled} />Włącz profil monitorowania</label>
+        <Field label="Obszar"><input name="area" required maxLength={100} defaultValue={profile.area_label} /></Field>
+        <Field label="Promień (km)"><input name="radius" type="number" min={1} max={200} required defaultValue={profile.radius_km} /></Field>
+        <Field label="Szerokość geograficzna"><input name="lat" type="number" step="any" min={-90} max={90} required defaultValue={profile.center_lat ?? ""} /></Field>
+        <Field label="Długość geograficzna"><input name="lon" type="number" step="any" min={-180} max={180} required defaultValue={profile.center_lon ?? ""} /></Field>
+        <Field label="Słowa kluczowe (osobne wiersze lub przecinki)" full><textarea name="keywords" defaultValue={profile.keywords.join("\n")} placeholder="np. instalacja wodociągowa, wentylacja" /></Field>
+        <Field label="Identyfikatory źródeł (osobne wiersze lub przecinki)" full><textarea name="sources" defaultValue={profile.sources.join("\n")} placeholder="np. bzp" /><small>Lista źródeł nie oznacza, że każdy portal jest już podłączony. Sprawdź wynik ostatniego skanu.</small></Field>
+        <div className={`${styles.actions} ${styles.full}`}><button disabled={busy} className={styles.primary}>Zapisz profil</button></div>
+      </form>}
+      {!canWrite && <p className={styles.muted}>Źródła: {profile.sources.join(", ") || "nie skonfigurowano"}</p>}
+      <div className={styles.stack}>
+        <h3>Ostatnie skany</h3>
+        {!last && <p className={styles.muted}>Brak uruchomień do pokazania.</p>}
+        {runs.slice(0, 5).map((run, i) => <div key={run.id ?? i} className={styles.listItem}>
+          <div className={styles.inline}><strong>{displayDate(run.finished_at ?? run.started_at ?? run.created_at)}</strong><span className={styles.chip}>{({ ok: "Zakończony", completed: "Zakończony", success: "Zakończony", partial: "Częściowy", failed: "Błąd", error: "Błąd", running: "W toku", skipped: "Pominięty" } as Record<string, string>)[run.status ?? ""] ?? (run.status || "Status nieznany")}</span></div>
+          {(run.error || run.message || run.details || run.summary) ? <p className={styles.body}>{run.error || run.message || stripText(run.details ?? run.summary)}</p> : null}
+        </div>)}
+      </div>
+    </div>
+  </details>;
+}
+
+function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean; onSubmit: (data: Record<string, unknown>) => Promise<boolean> }) {
+  const [formError, setFormError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    try {
+      setFormError("");
+      const result = await onSubmit({
+        title: formString(data, "title"),
+        wadium: formString(data, "wadium") ? Number(data.get("wadium")) : null,
+        ...Object.fromEntries(["reference", "buyer", "work_location", "source", "source_url", "procedure_url", "notes"].map((key) => [key, formString(data, key) || null])),
+        ...Object.fromEntries(["latitude", "longitude"].map((key) => [key, formString(data, key) ? Number(data.get(key)) : null])),
+        ...Object.fromEntries(["offer_deadline", "questions_deadline", "site_visit_at"].map((key) => [key, dateForApi(formString(data, key))])),
+        formal_checklist: Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),
+      });
+      if (result && !tender) form.reset();
+    } catch (error) { setFormError(error instanceof Error ? error.message : "Sprawdź dane formularza."); }
+  }
+  const checklist = (tender?.formal_checklist ?? {}) as Record<string, unknown>;
+  return <form className={`${styles.grid} ${styles.fieldset}`} onSubmit={submit}>
+    {formError && <p role="alert" className={`${styles.alert} ${styles.full}`}>{formError}</p>}
+    <Field label="Nazwa postępowania" full><input name="title" defaultValue={tender?.title} maxLength={400} required /></Field>
+    <Field label="Numer referencyjny"><input name="reference" defaultValue={tender?.reference ?? ""} maxLength={160} /></Field>
+    <Field label="Zamawiający"><input name="buyer" defaultValue={tender?.buyer ?? ""} maxLength={300} /></Field>
+    <Field label="Miejsce robót (nie adres zamawiającego)"><input name="work_location" defaultValue={tender?.work_location ?? ""} maxLength={300} /></Field>
+    <Field label="Źródło"><input name="source" placeholder="np. BZP" defaultValue={tender?.source ?? ""} maxLength={60} /></Field>
+    <Field label="Szerokość miejsca robót"><input name="latitude" type="number" step="any" min={-90} max={90} defaultValue={tender?.latitude ?? ""} /></Field>
+    <Field label="Długość miejsca robót"><input name="longitude" type="number" step="any" min={-180} max={180} defaultValue={tender?.longitude ?? ""} /></Field>
+    <Field label="Link do ogłoszenia"><input name="source_url" type="url" defaultValue={tender?.source_url ?? ""} /></Field>
+    <Field label="Link do oficjalnej platformy postępowania"><input name="procedure_url" type="url" defaultValue={tender?.procedure_url ?? ""} /></Field>
+    <Field label="Termin oferty (czas polski)"><input name="offer_deadline" type="datetime-local" defaultValue={localDate(tender?.offer_deadline)} /></Field>
+    <Field label="Termin pytań (czas polski)"><input name="questions_deadline" type="datetime-local" defaultValue={localDate(tender?.questions_deadline)} /></Field>
+    <Field label="Wizja lokalna (czas polski)"><input name="site_visit_at" type="datetime-local" defaultValue={localDate(tender?.site_visit_at)} /></Field>
+    <Field label="Wadium (PLN, jeżeli podano)"><input name="wadium" type="number" min={0} step="0.01" defaultValue={tender?.wadium ?? ""} /></Field>
+    <Field label="Notatki: warunki, wadium, ryzyka, wyjaśnienia" full><textarea name="notes" defaultValue={tender?.notes ?? ""} maxLength={18000} /></Field>
+    <div className={`${styles.full} ${styles.grid}`}>
+      <strong className={styles.full}>Sprawdzono w analizie formalnej</strong>
+      {Object.entries(FORMAL_FIELDS).map(([key, name]) =>
+        <label key={key} className={styles.check}><input name={`check-${key}`} type="checkbox" defaultChecked={checklist[key] === true} />{name}</label>
+      )}
+    </div>
+    <div className={`${styles.actions} ${styles.full}`}><button disabled={busy} className={styles.primary}>{tender ? "Zapisz dane i checklistę" : "Dodaj postępowanie"}</button></div>
+  </form>;
+}
+
+function DocumentRevisions({ detail, canWrite, busy, mutate }: { detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
+  return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
+    <h2>Dokumenty i wersje</h2>
+    {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
+    {detail.documents.map((doc) => <article key={doc.id} className={`${styles.listItem} ${styles.stack}`}>
+      <h3>{doc.title}</h3>
+      <p className={styles.muted}>{doc.version != null ? `Wersja ${doc.version} · ` : ""}{displayDate(doc.created_at)}</p>
+      {doc.content_excerpt && <p className={styles.body}>{doc.content_excerpt}</p>}
+      <div>{sourceLink(doc.source_url, "Otwórz dokument źródłowy")}</div>
+    </article>)}
+    {canWrite && <details>
+      <summary>Dodaj wersję, zapis odpowiedzi lub korektę</summary>
+      <form className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const ok = await mutate("document", { tenderId: detail.tender.id, document: { title: formString(data, "title"), source_url: formString(data, "source_url") || null, content_excerpt: formString(data, "content_excerpt") || null } }, "Zapisano wersję dokumentu.");
+        if (ok) form.reset();
+      }}>
+        <Field label="Tytuł" full><input name="title" required maxLength={300} /></Field>
+        <Field label="Adres źródłowy" full><input name="source_url" type="url" /></Field>
+        <Field label="Wyciąg lub opis zmian" full><textarea name="content_excerpt" maxLength={20000} /></Field>
+        <div className={styles.full}><button className={styles.primary} disabled={busy}>Zapisz wersję</button></div>
+      </form>
+    </details>}
+  </section>;
+}
+
+function QuestionForm({ question, tenderId, busy, mutate }: { question?: Question; tenderId: string; busy: boolean; mutate: Mutate }) {
+  return <form className={`${styles.grid} ${styles.fieldset}`} onSubmit={async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const ok = await mutate("saveQuestion", { tenderId, question: { ...(question ? { id: question.id, version: question.version } : {}), title: formString(data, "title"), body: formString(data, "body"), evidence: formString(data, "evidence") } }, "Zapisano roboczą wersję pytania.");
+    if (ok && !question) form.reset();
+  }}>
+    <Field label="Tytuł pytania" full><input name="title" required maxLength={220} defaultValue={question?.title ?? ""} /></Field>
+    <Field label="Treść pytania do zamawiającego" full><textarea name="body" required maxLength={10000} defaultValue={question?.body ?? ""} /></Field>
+    <Field label="Podstawa: dokument, strona, rysunek, poz. przedmiaru" full><textarea name="evidence" maxLength={6000} defaultValue={stripText(question?.evidence)} /></Field>
+    <div className={styles.full}><button className={styles.primary} disabled={busy}>Zapisz szkic</button></div>
+  </form>;
+}
+
+function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Detail; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+  const [copy, setCopy] = useState<{ id: string; status: string } | null>(null);
+  const tenderId = detail.tender.id;
+  const phaseAllowsDrafting = ["detailed", "priced"].includes(detail.tender.status);
+  const externalUrl = parseURL(detail.tender.procedure_url);
+  const approvedQuestions = detail.questions.filter((q) => q.status === "approved");
+  const packet = approvedQuestions.map((q, i) => `${i + 1}. ${formatQuestion(q)}`).join("\n\n");
+  const packetLength = packet.length;
+  return <section className={`${styles.panel} ${styles.stack}`} aria-label="Pytania do zamawiającego">
+    <div className={styles.toolbar}><h2>Pytania do zamawiającego</h2>
+      {canWrite && phaseAllowsDrafting && <button className={styles.button} disabled={busy || !detail.documents.some((doc) => doc.content_excerpt?.trim())} onClick={() => void mutate("draftQuestions", { tenderId }, "Zapisano propozycje do przejrzenia. Niczego nie wysłano.")}>Zaproponuj pytania z dokumentów</button>}
+    </div>
+    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Projekt nie przekazuje treści na zewnątrz. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
+    {canApprove && approvedQuestions.length > 0 && <div className={styles.toolbar}>
+      <p className={styles.muted}>Zatwierdzony pakiet: {approvedQuestions.length} pytań · {packetLength.toLocaleString("pl-PL")} / 10 000 znaków.</p>
+      <button type="button" className={styles.button} disabled={packetLength > 10000} onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(packet);
+          setCopy({ id: "packet", status: "Skopiowano zatwierdzony pakiet. Niczego nie wysłano." });
+        } catch { setCopy({ id: "packet", status: "Schowek niedostępny. Skopiuj treść ręcznie." }); }
+      }}>Kopiuj zatwierdzony pakiet</button>
+      {packetLength > 10000 && <p className={styles.notice}>Pakiet przekracza 10 000 znaków. Kopiuj pytania osobno; tekst nie zostanie obcięty.</p>}
+      {copy?.id === "packet" && <p role="status">{copy.status}</p>}
+    </div>}
+    {!phaseAllowsDrafting && <p className={styles.notice}>Propozycje i nowe szkice są dostępne po drugiej decyzji: „Bierz 2”.</p>}
+    {canWrite && phaseAllowsDrafting && !detail.documents.some((doc) => doc.content_excerpt?.trim()) && <p className={styles.muted}>Aby wygenerować propozycje, dodaj najpierw wyciąg z dokumentu lub treść korekty.</p>}
+    {!detail.questions.length && <p className={styles.muted}>Nie zapisano jeszcze pytań.</p>}
+    {detail.questions.map((question) => {
+      const editable = ["draft", "proposed", "manual"].includes(question.status);
+      const approved = question.status === "approved";
+      const sent = ["sent", "recorded"].includes(question.status);
+      return <article key={`${question.id}:${question.version}`} className={`${styles.listItem} ${styles.stack}`}>
+        <div className={styles.toolbar}>
+          <h3>{question.title || "Pytanie bez tytułu"}</h3>
+          <span className={styles.chip}>{approved ? "Zatwierdzone" : sent ? "Zapisano wysłanie" : editable ? "Szkic" : question.status} · wersja {question.version}</span>
+        </div>
+        <p className={styles.body}>{question.body}</p>
+        {!!question.evidence && <p className={styles.body}><strong>Podstawa: </strong>{stripText(question.evidence)}</p>}
+        {!!question.receipt && <p className={styles.body}><strong>Potwierdzenie z platformy: </strong>{stripText(question.receipt)}</p>}
+        {canWrite && editable && phaseAllowsDrafting && <details><summary>Edytuj szkic</summary><QuestionForm question={question} tenderId={tenderId} busy={busy} mutate={mutate} /></details>}
+        {canApprove && editable && phaseAllowsDrafting && <div><button className={styles.button} disabled={busy} onClick={() => void mutate("approveQuestion", { tenderId, questionId: question.id, version: question.version }, "Zatwierdzono tę wersję pytania. Niczego nie wysłano.")}>Zatwierdź wersję {question.version} (bez wysyłki)</button></div>}
+        {canApprove && approved && <div className={styles.stack}>
+          <div className={styles.actions}>
+            <button type="button" className={styles.button} onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(formatQuestion(question));
+                setCopy({ id: question.id, status: "Skopiowano zatwierdzoną wersję." });
+              } catch { setCopy({ id: question.id, status: "Kopiowanie automatyczne niedostępne. Zaznacz i skopiuj treść powyżej." }); }
+            }}>Kopiuj zatwierdzone pytanie</button>
+            {externalUrl && sourceLink(externalUrl, "Przejdź na zapisaną platformę")}
+          </div>
+          {copy?.id === question.id && <p role="status">{copy.status}</p>}
+          {!externalUrl && <p className={styles.notice}>Nie wpisano adresu używanej platformy. Sprawdź ogłoszenie i uzupełnij oficjalny adres.</p>}
+          <details>
+            <summary>Zarejestruj wysłanie wykonane na platformie</summary>
+            <form className={`${styles.stack} ${styles.fieldset}`} onSubmit={async (event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              await mutate("recordQuestionSent", { tenderId, questionId: question.id, version: question.version, receipt: formString(data, "receipt") }, "Zapisano zgłoszone przez Ciebie potwierdzenie.");
+            }}>
+              <Field label="Numer albo treść potwierdzenia z platformy"><textarea name="receipt" required maxLength={1200} /></Field>
+              <label className={styles.check}><input type="checkbox" required />Potwierdzam, że samodzielnie wysłałem tę wersję na platformie.</label>
+              <div><button className={styles.primary} disabled={busy}>Zapisz potwierdzenie</button></div>
+            </form>
+          </details>
+        </div>}
+      </article>;
+    })}
+    {canWrite && phaseAllowsDrafting && <details><summary>Dodaj pytanie ręcznie</summary><QuestionForm tenderId={tenderId} busy={busy} mutate={mutate} /></details>}
+  </section>;
+}
+
+function ClarificationQueue({ detail, busy, canResolve, mutate }: {detail:Detail;busy:boolean;canResolve:boolean;mutate:Mutate}) {
+  const events=detail.events??[];
+  const resolutions=new Map(events.filter(event=>event.kind==="clarification_resolved").map(event=>[event.detail?.event_id,event]));
+  const answers=events.filter(event=>event.kind==="clarification_logged");
+  const pending=detail.pendingClarifications??answers.filter(event=>!resolutions.has(event.id));
+  const pendingIds=new Set(pending.map(event=>event.id));
+  const finished=answers.filter(event=>!pendingIds.has(event.id)&&resolutions.has(event.id));
+  const latest=detail.estimates?.revision??0;
+  if(!pending.length&&!finished.length)return <p className={styles.muted}>Brak odpowiedzi do rozpatrzenia i rozpatrzonych w ostatnich zdarzeniach.</p>;
+  return <div className={styles.stack}>
+    <p className={pending.length?styles.notice:styles.muted}><strong>Do rozpatrzenia: {pending.length}</strong>. Powiązanie odnotowuje decyzję, ale nie zmienia kwot kosztorysu.</p>
+    {[...pending,...finished].map(answer=>{
+      const resolved=pendingIds.has(answer.id)?undefined:resolutions.get(answer.id);
+      const baseline=answer.detail?.baseline_revision;
+      const linkable=latest>0&&(baseline===undefined||latest>baseline);
+      return <details key={answer.id} className={styles.listItem}>
+        <summary>{answer.detail?.title??"Odpowiedź"} · {resolved?"rozpatrzono":"oczekuje na decyzję"}</summary>
+        <div className={styles.stack}>
+          <small className={styles.muted}>{displayDate(answer.created_at)}</small>
+          <p className={styles.body}>{answer.detail?.excerpt}</p>
+          <p className={styles.body}><strong>Wpływ do sprawdzenia:</strong> {answer.detail?.impact}</p>
+          {baseline!==undefined&&<small className={styles.muted}>Wersja przy rejestracji odpowiedzi: {baseline||"brak zapisanej wyceny"}.</small>}
+          {sourceLink(answer.detail?.source_url,"Otwórz źródło odpowiedzi")}
+          {resolved?<p className={styles.body}><strong>Decyzja:</strong> {resolved.detail?.resolution} · {resolved.detail?.estimate_revision ? "Powiązana wersja kosztorysu: "+resolved.detail.estimate_revision : "Bez zmiany wyceny"}</p>:
+            canResolve&&<form key={latest} className={styles.stack} onSubmit={async(event)=>{
+              event.preventDefault();
+              const data=new FormData(event.currentTarget);
+              const choice=formString(data,"estimate_revision");
+              const resolution=formString(data,"resolution").trim();
+              if(!resolution||(choice!=="none"&&(!linkable||choice!==String(latest))))return;
+              await mutate("resolveClarification",{tenderId:detail.tender.id,eventId:answer.id,resolution,affectsEstimate:choice!=="none",revision:choice==="none"?undefined:Number(choice)},"Zapisano decyzję o wpływie odpowiedzi.");
+            }}>
+              <Field label="Decyzja i uzasadnienie"><textarea name="resolution" maxLength={3000} required placeholder="Co sprawdzono i co zmieniono?"/></Field>
+              <Field label="Powiązanie z wyceną"><select defaultValue="" name="estimate_revision" required>
+                <option value="" disabled>Wybierz po sprawdzeniu odpowiedzi</option>
+                <option value="none">Bez zmiany wyceny</option>
+                {linkable&&<option value={latest}>Powiąż z zapisaną wersją {latest}</option>}
+              </select></Field>
+              <small className={styles.muted}>{linkable?"Jeśli odpowiedź zmienia zakres lub kwoty, powiąż ją dopiero po sprawdzeniu rewizji.":"Aby powiązać zmianę kwot, zapisz nową wersję kosztorysu po rejestracji tej odpowiedzi."}</small>
+              <button type="submit" className={styles.button} disabled={busy}>Zapisz decyzję</button>
+            </form>}
+        </div>
+      </details>;
+    })}
+  </div>;
+}
+
+function TenderDetail({ workspaceId, detail, canWrite, canApprove, busy, mutate, onEstimateSaved }: { workspaceId:string; detail: Detail; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+  const { tender } = detail;
+  const change = (status: Phase) => void mutate("update", { tenderId: tender.id, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
+  const actions: Partial<Record<Phase, [Phase, string]>> = {
+    new: ["formal", "Bierz 1 · dopuszczam analizę formalną"],
+    formal: ["detailed", "Bierz 2 · dopuszczam analizę szczegółową"],
+    observed: ["formal", "Bierz 1 · wróć do analizy formalnej"],
+    detailed: ["priced", "Oznacz jako wycenione"],
+    priced: ["submitted", "Odnotuj ofertę złożoną poza aplikacją"],
+  };
+  const action = actions[tender.status];
+  const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
+  const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
+  return <div className={styles.stack}>
+    <section className={`${styles.panel} ${styles.stack}`} aria-label="Szczegóły postępowania">
+      <div className={styles.toolbar}><h2>{tender.title}</h2><span className={styles.chip}>{PHASES[tender.status] ?? tender.status}</span></div>
+      <div className={styles.actions}>
+        {sourceLink(tender.source_url, "Ogłoszenie źródłowe")}
+        {sourceLink(tender.procedure_url, "Otwórz zapisaną platformę postępowania")}
+      </div>
+      <dl className={styles.facts}>
+        <Fact title="Numer referencyjny">{tender.reference}</Fact><Fact title="Zamawiający">{tender.buyer}</Fact>
+        <Fact title="Miejsce robót">{tender.work_location}</Fact><Fact title="Odległość od środka profilu">{tender.distance_km == null ? "Nie ustalono" : `${tender.distance_km.toLocaleString("pl-PL", { maximumFractionDigits: 1 })} km w linii prostej`}</Fact>
+        <Fact title="Źródło">{tender.source}</Fact><Fact title="Wadium">{tender.wadium != null ? new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN" }).format(Number(tender.wadium)) : null}</Fact>
+        <Fact title="Termin ofert · czas polski">{displayDate(tender.offer_deadline)}</Fact>
+        <Fact title="Termin pytań · czas polski">{displayDate(tender.questions_deadline)}</Fact>
+        <Fact title="Wizja lokalna · czas polski">{displayDate(tender.site_visit_at)}</Fact>
+        <Fact title="Ostatnia aktualizacja rekordu">{displayDate(tender.updated_at)}</Fact>
+      </dl>
+      {tender.notes && <p className={styles.body}>{tender.notes}</p>}
+      <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
+      <p className={styles.phase}>Nowe → Bierz 1 (analiza formalna) → Bierz 2 (analiza szczegółowa) → wycena. Obserwacja nie wydaje zgody na analizę.</p>
+      {canWrite && <div className={styles.actions}>
+        {action && (!["detailed", "submitted"].includes(action[0]) || canApprove) && <button className={styles.primary} disabled={busy} onClick={() => change(action[0])}>{action[1]}</button>}
+        {["new", "formal"].includes(tender.status) && <button className={styles.button} disabled={busy} onClick={() => change("observed")}>Tylko obserwuj</button>}
+        {!["archived", "rejected", "submitted"].includes(tender.status) && <button className={styles.button} disabled={busy} onClick={() => change("rejected")}>Odrzuć</button>}
+        {tender.status !== "archived" && <button className={styles.button} disabled={busy} onClick={() => change("archived")}>Archiwizuj</button>}
+      </div>}
+      {canWrite && <details><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
+    </section>
+    <section className={styles.panel}>
+      <h3>Zmiany opublikowane w źródłach</h3>
+      {(detail.events ?? []).some((event) => event.kind === "source_change") ? <ul>
+        {(detail.events ?? []).filter((event) => event.kind === "source_change").map((event) => <li key={event.id}>
+          {displayDate(event.created_at)}: {event.detail?.title ?? "Zmiana w ogłoszeniu"} {sourceLink(event.detail?.source_url, "Otwórz źródło")}
+          {event.detail?.old_deadline !== event.detail?.new_deadline && <p>Termin ofert: {displayDate(event.detail?.old_deadline)} → {displayDate(event.detail?.new_deadline)}</p>}
+        </li>)}
+      </ul> : <p className={styles.muted}>Nie zarejestrowano zmian w obsługiwanych źródłach. Odpowiedzi i załączniki sprawdzaj także na karcie zamawiającego.</p>}
+    </section>
+    <section className={styles.panel} aria-label="Odpowiedzi zamawiającego">
+      <h3>Odpowiedzi zamawiającego i wpływ na kosztorys</h3>
+      <ClarificationQueue key={tender.id} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
+      {canWrite&&<details><summary>Dodaj odpowiedź zamawiającego</summary>
+        <form className={styles.stack} onSubmit={async(e)=>{
+          e.preventDefault();const form=e.currentTarget,d=new FormData(form);
+          if(await mutate("recordClarification",{tenderId:tender.id,clarification:{title:formString(d,"title"),
+            source_url:formString(d,"source")||null,excerpt:formString(d,"excerpt"),impact:formString(d,"impact")}}))form.reset();
+        }}>
+          <Field label="Tytuł"><input name="title" maxLength={250} required/></Field>
+          <Field label="Link do źródła"><input name="source" type="url"/></Field>
+          <Field label="Treść odpowiedzi"><textarea name="excerpt" maxLength={18000} required/></Field>
+          <Field label="Wpływ na zakres lub wycenę"><textarea name="impact" maxLength={3000} required/></Field>
+          <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
+        </form></details>}
+    </section>
+    {["detailed","priced","submitted","archived"].includes(tender.status)&&<TenderEstimate workspaceId={workspaceId} tenderId={tender.id}
+      key={tender.id} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved}/>}
+    <DocumentRevisions detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
+    <Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />
+  </div>;
+}
+
+export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: { workspaceId: string; canWrite: boolean; canApprove: boolean; canSettings: boolean }) {
+  const [index, setIndex] = useState<Index | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [selected, setSelected] = useState("");
+  const [filter, setFilter] = useState("active");
+  const [onlyInRadius, setOnlyInRadius] = useState(false);
+  const [phrase, setPhrase] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [reload, setReload] = useState(0);
+  const base = `/api/company/tenders?workspaceId=${encodeURIComponent(workspaceId)}`;
+  const api = useCallback(async <T,>(url: string, init?: RequestInit): Promise<T> => {
+    const response = await fetch(url, { cache: "no-store", ...init });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const fallback = response.status === 401 ? "Zaloguj się ponownie, aby otworzyć przetargi." : response.status === 403 ? "Nie masz uprawnień do tej operacji w przestrzeni firmy." : "Nie udało się wykonać operacji.";
+      throw new Error(typeof data?.error === "string" ? data.error : fallback);
+    }
+    if (!data || typeof data !== "object") throw new Error("Serwer nie zwrócił danych przetargów.");
+    return data as T;
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Index>(base, { signal: controller.signal }).then(setIndex).catch((err) => {
+      if (!controller.signal.aborted) setError(err.message);
+    });
+    return () => controller.abort();
+  }, [api, base, reload]);
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    api<Detail>(`${base}&tenderId=${encodeURIComponent(selected)}`, { signal: controller.signal }).then(setDetail).catch((err) => {
+      if (!controller.signal.aborted) setError(err.message);
+    });
+    return () => controller.abort();
+  }, [api, base, selected, reload]);
+  const mutate: Mutate = async (action, extra = {}, message = "") => {
+    if (busy || (!canWrite && !canApprove && !canSettings)) return false;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api<{ tender?: Tender; scan?: { message?: string }; message?: string }>("/api/company/tenders", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspaceId, action, ...extra }),
+      });
+      if (action === "create" && result.tender?.id) setSelected(result.tender.id);
+      setReload((count) => count + 1);
+      setNotice(result.scan?.message ?? result.message ?? message);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Operacja nie powiodła się.");
+      return false;
+    } finally { setBusy(false); }
+  };
+  const visible = useMemo(() => (index?.tenders ?? []).filter((tender) => {
+    const phaseMatches = filter === "all" || (filter === "active" ? !["rejected", "archived"].includes(tender.status) : tender.status === filter);
+    return phaseMatches && (!onlyInRadius || (typeof tender.distance_km === "number" && tender.distance_km <= (index?.settings?.radius_km ?? DEFAULTS.radius_km))) && (!phrase.trim() || [tender.title, tender.reference, tender.buyer, tender.work_location].join(" ").toLocaleLowerCase("pl-PL").includes(phrase.trim().toLocaleLowerCase("pl-PL")));
+  }), [index, filter, phrase, onlyInRadius]);
+  const counts = (index?.tenders ?? []).reduce((value, tender) => ({ ...value, [tender.status]: (value[tender.status] ?? 0) + 1 }), {} as Partial<Record<Phase, number>>);
+  const profile: Settings = { ...DEFAULTS, ...(index?.settings ?? {}), keywords: index?.settings?.keywords ?? [], sources: index?.settings?.sources ?? DEFAULTS.sources };
+  return <main className={`co-page ${styles.shell}`}>
+    <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
+    {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
+    {notice && <p className={styles.notice} role="status">{notice}</p>}
+    {!index && !error && <p role="status" className={styles.panel}>Wczytuję postępowania…</p>}
+    {index && <>
+      {!canWrite && !canApprove && !canSettings && <p className={styles.notice}>Masz dostęp tylko do odczytu. Zmiany i zatwierdzenia wykonuje uprawniona osoba.</p>}
+      <div className={styles.summary} aria-label="Podsumowanie przetargów">
+        {[["Nowe", counts.new], ["Analiza formalna", counts.formal], ["Obserwowane", counts.observed], ["Analiza szczegółowa", counts.detailed]].map(([label, count]) => <div key={label}><small>{label}</small><strong>{count ?? 0}</strong></div>)}
+      </div>
+      <div className={styles.toolbar}><div className={styles.phase}>Skaner: {profile.enabled ? "włączony" : "wyłączony"}</div><div className={styles.actions}>
+        {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
+        <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
+      </div></div>
+      <Profile profile={profile} runs={index.runs ?? []} canWrite={canSettings} busy={busy} mutate={mutate} />
+      {canWrite && <details className={styles.panel}><summary>Dodaj postępowanie ręcznie</summary><TenderForm busy={busy} onSubmit={(tender) => mutate("create", { tender }, "Dodano postępowanie.")} /></details>}
+      <div className={styles.split}>
+        <section className={`${styles.panel} ${styles.stack}`} aria-label="Lista postępowań">
+          <h2>Lista postępowań ({visible.length})</h2>
+          <Field label="Szukaj w tytule, numerze lub miejscowości"><input type="search" value={phrase} onChange={(event) => setPhrase(event.target.value)} /></Field>
+          <Field label="Etap"><select value={filter} onChange={(event) => setFilter(event.target.value)}>
+            <option value="active">Aktywne</option><option value="all">Wszystkie</option>
+            {Object.entries(PHASES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></Field>
+          <label className={styles.check}><input type="checkbox" checked={onlyInRadius} onChange={(e) => setOnlyInRadius(e.target.checked)} />Tylko potwierdzona lokalizacja w promieniu</label>
+          <div className={styles.cards}>{visible.map((tender) => <button type="button" className={styles.card} key={tender.id} aria-pressed={selected === tender.id} onClick={() => { setError(""); setSelected(tender.id); }}>
+            <span className={styles.chip}>{PHASES[tender.status] ?? tender.status}</span><strong>{tender.title}</strong>
+            <small>{[tender.reference, tender.work_location].filter(Boolean).join(" · ") || "Brak numeru lub miejsca robót"}</small>
+            <small>{typeof tender.distance_km === "number" ? `${tender.distance_km.toLocaleString("pl-PL")} km w linii prostej` : "Nie potwierdzono odległości"}</small>
+            <small>Oferty: {displayDate(tender.offer_deadline)}</small>
+          </button>)}</div>
+          {!visible.length && <p className={styles.muted}>Brak postępowań pasujących do tego widoku.</p>}
+        </section>
+        {selected ? (detail?.tender.id === selected ? <TenderDetail workspaceId={workspaceId} detail={detail} onEstimateSaved={(revision)=>setDetail((current)=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} /> : !error && <p className={styles.panel} role="status">Wczytuję szczegóły…</p>) : <p className={styles.panel}>Wybierz postępowanie, aby zobaczyć jego dokumenty, warunki i pytania.</p>}
+      </div>
+    </>}
+  </main>;
+}
