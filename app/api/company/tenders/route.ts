@@ -7,6 +7,7 @@ import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
 import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { buyerHistory, BUYER_HISTORY_LIMIT, BUYER_AWARD_LIMIT } from "@/lib/tenders/buyer-history";
+import {marketHistory,MARKET_HISTORY_LIMIT} from "../../../../lib/tenders/market-chronology";
 import {marketPortfolio,MARKET_EVENT_KINDS,PORTFOLIO_EVENT_LIMIT} from "@/lib/tenders/market-portfolio";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
@@ -172,9 +173,10 @@ export async function GET(request:Request){
         return reply({history:buyerHistory(buyer,tenderId,rows,events,result.count??null)});
       }
       if(format==="market-comparison"){
-        const kinds=["hypothetical_price_frozen","market_opening_logged","market_award_logged"] as const;
-        const records=await Promise.all(kinds.map(kind=>db.from("tender_events").select("id,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle()));
-        return reply({benchmark:checked(records[0]),opening:checked(records[1]),award:checked(records[2])});
+        const events=(kind:string)=>db.from("tender_events").select("id,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false});
+        const [benchmark,openingRows,awardRows]=await Promise.all([events("hypothetical_price_frozen").limit(1).maybeSingle(),events("market_opening_logged").limit(MARKET_HISTORY_LIMIT+1),events("market_award_logged").limit(MARKET_HISTORY_LIMIT+1)]);
+        const opening=marketHistory(checked(openingRows)??[]),award=marketHistory(checked(awardRows)??[]);
+        return reply({benchmark:checked(benchmark),opening:opening.latest,award:award.latest,history:{opening:opening.history,award:award.history,limit:MARKET_HISTORY_LIMIT,truncated:opening.truncated||award.truncated}});
       }
       if(format==="estimate"||format==="xlsx"){
         const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)

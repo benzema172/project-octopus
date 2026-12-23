@@ -18,3 +18,8 @@ test("known empty opening, zero budget and missing benchmark don't fabricate com
  const p=marketPortfolio(cases,[event("a","market_opening_logged",o([],0)),event("a","hypothetical_price_frozen",b(100)),event("c","market_award_logged",{...d,outcome:"selected",bidder:"X",gross:20})],false);
  expect(p.rows[0]).toMatchObject({hypotheticalRank:1,vsBudget:null,vsLowest:null,opening:{offerCount:0,lowestGross:null,budgetGross:0}});expect(p.rows[1].vsAward).toBeNull();
 });
+test("a delayed historical opening and cancelled notice cannot replace more recently published official records",()=>{
+ const old={...d,publishedAt:"2026-12-22T12:05:00Z"};
+ const p=marketPortfolio(cases,[event("a","market_opening_logged",{...o([999],null),...old}),event("a","market_opening_logged",o([100,120],200)),event("a","market_award_logged",{...old,outcome:"cancelled"}),event("a","market_award_logged",{...d,outcome:"selected",bidder:"B",gross:120})],false);
+ expect(p.rows[0]).toMatchObject({opening:{lowestGross:100,offerCount:2},award:{outcome:"selected",gross:120}});
+});

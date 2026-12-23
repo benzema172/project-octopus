@@ -11,3 +11,7 @@ describe("exact buyer history",()=>{
  it("unverified source never becomes award",()=>{expect(buyerHistory("Gmina","a",[b],[{tender_id:"b",detail:{...award,sourceUrl:"javascript:foo"}}],1).cases[0].award).toBeNull();});
  it("bounded rows, clear partial events, null count if incompatible",()=>{const rows=Array.from({length:31},(_,i)=>({...b,id:String(i)})),events=Array.from({length:101},()=>({tender_id:"1",detail:award}));const r=buyerHistory("Gmina","a",rows,events,2);expect(r.cases.length).toBe(25);expect(r.eventsTruncated).toBe(true);expect(r.total).toBeNull();});
 });
+it("uses publication time rather than time of late historical import",()=>{
+ const r=buyerHistory("Gmina","a",[b],[{tender_id:"b",detail:{...award,publishedAt:"2026-12-20T08:00:00Z",outcome:"cancelled"}},{tender_id:"b",detail:award}],1);
+ expect(r.cases[0].award).toMatchObject({outcome:"selected",gross:120});
+});

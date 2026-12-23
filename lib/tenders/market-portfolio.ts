@@ -1,3 +1,4 @@
+import {latestPublication} from "./market-chronology";
 import {money} from "./market-comparison";
 import {externalLink} from "./policy";
 export const PORTFOLIO_EVENT_LIMIT=50;
@@ -26,16 +27,16 @@ function award(raw:unknown){
  const gross=positive(x.gross),bidder=typeof x.bidder==="string"?x.bidder.trim():"";
  return x.outcome==="selected"&&gross!==null&&bidder&&bidder.length<=250?{sourceUrl,publishedAt,outcome:"selected" as const,gross,bidder}:null;
 }
-/** Input comes from a workspace-scoped event query, latest created_at/id first per kind. Only latest saved record per case/kind is used; invalid latest is unknown, not replaced with stale data. */
+/** Input comes from a workspace-scoped event query, latest created_at/id first per kind. Latest published record per case/kind is used (record order breaks ties); invalid selected record is unknown. */
 export function marketPortfolio(cases:readonly PortfolioCase[],events:readonly PortfolioEvent[],truncated:boolean){
- const allowed=new Map(cases.map(c=>[c.id,c])),latest=new Map<string,Partial<Record<Kind,unknown>>>();
+ const allowed=new Map(cases.map(c=>[c.id,c])),latest=new Map<string,Partial<Record<Kind,PortfolioEvent[]>>>();
  for(const event of events){if(!event.tender_id||!allowed.has(event.tender_id)||!(MARKET_EVENT_KINDS as readonly string[]).includes(event.kind))continue;
   const kind=event.kind as Kind,old=latest.get(event.tender_id)??{};
-  if(!Object.prototype.hasOwnProperty.call(old,kind))old[kind]=event.detail;
+  (old[kind]??=[]).push(event);
   latest.set(event.tender_id,old);
  }
  const rows=[...latest].map(([id,e])=>{
-  const c=allowed.get(id)!,b=obj(e.hypothetical_price_frozen),benchmark=b.not_submitted===true?positive(b.gross):null,o=opening(e.market_opening_logged),a=award(e.market_award_logged);
+  const c=allowed.get(id)!,b=obj(e.hypothetical_price_frozen?.[0]?.detail),benchmark=b.not_submitted===true?positive(b.gross):null,o=opening(latestPublication(e.market_opening_logged??[])?.detail),a=award(latestPublication(e.market_award_logged??[])?.detail);
   const lowest=o?.prices.length?Math.min(...o.prices):null,budget=o?.budgetGross??null;
   const hypotheticalRank=benchmark!==null&&o?1+o.prices.filter(p=>p<benchmark).length:null,hypotheticalRankThrough=hypotheticalRank!==null&&o?hypotheticalRank+o.prices.filter(p=>p===benchmark).length:null;
   return {id,title:c.title,buyer:c.buyer??null,sourceUrl:source(c.source_url),benchmark,benchmarkRevision:benchmark!==null&&Number.isSafeInteger(b.estimateRevision)&&Number(b.estimateRevision)>0?Number(b.estimateRevision):null,
