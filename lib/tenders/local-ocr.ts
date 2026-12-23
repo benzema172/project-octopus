@@ -1,6 +1,15 @@
 export const LOCAL_OCR_MAX_BYTES=2*1024*1024;
 export const LOCAL_OCR_MAX_PIXELS=4_000_000;
 export const LOCAL_OCR_TIMEOUT_MS=60_000;
+export const LOCAL_OCR_PDF_MAX_BYTES=10*1024*1024;
+export const LOCAL_OCR_PDF_MAX_PAGES=200;
+export function isOcrPdf(file:{name:string;type:string}){return /\.pdf$/i.test(file.name)||file.type==="application/pdf";}
+export function validateOcrPdf(bytes:ArrayBuffer,page:string):number{
+ const b=new Uint8Array(bytes);
+ if(b.length<8||b.length>LOCAL_OCR_PDF_MAX_BYTES||[37,80,68,70,45].some((x,i)=>b[i]!==x))throw Error("Wybierz prawidłowy PDF (maks. 10 MB).");
+ if(!/^\d{1,3}$/.test(page)||Number(page)<1||Number(page)>LOCAL_OCR_PDF_MAX_PAGES)throw Error("Podaj numer strony PDF od 1 do 200.");
+ return Number(page);
+}
 export function validateOcrImage(bytes:ArrayBuffer):{width:number;height:number}{
  const view=new DataView(bytes);
  const fail=()=>{throw new Error("Wybierz prawidłowy obraz PNG lub JPEG (maks. 2 MB, 4 megapiksele).");};

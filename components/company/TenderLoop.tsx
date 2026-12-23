@@ -12,6 +12,7 @@ import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
 import TenderFreeAi from "./TenderFreeAi";
 import TenderLocalAi from "./TenderLocalAi";
+import TenderSemanticSearch from "./TenderSemanticSearch";
 import {mergeAiKeywordDraft} from "@/lib/tenders/ai-keywords";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
@@ -862,6 +863,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc.</p>}
             {subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")&&<p className={styles.notice}>Starsza odpowiedź serwera: dodatkowy podzbiór zweryfikowano jedynie na bieżącej stronie; licznik globalny nie jest potwierdzony.</p>}
             {pageStatus}
+            {indexReady&&visible.length>0&&<TenderSemanticSearch key={indexKey+":semantic"} cases={visible} onSelect={selectTender}/>}
             {indexReady&&visible.length>0&&<ComparableTenderCards key={indexKey} now={now} {...cardProps} tenders={visible}/>}
             {indexReady&&!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań na tej stronie</h3><p>Zmień filtry lub przejdź do następnej strony, jeżeli jest dostępna.</p></div>}
             {pageControls}

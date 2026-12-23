@@ -1,0 +1,7 @@
+Sentence Transformers: static-similarity-mrl-multilingual-v1
+Original authors and license: https://huggingface.co/sentence-transformers/static-similarity-mrl-multilingual-v1
+Original revision: b68f4122911bcffcd6e1f695f2d99cd6788972d8
+Quantized and truncated by Univo (128 dimensions, int8): https://huggingface.co/univo-models/static-similarity-mrl-multilingual-int8-128
+Pinned revision: ee7c2cb71e6948246b2bf45ef47083d215d69f2a
+Weights are distributed unchanged from the pinned derivative. License: Apache-2.0 (LICENSE).
+The model uses learned static token embeddings and normalized mean pooling, not a generative language model.

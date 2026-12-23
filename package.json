@@ -26,13 +26,14 @@
     "test:e2e": "npm run test:e2e-upload && npm run test:e2e-core && npm run test:e2e-lifecycle",
     "verify:malware-scanner": "node scripts/verify-malware-scanner.mjs",
     "report:ai-quality": "node scripts/ai-quality-report.mjs",
-    "predev": "node scripts/prepare-tender-ocr-assets.mjs",
-    "prebuild": "node scripts/prepare-tender-ocr-assets.mjs",
-    "prebuild:app": "node scripts/prepare-tender-ocr-assets.mjs"
+    "predev": "node scripts/prepare-tender-ocr-assets.mjs && node scripts/prepare-tender-semantic-assets.mjs",
+    "prebuild": "node scripts/prepare-tender-ocr-assets.mjs && node scripts/prepare-tender-semantic-assets.mjs",
+    "prebuild:app": "node scripts/prepare-tender-ocr-assets.mjs && node scripts/prepare-tender-semantic-assets.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1116.0",
     "@aws-sdk/s3-request-presigner": "3.1116.0",
+    "@hyzyla/pdfium": "3.0.1",
     "@supabase/ssr": "0.12.4",
     "@supabase/supabase-js": "2.112.3",
     "@tesseract.js-data/eng": "1.0.0",

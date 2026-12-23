@@ -3,5 +3,5 @@ import {openNexusCaptureCron} from "@/lib/tenders/open-nexus-cron";
 export const runtime="nodejs";
 export const maxDuration=60;
 export const dynamic="force-dynamic";
-// Isolated opt-in service dispatch; no installed schedule or workspace input.
+// Isolated signed dispatch; DB requires an active opted-in workspace. No caller-supplied scope.
 export function POST(request:Request){return openNexusCaptureCron(request,getOptionalEnv("TENDERLOOP_CRON_SECRET"));}

@@ -206,7 +206,11 @@ export async function GET(request:Request){
     if(params.get("format")==="open_nexus_coverage"){
       const hours=params.get("hours")??"24";
       if(!/^\d{1,2}$/.test(hours)||Number(hours)<1||Number(hours)>48||params.getAll("hours").length>1)throw new InputError("Nieprawidłowy okres pokrycia CSV.");
-      return reply({coverage:checked(await db.rpc("tender_open_nexus_coverage",{p_hours:Number(hours)}))});
+      const [coverage,settings,role]=await Promise.all([db.rpc("tender_open_nexus_coverage",{p_hours:Number(hours)}),
+        db.from("tender_settings").select("enabled,open_nexus_daily_enabled,open_nexus_hourly_enabled").eq("workspace_id",workspaceId).maybeSingle(),
+        getWorkspaceRoleForUser(reader,workspaceId)]);
+      const profile=checked(settings);
+      return reply({coverage:{...object(checked(coverage)),workspaceDailyEnabled:profile?.open_nexus_daily_enabled===true,workspaceHourlyEnabled:profile?.open_nexus_hourly_enabled===true,dailyScannerEnabled:profile?.enabled===true,canManageDaily:["owner","admin"].includes(role??"")}});
     }
     if(params.get("format")==="deferred"){
       const filter=params.get("filter")??"all",pageText=params.get("page")??"0";
@@ -266,8 +270,20 @@ export async function POST(request:Request){
     const workspaceId=uuid(b.workspaceId,"firma");
     const action=trim(b.action,35);
     const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
-    const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds","rotationSettings"].includes(action)?"admin":"write");
+    const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds","rotationSettings","openNexusDaily","openNexusHourly"].includes(action)?"admin":"write");
     const db=createServiceSupabaseClient();
+    if(action==="openNexusDaily"||action==="openNexusHourly"){
+      const role=await getWorkspaceRoleForUser(user,workspaceId);
+      if(!["owner","admin"].includes(role??""))throw new InputError("Wymagany właściciel lub administrator firmy.",403);
+      if(typeof b.enabled!=="boolean")throw new InputError("Wymagana wyraźna decyzja.");
+      if(b.enabled){
+        const profile=checked(await db.from("tender_settings").select("enabled").eq("workspace_id",workspaceId).maybeSingle());
+        if(!profile?.enabled)throw new InputError("Najpierw włącz i zapisz skaner dzienny.");
+      }
+      const enabled=checked(await db.rpc(action==="openNexusHourly"?"set_tender_open_nexus_hourly":"set_tender_open_nexus_daily",{p_workspace:workspaceId,p_enabled:b.enabled}));
+      await insertEvent(db,workspaceId,null,user.id,action==="openNexusHourly"?"open_nexus_hourly_changed":"open_nexus_daily_changed",{enabled});
+      return reply({ok:true,enabled});
+    }
     if(action==="settings"){
       const x=object(b.settings);
       const sourceInput=Array.isArray(x.sources)?x.sources:[];

@@ -1,4 +1,6 @@
 import "server-only";
+import { captureDailyOpenNexus } from "./open-nexus-daily";
+import type {PlanDiscovery} from "./plan-discovery";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
@@ -15,7 +17,7 @@ import { reviewPatch,reviewPendingLocations,EMPTY_LOCATION_REVIEW,type LocationR
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
-export type ScanSettings = typeof defaults & { workspace_id?: string };
+export type ScanSettings = typeof defaults & { workspace_id?: string; open_nexus_daily_enabled?: boolean };
 type CaseRecord = { id: string; source: string; external_id: string; revision_key: string | null; status: string; offer_deadline: string | null; reference: string | null; published_at: string | null };
 type Database = ReturnType<typeof createServiceSupabaseClient>;
 
@@ -32,7 +34,7 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
@@ -64,6 +66,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     if (claim.error || !claim.data) throw claim.error ?? new Error("Nie rozpoczęto skanu.");
     runId=claim.data.id as string;
   }
+  const planDiscoveryPromise=mode==="daily"&&input.loadPlanDiscovery?input.loadPlanDiscovery().catch(()=>undefined):undefined;
   let multiComplete=0,multiPartial=0,multiMixed=0,multiEnriched=0;
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
@@ -79,6 +82,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     if(!deferredClaims.has(deferredKey(n))||deferredDone.some(x=>deferredKey(x)===deferredKey(n)))return;
     deferredDone.push({source:n.source,external_id:n.external_id});if(replayed)deferredSummary.replayed++;
   };
+  const dailyCsv=mode==="daily"&&settings.open_nexus_daily_enabled===true ? captureDailyOpenNexus(db,workspaceId,runId) : undefined;
   let status:"ok"|"partial"|"error"="error";
   try {
     const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,deferAddresses:true,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province,regionalWindow:window}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
@@ -326,7 +330,10 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||deferredSummary.failed||deferredSummary.overflow||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
-  const summary={created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+ const openNexusDaily=dailyCsv?await dailyCsv:undefined;
+  if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
+  const planDiscovery=await planDiscoveryPromise;
+  const summary={...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

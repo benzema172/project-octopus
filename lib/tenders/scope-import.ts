@@ -32,7 +32,7 @@ export function parseScopeCsv(raw: string): { rows: ImportedScopeRow[]; errors: 
   for(const [i,line] of filled.entries()){
     const [label,unit,q,reference]=line;
     const quantity=Number(q?.replace(",","."));
-    if(line.length!==4||!label||label.length>250||!unit||unit.length>24||!reference||reference.length>250||!/^\d+(?:[,.]\d{1,4})?$/.test(q)||!Number.isFinite(quantity)||quantity<=0||quantity>1e8){
+    if(line.length!==4||!label||label.length>250||!unit||unit.length>24||!reference||reference.length>250||!/^\d+(?:[,.]\d{1,6})?$/.test(q)||!Number.isFinite(quantity)||quantity<=0||quantity>1e8){
       errors.push("Pozycja "+(i+1)+": wymagane są opis, jednostka, dodatnia ilość i odwołanie.");continue;
     }
     const key=[label,unit,reference].map(v=>v.normalize("NFC").toLocaleLowerCase("pl-PL").replace(/\s+/g," ")).join("\u001F");

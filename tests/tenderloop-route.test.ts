@@ -386,13 +386,48 @@ describe("TenderLoop Open Nexus coverage read-only",()=>{
  it("requires membership and validates bounded hours, without exposing global configuration writes",async()=>{
   const base=url+"?workspaceId="+workspaceId+"&format=open_nexus_coverage";
   mock.rpc.mockResolvedValueOnce({data:{enabled:false,schedulerInstalled:false,windows:[]},error:null});
-  expect((await GET(new Request(base+"&hours=24"))).status).toBe(200);
+  const settings=query({enabled:true,open_nexus_daily_enabled:false});mock.from.mockReturnValueOnce(settings);
+  const response=await GET(new Request(base+"&hours=24"));expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({coverage:{workspaceDailyEnabled:false,dailyScannerEnabled:true,canManageDaily:false}});
+  expect(settings.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
   expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("tender_open_nexus_coverage",{p_hours:24});mock.rpc.mockClear();
   expect((await GET(new Request(base+"&hours=99"))).status).toBe(400);
   mock.membership.mockResolvedValueOnce(null);expect((await GET(new Request(base))).status).toBe(403);expect(mock.rpc).not.toHaveBeenCalled();
  });
 });
 
+describe("Open Nexus workspace daily opt-in",()=>{
+ it("denies members and invalid decisions; admin explicit scoped only",async()=>{
+  expect((await POST(post({action:"openNexusDaily",enabled:true}))).status).toBe(403);
+  expect(mock.rpc).not.toHaveBeenCalled();
+  mock.membership.mockResolvedValue("admin");
+  expect((await POST(post({action:"openNexusDaily",enabled:"true"}))).status).toBe(400);
+  mock.from.mockReturnValueOnce(query({enabled:false}));
+  expect((await POST(post({action:"openNexusDaily",enabled:true}))).status).toBe(400);
+  expect(mock.rpc).not.toHaveBeenCalled();
+  const settings=query({enabled:true}),insert=vi.fn().mockResolvedValue({data:null,error:null});
+  mock.from.mockReturnValueOnce(settings).mockReturnValueOnce({insert});
+  mock.rpc.mockResolvedValueOnce({data:true,error:null});
+  const res=await POST(post({action:"openNexusDaily",enabled:true}));
+  expect(res.status).toBe(200);
+  expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("set_tender_open_nexus_daily",{p_workspace:workspaceId,p_enabled:true});
+  expect(settings.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+  expect(insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:workspaceId,kind:"open_nexus_daily_changed"}));
+ });
+});
+describe("Open Nexus hourly consent action",()=>{
+ it("requires owner/admin and explicit consent; daily opt-in does not write hourly",async()=>{
+  expect((await POST(post({action:"openNexusHourly",enabled:true}))).status).toBe(403);
+  expect(mock.rpc).not.toHaveBeenCalled();
+  mock.membership.mockResolvedValue("owner");
+  const settings=query({enabled:true}),insert=vi.fn().mockResolvedValue({data:null,error:null});
+  mock.from.mockReturnValueOnce(settings).mockReturnValueOnce({insert});
+  mock.rpc.mockResolvedValueOnce({data:true,error:null});
+  expect((await POST(post({action:"openNexusHourly",enabled:true}))).status).toBe(200);
+  expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("set_tender_open_nexus_hourly",{p_workspace:workspaceId,p_enabled:true});
+  expect(insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:workspaceId,kind:"open_nexus_hourly_changed"}));
+ });
+});
 describe("TenderLoop Open Nexus local candidate preview",()=>{
  it("requires membership and only invokes the bounded workspace read RPC",async()=>{
   const base=url+"?workspaceId="+workspaceId+"&format=open_nexus_candidates";

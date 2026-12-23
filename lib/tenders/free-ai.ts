@@ -32,14 +32,14 @@ export function freeCatalog(raw:unknown):FreeModel[]{
   }
   return [...found.values()].sort((a,b)=>a.id.localeCompare(b.id)).slice(0,100);
 }
-export function parseFreeAiInput(raw:unknown){
+export function parseFreeAiInput(raw:unknown,modelAllowed:(id:unknown)=>id is string=isFreeModelId){
   const x=object(raw);
-  if(Object.keys(x).some(k=>!allowedInputKeys.has(k))||x.publicOnly!==true||!isFreeModelId(x.model)||typeof x.task!=="string"||!Object.hasOwn(FREE_AI_TASKS,x.task)||typeof x.fragment!=="string"||x.fragment.trim().length<15||x.fragment.length>5000)throw new Error("Wybierz darmowy model, zadanie i potwierdź wyłącznie publiczny fragment 15–5000 znaków.");
+  if(Object.keys(x).some(k=>!allowedInputKeys.has(k))||x.publicOnly!==true||!modelAllowed(x.model)||typeof x.task!=="string"||!Object.hasOwn(FREE_AI_TASKS,x.task)||typeof x.fragment!=="string"||x.fragment.trim().length<15||x.fragment.length>5000)throw new Error("Wybierz darmowy model, zadanie i potwierdź wyłącznie publiczny fragment 15–5000 znaków.");
   return {model:x.model,task:x.task as FreeAiTask,fragment:x.fragment.trim()};
 }
 const ORIGIN="https://openrouter.ai/api/v1";
 export class FreeAiError extends Error{constructor(message:string,public status=503){super(message);}}
-async function boundedJson(response:Response,max:number){
+export async function boundedJson(response:Response,max:number){
   if(response.status===429||response.status===402)throw new FreeAiError("Limit darmowego dostępu lub brak bezpłatnej dostępności. Nie uruchomiono płatnego modelu.",429);
   if(!response.ok||!response.body)throw new FreeAiError("Dostawca nie odpowiedział poprawnie.");
   const reader=response.body.getReader(),decoder=new TextDecoder();let size=0,text="";
@@ -58,18 +58,23 @@ export async function runFreeAi(input:ReturnType<typeof parseFreeAiInput>,key:st
   if(!allowed.some(m=>m.id===input.model))throw new FreeAiError("Model zniknął z aktualnego katalogu 0 USD. Wybierz inny.",409);
   const r=await fetcher(ORIGIN+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},body:JSON.stringify(freeAiRequest(input)),redirect:"error",cache:"no-store",signal:AbortSignal.timeout(30000)});
   const data=object(await boundedJson(r,256*1024)),usage=object(data.usage);
-  if(data.error||!isZero(usage.cost))throw new FreeAiError("Dostawca nie potwierdził kosztu 0 USD. Wyniku nie użyto; sprawdź konfigurację.",502);
+  if(data.error||!isZero(usage.cost)||data.is_byok===true||usage.is_byok===true||data.byok===true)throw new FreeAiError("Dostawca nie potwierdził kosztu 0 USD. Wyniku nie użyto; sprawdź konfigurację.",502);
   const model=typeof data.model==="string"?data.model:"";
   const expected=input.model===FREE_ROUTER?allowed.some(m=>m.id!==FREE_ROUTER&&(m.id===model||m.id.replace(/:free$/,"")===model)):model===input.model||model===input.model.replace(/:free$/,"");
   if(!expected)throw new FreeAiError("Zwrócono nieoczekiwany model. Wyniku nie użyto.",502);
   const first=Array.isArray(data.choices)?object(data.choices[0]):{},message=object(first.message),answer=message.content;
-  if(typeof answer!=="string"||!answer.trim())throw new FreeAiError("Dostawca nie zwrócił odpowiedzi tekstowej.",502);
+  if(typeof answer!=="string"||!answer.trim()||answer.includes(key))throw new FreeAiError("Dostawca nie zwrócił bezpiecznej odpowiedzi tekstowej.",502);
   if(first.finish_reason&&first.finish_reason!=="stop"&&first.finish_reason!=="length")throw new FreeAiError("Odpowiedź modelu nie została ukończona bezpiecznie.",502);
   return {answer:answer.slice(0,8000),requestedModel:input.model,returnedModel:model,costUsd:0,publicOnly:true,truncated:first.finish_reason==="length"||answer.length>8000};
 }
 export const FREE_AI_PROVIDER_NOTES=[
   {name:"OpenRouter — warianty :free",text:"Katalog aktualny na żądanie, 0 USD; limit platformy typowo 50 zapytań/dobę, 20/min dla kont bez zakupu kredytów. Dostępność zmienna.",url:"https://openrouter.ai/docs/api_reference/limits"},
+  {name:"Google Gemini — projekt bez rozliczeń",text:"Wymaga osobnego klucza i osobnych uprawnień tylko do odczytu. Przed analizą potwierdza brak rozliczeń w Google Cloud; limit bezpłatny jest egzekwowany przez Google.",url:"https://ai.google.dev/gemini-api/docs/billing"},
   {name:"Groq",text:"Osobne limity Free. Włączenie płatnego planu zmienia zasady; integracja nieaktywna.",url:"https://console.groq.com/docs/rate-limits"},
   {name:"Cloudflare Workers AI",text:"Limit 10 000 neuronów/dobę na Free. Plan Paid nalicza po przekroczeniu; integracja nieaktywna.",url:"https://developers.cloudflare.com/workers-ai/platform/pricing/"},
   {name:"Modele otwartowagowe",text:"Własny serwer może uruchamiać modele lokalnie, np. rodzinę Qwen, Gemma, Mistral lub Llama; sprzęt i energia nie są darmowe. Brak podłączonego serwera.",url:"https://openrouter.ai/collections/free-models"},
 ] as const;
+
+// Exact, reviewed Standard text models with documented free input/output (2026-12-23).
+export const GEMINI_FREE_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash"] as const;
+export const isGeminiFreeModel=(id:unknown):id is string=>typeof id==="string"&&GEMINI_FREE_MODELS.some(m=>m===id);
