@@ -21,3 +21,34 @@ Proponowana odrębna integracja: opt-in ustawienie admina OFF domyślnie, rozsze
 RPC `read_tender_open_nexus_candidates(p_workspace uuid,p_limit integer default 100)` wyłącznie `service_role`, `SECURITY INVOKER`, pusty search_path. Warstwa serwera musi najpierw sprawdzić dostęp użytkownika do tego workspace i modułu inwestycji; nie jest to publiczna trasa ani funkcja dla przeglądarki. Używa wyłącznie zapisanego profilu `tender_settings` (promień 1–150 km i współrzędne); nieważny/brak profilu zwraca `profile_missing` bez globalnej listy. Nie modyfikuje konfiguracji, stanów, przypadków ani źródeł. Zwraca maksymalnie 100 aktywnych lokalnych rekordów z najnowszego snapshotu na identyfikator (najpierw deduplikacja, potem aktualny termin ofert i 14-dniowa retencja). Dokładne liczniki `inside`, `borderline`, `outside`, `unknown` i `totalLocal` oraz `truncated` — nie tworzymy fałszywych pinezek lokalizacji nieznanej. Najpierw potwierdzone wewnątrz, potem graniczne, wg terminu. Branża nie została sprawdzona przez ten podgląd (`industryCheck: not_verified`); nie oznacza kwalifikacji do udziału. Podgląd nie stanowi dowodu, że wszystkie godziny/źródła skanera zostały sprawdzone; połączenie z osobną metryką pokrycia jest konieczne.
 
 Struktura wyniku: `{state,asOf,limit,truncated,profile:{radiusKm,areaLabel}|null,sourceAttribution,industryCheck,counts:{active,inside,borderline,outside,unknown,totalLocal},candidates:[{external_id,title,buyer,source_url,source_attribution,offer_deadline,window_start,observed_at,work_location,latitude,longitude,location_accuracy_km,location_simc,location_review_source,location_bucket,distance_km,existing_match_count,existing_cases:[{id,title,status}]}]}`. Własne istniejące sprawy dopasowane wyłącznie przez identyczny canonical URL z `source_url` lub `procedure_url`. Jeśli więcej niż jedna taka sprawa, pokazujemy dokładny licznik i do trzech ID/tytułów, bez automatycznego wyboru/łączenia. Nie ujawniamy spraw innych workspace, nie porównujemy samych tytułów, nie importujemy i nie tworzymy przypadków. Odczyt działa również gdy pozostały cache z wyłączonego źródła, ale usuwa logicznie wszystko poza zdefiniowaną retencją; pokrycie/aktywację źródła należy pokazać oddzielnie. Brak wdrożenia lub połączenia z UI.
+
+## 2.0 – opcjonalny planista (wyłącznie operator systemu)
+Migracja `20261223143000_tenderloop_open_nexus_schedule.sql` dodaje rezerwację wysyłki i odczyt stanu planisty. **Nie instaluje zadania, nie włącza źródła i nie wykonuje ruchu sieciowego.** Nie wystawiamy globalnego przełącznika administratorowi pojedynczej firmy: zmiana ma skutki dla wszystkich workspace. Operator systemu może odrębnie zainstalować i włączyć zadanie. Poniższe czynności wymagają potwierdzonego uprawnienia operatora oraz weryfikacji aktualnego oficjalnego API, produkcyjnego hosta, wdrożonej ścieżki i istniejącego klucza Vault/Vercel. Nie ustanawiają żadnych nowych sekretów i nie modyfikują innych zadań.
+
+1. Pozostaw cache OFF (`select public.set_tender_open_nexus_capture_enabled(false);`). Upewnij się, że nie istnieje inne zadanie wysyłające żądania do tej samej ścieżki. Przy `cron.timezone=GMT` zainstaluj tylko jedno zadanie `tenderloop-open-nexus-hourly` o harmonogramie `5 * * * *`. W poleceniu użyj rzeczywistego zweryfikowanego hosta, nie adresu dostarczonego przez użytkownika.
+2. Treść polecenia (nie wykonywać jako test produkcyjny):
+
+```sql
+DO $open_nexus$
+DECLARE signing_key text; epoch bigint; mac text;
+BEGIN
+  -- Retencja również przy wyłączonym pobieraniu, bez żądania zewnętrznego.
+  PERFORM public.prune_tender_open_nexus_expired(24);
+  SELECT decrypted_secret INTO STRICT signing_key FROM vault.decrypted_secrets
+    WHERE name='tenderloop_cron_signing_key';
+  IF signing_key IS NULL OR length(signing_key)=0 THEN RETURN; END IF;
+  IF NOT public.claim_tender_open_nexus_dispatch() THEN RETURN; END IF;
+  epoch := floor(extract(epoch from clock_timestamp()))::bigint;
+  mac := encode(extensions.hmac('tenderloop:open-nexus:v1:' || epoch, signing_key,'sha256'),'hex');
+  PERFORM net.http_post(
+    url := 'https://VERIFIED_PRODUCTION_HOST/api/cron/tenderloop-open-nexus',
+    body := '{}'::jsonb,
+    headers := jsonb_build_object('Content-Type','application/json','Authorization','TenderLoop v1:' || epoch || ':' || mac),
+    timeout_milliseconds := 60000);
+END;
+$open_nexus$;
+```
+
+3. Najpierw potwierdź stan zadania oraz OFF w podglądzie, a następnie dopiero po osobnej zgodzie operatora wykonaj `select public.set_tender_open_nexus_capture_enabled(true);`. Przy wyłączaniu natychmiast ustaw `false`; pozostawienie zadania z OFF umożliwia retencję bez zewnętrznych żądań. Nie ponawiaj utraconych godzin – CSV jest zastępowany, nie stanowi archiwum. Ewentualna kolejka opóźniona przy wyłączeniu nie przejdzie istniejącej rezerwacji cache. Odnotowany dispatch nie potwierdza pobrania. Jeśli zadanie zostało usunięte, nadal wykonuj utrzymanie retencji dedykowaną funkcją, bez żądań sieciowych.
+
+Rezerwacja globalna serializuje się na istniejącej konfiguracji i nie ponawia wysyłki w tej godzinie UTC nawet przy błędzie HTTP. Nadawanie i rezerwacja dispatch są w jednej transakcji; jeśli nie została zatwierdzona, nie było enqueue. Istniejąca route nadal rezerwuje jedno pobranie na godzinę (także przy równoległej ręcznej wysyłce). Stan zadania w UI pochodzi z katalogu pg_cron, a nie z deklaracji w kodzie; wpis aktywny nie potwierdza poprawności komendy, klucza ani pokrycia. Brak planisty lub nieznany stan nie powinny być interpretowane jako działająca automatyka.

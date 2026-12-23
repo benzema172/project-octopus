@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 vi.mock("@/lib/tenders/preparation-tasks",()=>import("../lib/tenders/preparation-tasks"));
-import {knownDate,preparationTasks,updatePreparation} from "../lib/tenders/preparation-tasks";
+import {knownDate,preparationTasks,updatePreparation,assignPreparation} from "../lib/tenders/preparation-tasks";
 import {renderToStaticMarkup} from "react-dom/server";
 import {createElement} from "react";
 import TenderPreparationTasks from "../components/company/TenderPreparationTasks";
@@ -22,4 +22,19 @@ describe("preparation plan",()=>{
  const html=renderToStaticMarkup(createElement(TenderPreparationTasks,{tender,busy:false,canWrite:false,onSave:async()=>false}));
  expect(html).toContain("Termin nieustalony");expect(html).toContain("sugestia wewnętrzna");expect(html).toContain("nie wysyła oferty");expect(html).toContain("disabled");
  });
+});
+
+it("keeps assignment separate from stale deadline and task state; clear preserves audit metadata",()=>{
+ const id="00000000-0000-4000-8000-000000000004",actor="00000000-0000-4000-8000-000000000005",at="2026-12-23T09:00:00Z";
+ const saved=updatePreparation(tender,"formal","done")!;
+ const changed={...tender,offer_deadline:"2027-01-07T09:00:00+01:00",formal_checklist:saved};
+ const assigned=assignPreparation(changed,"formal",id,actor,at)!;
+ const next={...changed,formal_checklist:assigned};
+ expect(preparationTasks(next).find(t=>t.id==="formal")).toMatchObject({status:"review",stale:true,assignee:id});
+ const completed=updatePreparation(next,"formal","done")!;
+ expect(preparationTasks({...next,formal_checklist:completed}).find(t=>t.id==="formal")).toMatchObject({status:"done",stale:false,assignee:id});
+ const cleared=assignPreparation({...next,formal_checklist:completed},"formal",null,actor,at)!;
+ expect(preparationTasks({...next,formal_checklist:cleared}).find(t=>t.id==="formal")).toMatchObject({status:"done",assignee:null});
+ expect(assignPreparation(tender,"evil",id,actor,at)).toBeNull();
+ expect(assignPreparation(tender,"formal","not-a-member-id",actor,at)).toBeNull();
 });

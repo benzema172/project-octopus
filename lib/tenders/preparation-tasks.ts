@@ -14,6 +14,8 @@ export type PrepId=typeof definitions[number][0];
 export type PrepStatus="open"|"review"|"done";
 type Case={offer_deadline?:unknown;questions_deadline?:unknown;site_visit_at?:unknown;source_url?:string|null;procedure_url?:string|null;formal_checklist?:unknown;status?:string};
 type Saved={status:PrepStatus;anchor:string|null};
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const validAssignee=(x:unknown):x is string=>typeof x==="string"&&uuid.test(x);
 const obj=(x:unknown):Record<string,unknown>=>x&&typeof x==="object"&&!Array.isArray(x)?x as Record<string,unknown>:{};
 const statuses=["open","review","done"];
 export function knownDate(raw:unknown):string|null{
@@ -29,12 +31,20 @@ export function preparationTasks(tender:Case){
   const anchor=knownDate(tender[field]),due=anchor?new Date(Date.parse(anchor)-offset*day).toISOString():null,row=obj(saved[id]);
   const stored=statuses.includes(String(row.status))?row as Saved:null;
   const stale=!!stored&&stored.anchor!==anchor;const status:PrepStatus=stale&&stored.status!=="open"?"review":stored?.status??"open";
-  return {id,label,field,offset,kind,due,anchor,source,status,stale};
+  return {id,label,field,offset,kind,due,anchor,source,status,stale,assignee:validAssignee(row.assignee)?row.assignee:null};
  });
 }
 export function updatePreparation(tender:Case,id:unknown,status:unknown):Record<string,unknown>|null {
  const task=preparationTasks(tender).find(t=>t.id===id);
  if(!task||!statuses.includes(String(status)))return null;
  const checklist=obj(tender.formal_checklist),saved=obj(checklist[PREPARATION_KEY]);
- return {...checklist,[PREPARATION_KEY]:{...saved,[task.id]:{status:status as PrepStatus,anchor:task.anchor}}};
+ return {...checklist,[PREPARATION_KEY]:{...saved,[task.id]:{...obj(saved[task.id]),status:status as PrepStatus,anchor:task.anchor}}};
+}
+
+// Assignment is independent of task state/anchor and never resolves a stale deadline.
+export function assignPreparation(tender:Case,id:unknown,assignee:unknown,actor:string,at:string):Record<string,unknown>|null {
+ const task=preparationTasks(tender).find(t=>t.id===id);
+ if(!task||(assignee!==null&&!validAssignee(assignee)))return null;
+ const checklist=obj(tender.formal_checklist),saved=obj(checklist[PREPARATION_KEY]),row=obj(saved[task.id]);
+ return {...checklist,[PREPARATION_KEY]:{...saved,[task.id]:{...row,assignee,assigned_by:actor,assigned_at:at}}};
 }
