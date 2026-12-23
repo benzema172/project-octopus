@@ -1,7 +1,7 @@
 import {expect,test,vi} from "vitest";
 import {readFileSync} from "node:fs";
 import {localPlanIndexSources} from "../lib/tenders/local-bip-plan-index";
-import {discoverOfficialPlans,planSources} from "../lib/tenders/plan-discovery";
+import {discoverOfficialPlans,planSources,selectDiscoveredPlans} from "../lib/tenders/plan-discovery";
 const source=planSources();
 const fixture=(id:string)=>readFileSync(new URL("./fixtures/bip-plans-"+id+".html",import.meta.url),"utf8");
 const html=(s:string)=>new Response(s,{headers:{"Content-Type":"text/html; charset=utf-8"}});
@@ -36,3 +36,5 @@ test("unavailable source not a negative claim; rejects arbitrary attachment host
  const b=await discoverOfficialPlans(vi.fn().mockImplementation(()=>new Response("blocked",{status:403})),"powiat-wagrowiecki");
  expect(b.results[0].status).toBe("unavailable");expect(b.candidates).toHaveLength(0);
 });
+
+test("bounded discovery keeps smaller authorities and reports deferred families",()=>{const base={publisher:"Gmina",evidence:"https://bip.example.org/",attachment:"https://ezamowienia.gov.pl/"};const rows=Array.from({length:73},(_,i)=>{const family=`2026/BZP ${String(10000000+i)}`;return {...base,sourceId:i<3?"small":"large",family,ref:family+"/01/P",version:1};});const result=selectDiscoveredPlans(rows,new Date("2026-12-27T19:00Z"));expect(result.candidates).toHaveLength(60);expect(result.candidates.filter(c=>c.sourceId==="small")).toHaveLength(3);expect(result.deferredCandidates).toBe(13);});

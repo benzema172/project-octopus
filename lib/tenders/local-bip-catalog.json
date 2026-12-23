@@ -766,7 +766,7 @@
     "directoryPublicUnitsWithinCandidateArea": 499,
     "directoryAuthorities": 49,
     "directoryOtherPublicUnits": 450,
-    "verifiedIndexAuthorities": 31,
+    "verifiedIndexAuthorities": 44,
     "linkedNeedsVerification": 2,
     "candidateTercs": 94,
     "countyAreaCount": 20,
@@ -775,7 +775,7 @@
     "totalCandidateTercsIncludingBoundary": 95,
     "countyAreaCountIncludingBoundary": 21,
     "exactCommunes": 97,
-    "unconfiguredAuthorityTargets": 117,
+    "unconfiguredAuthorityTargets": 104,
     "geographicAuthorityTargets": 116
   },
   "authorities": [
@@ -1524,10 +1524,10 @@
       "terc": null,
       "serviceTerc": "3021163",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
-      "planUrl": null
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.swarzedz.pl/index.php?L=294&id=12",
+      "planUrl": "https://bip.swarzedz.pl/index.php?id=331"
     },
     {
       "id": "authority-3024063",
@@ -1590,9 +1590,9 @@
       "terc": null,
       "serviceTerc": "3021132",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.rokietnica.pl/public/?id=110219",
       "planUrl": null
     },
     {
@@ -1898,10 +1898,10 @@
       "terc": null,
       "serviceTerc": "3003023",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://www.czerniejewo.pl/asp/Informacje%2CDla_inwestora_i_przedsiebiorcy%2CZamowienia_publiczne%2CPlan_Zamowien_Publicznych%2C436"
     },
     {
       "id": "authority-3003062",
@@ -1931,10 +1931,10 @@
       "terc": null,
       "serviceTerc": "0419013",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
-      "planUrl": null
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.barcin.pl/zamowienia-publiczne",
+      "planUrl": "https://bip.barcin.pl/artykul/plan-postepowan-o-udzielenie-zamowien"
     },
     {
       "id": "authority-0407053",
@@ -1964,10 +1964,10 @@
       "terc": null,
       "serviceTerc": "0409033",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://bip.mogilno.pl/kategorie/95-plan-postepowan-o-udzielenie-zamowien"
     },
     {
       "id": "authority-3031033",
@@ -1997,10 +1997,10 @@
       "terc": null,
       "serviceTerc": "3002011",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
-      "planUrl": null
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.czarnkow.pl/575-zamowienia-publiczne.html",
+      "planUrl": "https://bip.czarnkow.pl/plan-zamowinien-publicznych.html"
     },
     {
       "id": "authority-3031082",
@@ -2063,10 +2063,10 @@
       "terc": null,
       "serviceTerc": "3019073",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
-      "planUrl": null
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.ujscie.pl/399-zamowienia-publiczne.html",
+      "planUrl": "https://bip.ujscie.pl/plany-postepowan-o-udzielenie-zamowien-publicznych.html"
     },
     {
       "id": "authority-3019033",
@@ -2107,10 +2107,10 @@
       "terc": null,
       "serviceTerc": "3019093",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://bip.gminawysoka.pl/?c=803"
     },
     {
       "id": "authority-3019053",
@@ -2118,10 +2118,10 @@
       "terc": null,
       "serviceTerc": "3019053",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://miasteczko-kraj.nowoczesnagmina.pl/?c=743"
     },
     {
       "id": "authority-3019083",
@@ -2129,10 +2129,10 @@
       "terc": null,
       "serviceTerc": "3019083",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu. Rozbieżne etykiety wersji: nie wnioskuj numeru planu na podstawie tytułu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://wyrzysk.biuletyn.net/?bip=1&bsc=N&cid=1658"
     },
     {
       "id": "authority-3002022",
@@ -2140,9 +2140,9 @@
       "terc": null,
       "serviceTerc": "3002022",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.czarnkowgmina.pl/zamowienia-publiczne.html",
       "planUrl": null
     },
     {
@@ -2261,10 +2261,10 @@
       "terc": null,
       "serviceTerc": "0410042",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
       "procurementUrl": null,
-      "planUrl": null
+      "planUrl": "https://gm-sadki.rbip.mojregion.info/150/plan-postepowan-o-udzielenie-zamowien.html"
     },
     {
       "id": "authority-3001",
@@ -2316,10 +2316,10 @@
       "terc": null,
       "serviceTerc": "3024",
       "cms": null,
-      "verificationStatus": "missing-index",
-      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
-      "procurementUrl": null,
-      "planUrl": null
+      "verificationStatus": "verified-index",
+      "note": "Oficjalny indeks potwierdzony w katalogowaniu 23.12.2026; rzeczywisty odczyt i kompletność parsera wymagają przebiegu.",
+      "procurementUrl": "https://bip.powiat-szamotuly.pl/artykul/zamowienia-publiczne",
+      "planUrl": "https://bip.powiat-szamotuly.pl/artykul/zamowienia-publiczne-plan"
     },
     {
       "id": "authority-0409",

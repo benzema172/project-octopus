@@ -11,7 +11,7 @@ const catalog=[
 export type PlanDiscoverySource=typeof catalog[number];
 export type PlanDiscoveryCandidate={ref:string;family:string;version:number;sourceId:string;publisher:string;publisherAliases?:string[];evidence:string;attachment:string};
 type DiscoveryResult={sourceId:string;label:string;url:string;status:"found"|"none"|"unavailable";references:number;indexStatus:"found"|"none"|"unavailable"|"not-applicable"};
-export type PlanDiscovery={checkedAt:string;results:DiscoveryResult[];candidates:PlanDiscoveryCandidate[]};
+export type PlanDiscovery={checkedAt:string;results:DiscoveryResult[];candidates:PlanDiscoveryCandidate[];deferredCandidates?:number};
 const maxHtml=768*1024;
 const fileRef=/^(\d{4})[-_]bzp[-_](\d{8})[-_](0[1-9]|[1-9]\d)[-_]p(?:-pdf)?\.pdf$/i;
 export const planSources=()=>[...catalog,...PDF_BIP_SOURCES,...localPlanIndexSources()].map(({id,label,url})=>({id,label,url}));
@@ -59,9 +59,19 @@ export function latestDiscovered(candidates:PlanDiscoveryCandidate[]){
  for(const c of candidates){const old=latest.get(c.family);if(!old||c.version>old.version)latest.set(c.family,c);}
  return [...latest.values()].sort((a,b)=>b.ref.localeCompare(a.ref));
 }
+/** Fair bounded selection: one newest family per publisher before a second.
+ * Do not let a large city permanently crowd smaller authorities out of the scan. */
+export function selectDiscoveredPlans(candidates:PlanDiscoveryCandidate[],now:Date,limit=60){
+ const latest=latestDiscovered(candidates),groups=new Map<string,PlanDiscoveryCandidate[]>();
+ for(const c of latest){const group=groups.get(c.sourceId)??[];group.push(c);groups.set(c.sourceId,group);}
+ const ids=[...groups.keys()].sort(),rotation=ids.length?Math.floor(now.valueOf()/604800000)%ids.length:0;
+ const ordered=[...ids.slice(rotation),...ids.slice(0,rotation)],selected:PlanDiscoveryCandidate[]=[];
+ for(let i=0;i<limit&&selected.length<limit;i++){let found=false;for(const id of ordered){const c=groups.get(id)?.[i];if(c&&selected.length<limit){selected.push(c);found=true;}}if(!found)break;}
+ return {candidates:selected,deferredCandidates:latest.length-selected.length};
+}
 export async function discoverOfficialPlans(fetcher:typeof fetch=fetch,sourceId?:string,scope?:LocalSourceScope):Promise<PlanDiscovery>{
- const checkedAt=new Date().toISOString();
- const currentYear=Number(new Intl.DateTimeFormat("en",{timeZone:"Europe/Warsaw",year:"numeric"}).format(new Date()));
+ const now=new Date(),checkedAt=now.toISOString();
+ const currentYear=Number(new Intl.DateTimeFormat("en",{timeZone:"Europe/Warsaw",year:"numeric"}).format(now));
  const generic=Promise.all(PDF_BIP_SOURCES.filter(s=>sourceId===undefined||s.id===sourceId).map(s=>discoverGenericBipPlans(s,fetcher,fetchHtml,currentYear)));
  const ordinary=await Promise.all(catalog.filter(s=>sourceId===undefined||s.id===sourceId).map(async s=>{
   const seed=fetchHtml(s.url,fetcher).then(html=>parsePlanAttachmentLinks(html,s)).catch(()=>null);
@@ -76,7 +86,7 @@ export async function discoverOfficialPlans(fetcher:typeof fetch=fetch,sourceId?
  }));
  const extraSources=localPlanIndexSources(scope).filter(s=>sourceId===undefined||s.id===sourceId);
  const extra:Awaited<ReturnType<typeof discoverLocalPlanIndex>>[]=[];
- for(let i=0;i<extraSources.length;i+=6)extra.push(...await Promise.all(extraSources.slice(i,i+6).map(s=>discoverLocalPlanIndex(s,fetcher,fetchHtml,currentYear))));
+ for(let i=0;i<extraSources.length;i+=10)extra.push(...await Promise.all(extraSources.slice(i,i+10).map(s=>discoverLocalPlanIndex(s,fetcher,fetchHtml,currentYear))));
  const results=[...ordinary,...await generic,...extra];
- return {checkedAt,results:results.map(r=>r.result),candidates:latestDiscovered(results.flatMap(r=>r.items)).slice(0,60)};
+ return {checkedAt,results:results.map(r=>r.result),...selectDiscoveredPlans(results.flatMap(r=>r.items),now)};
 }

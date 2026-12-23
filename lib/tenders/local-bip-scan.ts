@@ -37,7 +37,10 @@ async function boundedHtml(url:string,fetcher:typeof fetch){
 }
 export function localBipSources(scope:LocalSourceScope){const counties=new Set(scope.countyCodes);const areas=catalog.exactBoundary.areas as Record<string,{minDistanceKm:number}>;return catalog.authorities.filter(a=>{const code=String(a.serviceTerc??"");return a.verificationStatus==="verified-index"&&a.procurementUrl&&counties.has(code.slice(0,4))&&(code.length===4||areas[code]?.minDistanceKm<=scope.radius+0.25);}).map(a=>({id:a.id,name:a.name,procurementUrl:a.procurementUrl!}));}
 export async function scanLocalBipIndexes(scope:LocalSourceScope,now:Date,fetcher:typeof fetch=fetch):Promise<LocalBipRun>{
- const all=localBipSources(scope),selected=all.slice(0,MAX_SOURCES),results:BipIndexResult[]=[],leads=new Map<string,BipIndexLead>();
+ const all=localBipSources(scope).sort((a,b)=>a.id.localeCompare(b.id));
+ // A deterministic daily rotation prevents permanent starvation when the catalogue grows.
+ const day=Math.floor((now.valueOf()+3600000)/86400000),rotation=all.length>MAX_SOURCES?(day*MAX_SOURCES)%all.length:0;
+ const selected=[...all.slice(rotation),...all.slice(0,rotation)].slice(0,MAX_SOURCES),results:BipIndexResult[]=[],leads=new Map<string,BipIndexLead>();
  for(let i=0;i<selected.length;i+=6){const batch=await Promise.all(selected.slice(i,i+6).map(async source=>{try{const parsed=parseLocalBipIndex(await boundedHtml(source.procurementUrl,fetcher),source,scope);return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"checked" as const,links:parsed.links,leadCount:parsed.leads.length,hasPlatformLink:parsed.hasPlatformLink,limited:parsed.limited},leads:parsed.leads};}catch{return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"unavailable" as const,links:0,leadCount:0,hasPlatformLink:false,limited:false},leads:[]};}}));for(const row of batch){results.push(row.result);for(const n of row.leads)if(!leads.has(n.url))leads.set(n.url,n);}}
  return {checkedAt:now.toISOString(),results,leads:[...leads.values()].sort((a,b)=>Number(b.location==="inside")-Number(a.location==="inside")||a.title.localeCompare(b.title,"pl")),deferred:Math.max(0,all.length-selected.length)};
 }
