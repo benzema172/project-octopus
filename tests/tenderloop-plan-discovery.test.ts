@@ -6,15 +6,15 @@ const fixture=(id:string)=>readFileSync(new URL("./fixtures/bip-plans-"+id+".htm
 const html=(s:string)=>new Response(s,{headers:{"Content-Type":"text/html; charset=utf-8"}});
 const mock=()=>vi.fn(async (url:string|URL|Request)=>{
  const key=source.find(s=>s.url===url)?.id;
- return key?html(fixture(key)):html("<html></html>");
+ return key&&["gmina-wagrowiec","powiat-wagrowiecki","golancz"].includes(key)?html(fixture(key)):html("<html></html>");
 });
 test("official live-captured BIP attachment links yield newest observed references without guessing",async()=>{
  const fetcher=mock();const r=await discoverOfficialPlans(fetcher as typeof fetch);
  expect(r.candidates.find(x=>x.family==="2026/BZP 00025184")).toMatchObject({version:11,ref:"2026/BZP 00025184/11/P",publisher:"Gmina Wągrowiec",evidence:source[0].url});
  expect(r.candidates.find(x=>x.family==="2026/BZP 00040099")?.version).toBe(5);
  expect(r.candidates.find(x=>x.family==="2025/BZP 00631672")?.version).toBe(3);
- expect(fetcher).toHaveBeenCalledTimes(5);
- expect(fetcher.mock.calls.every(([u])=>String(u).startsWith("https://bip.")||String(u).startsWith("https://www.bip."))).toBe(true);
+ expect(fetcher).toHaveBeenCalledTimes(7);
+ expect(fetcher.mock.calls.every(([u])=>String(u).startsWith("https://bip.")||String(u).startsWith("https://www.bip.")||String(u).startsWith("https://damaslawek.nowoczesnagmina.pl/"))).toBe(true);
 });
 test("source index follows only matching article on same pinned host, never arbitrary PDF or redirects",async()=>{
  const next="https://bip.gminawagrowiec.pl/wiadomosci/10218/wiadomosc/123456/plan_postepowan_2027_roku";
