@@ -1,0 +1,1 @@
+Public official BZP plan PDF, 2026/BZP 00025184/11/P, collected as evidence for V26 parser. Source: https://ezamowienia.gov.pl/mo-board/api/v1/Board/GetTenderPlanFile?bzpNoticeNumber=2026%2FBZP+00025184%2F11%2FP . Gzip/base64 preserves exact original PDF bytes in text-only patches; test uses mocked fetch exclusively.

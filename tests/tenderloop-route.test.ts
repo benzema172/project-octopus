@@ -443,3 +443,55 @@ it("market portfolio reads separately scoped bounded event kinds and only worksp
  reads.forEach((q,i)=>{expect(q.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(q.eq).toHaveBeenCalledWith("kind",k[i]);expect(q.limit).toHaveBeenCalledWith(51);});
  expect(cases.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(inFn).toHaveBeenCalledWith("id",[tenderId]);
 });
+
+describe("preparation team responsibility",()=>{
+ const assignee="00000000-0000-4000-8000-000000000005",version="2026-12-23T09:00:00Z";
+ const row={id:tenderId,updated_at:version,formal_checklist:{offer_record:{revision:1},preparation_tasks:{formal:{status:"done",anchor:null}}}};
+ it("checks workspace and writer before returning minimal eligible member IDs",async()=>{
+   const tender=query(row);
+   const members=query(null);
+   members.limit.mockResolvedValue({data:[{user_id:actor.id,role:"owner",email:"secret@example.com"},{user_id:assignee,role:"viewer"},{user_id:eventId,role:"member"}],error:null});
+   mock.access.mockImplementation(async ({userId}:{userId:string})=>userId!==eventId);
+   mock.from.mockReturnValueOnce(tender).mockReturnValueOnce(members);
+   const response=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=preparation-team`));
+   expect(response.status).toBe(200);
+   expect(await response.json()).toEqual({members:[{id:actor.id,role:"owner",self:true}]});
+   expect(members.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+   expect(members.select).toHaveBeenCalledWith("user_id,role");
+ });
+ it("does not fetch membership for read-only access",async()=>{
+   mock.access.mockImplementation(async ({level}:{level:string})=>level==="read");
+   mock.from.mockReturnValueOnce(query(row));
+   const response=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=preparation-team`));
+   expect(response.status).toBe(403);
+   expect(mock.from).not.toHaveBeenCalledWith("workspace_members");
+ });
+ it("rejects foreign/missing and unauthorized target IDs before mutation",async()=>{
+   for (const membership of [null,{user_id:assignee,role:"viewer"}]){
+     const member=query(membership);mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(member);
+     const response=await POST(post({action:"assignPreparationTask",taskId:"formal",caseVersion:version,assignee}));
+     expect(response.status).toBe(403);
+     expect(member.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+     expect(member.eq).toHaveBeenCalledWith("user_id",assignee);
+   }
+   expect(mock.from.mock.calls.filter(([table])=>table==="tender_events")).toHaveLength(0);
+ });
+ it("rejects stale case and does not resolve a member",async()=>{
+   mock.from.mockReturnValueOnce(query(row));
+   expect((await POST(post({action:"assignPreparationTask",taskId:"formal",caseVersion:"stale",assignee}))).status).toBe(409);
+   expect(mock.from).not.toHaveBeenCalledWith("workspace_members");
+ });
+ it("assigns through version guarded update and audit, preserves reserved state",async()=>{
+   const member=query({user_id:assignee,role:"member"});
+   const updated={...query(row),update:vi.fn()};
+   updated.update.mockReturnValue(updated);
+   const insert=vi.fn().mockResolvedValue({data:null,error:null});
+   mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(member).mockReturnValueOnce(updated).mockReturnValueOnce({insert});
+   const response=await POST(post({action:"assignPreparationTask",taskId:"formal",caseVersion:version,assignee}));
+   expect(response.status).toBe(200);
+   expect(updated.eq).toHaveBeenCalledWith("updated_at",version);
+   expect(updated.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+   expect(updated.update).toHaveBeenCalledWith({formal_checklist:{offer_record:{revision:1},preparation_tasks:{formal:{status:"done",anchor:null,assignee,assigned_by:actor.id,assigned_at:expect.any(String)}}}});
+   expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"preparation_task_assignment_changed",actor_id:actor.id,detail:{task:"formal",assignee}}));
+ });
+});

@@ -1,5 +1,5 @@
 import {parseQualificationMatrix} from "@/lib/tenders/qualification-matrix";
-import {PREPARATION_KEY,updatePreparation} from "@/lib/tenders/preparation-tasks";
+import {PREPARATION_KEY,updatePreparation,assignPreparation,validAssignee} from "@/lib/tenders/preparation-tasks";
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getRequestUser } from "@/lib/auth";
@@ -115,13 +115,24 @@ export async function GET(request:Request){
   try{
     const params=new URL(request.url).searchParams;
     const workspaceId=uuid(params.get("workspaceId"),"firma");
-    await auth(request,workspaceId,"read");
+    const reader=await auth(request,workspaceId,"read");
     const db=createServiceSupabaseClient();
     const rawTender=params.get("tenderId");
     if(rawTender){
       const tenderId=uuid(rawTender,"przetarg");
       const tender=await findCase(db,workspaceId,tenderId);
       const format=params.get("format");
+      if(format==="preparation-team"){
+        await auth(request,workspaceId,"write");
+        const members=checked(await db.from("workspace_members").select("user_id,role").eq("workspace_id",workspaceId).order("user_id").limit(41))??[];
+        if(members.length>40)throw new InputError("Lista zespołu przekracza bezpieczny limit 40 osób. Przypisanie niedostępne.",409);
+        const eligible=[];
+        for(const member of members){
+          if(!validAssignee(member.user_id)||!["owner","admin","member"].includes(member.role))continue;
+          if(await hasDomainAccess({workspaceId,userId:member.user_id,domain:"investments",level:"write"}))eligible.push({id:member.user_id,role:member.role,self:member.user_id===reader.id});
+        }
+        return reply({members:eligible});
+      }
       if(format==="rate-history"){
         if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Historia stawek jest dostępna po dopuszczeniu analizy szczegółowej.",409);
         const label=requiredText(params.get("label"),250,"Opis pozycji"),unit=requiredText(params.get("unit"),24,"Jednostka");
@@ -316,7 +327,7 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
@@ -328,6 +339,20 @@ export async function POST(request:Request){
       const row=checked(await db.from("tender_cases").update({formal_checklist}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"qualification_matrix_changed",{decisions:Object.fromEntries(Object.entries(rows).map(([key,value])=>[key,value.decision]))});
+      return reply({ok:true,tender:row});
+    }
+    if(action==="assignPreparationTask"){
+      if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      if(b.assignee!==null){
+        if(!validAssignee(b.assignee))throw new InputError("Nieprawidłowy członek zespołu.");
+        const member=checked(await db.from("workspace_members").select("user_id,role").eq("workspace_id",workspaceId).eq("user_id",b.assignee).maybeSingle());
+        if(!member||member.user_id!==b.assignee||!["owner","admin","member"].includes(member.role)||!await hasDomainAccess({workspaceId,userId:b.assignee,domain:"investments",level:"write"}))throw new InputError("Członek nie ma aktualnego dostępu do edycji przetargów w tej firmie.",403);
+      }
+      const checklist=assignPreparation(tender,b.taskId,b.assignee,user.id,new Date().toISOString());
+      if(!checklist)throw new InputError("Nieprawidłowe zadanie lub przypisanie.");
+      const row=checked(await db.from("tender_cases").update({formal_checklist:checklist}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"preparation_task_assignment_changed",{task:b.taskId,assignee:b.assignee});
       return reply({ok:true,tender:row});
     }
     if(action==="savePreparationTask"){
