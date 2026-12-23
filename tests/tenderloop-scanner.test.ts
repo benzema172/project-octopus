@@ -19,6 +19,12 @@ const bzpRow = (overrides = {}) => ({
 const typed = (stub: ReturnType<typeof vi.fn>) => stub as unknown as typeof fetch;
 
 describe("TenderLoop official scanner", () => {
+  it("reads official numbered BZP fields from original feed HTML only, never from amended body or ignored script",async()=>{
+    const html="<p>4.1.8.) Możliwe jest składanie ofert częściowych: Nie</p><p>6.4.) Zamawiający wymaga wadium: Tak</p><p>6.4.1) Informacje dotyczące wadium: Zamawiający wymaga wniesienia wadium w wysokości: 12&nbsp;000,00 zł.</p><p>6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Nie</p><script>6.4.) Zamawiający wymaga wadium: Nie</script>";
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({htmlBody:html}),bzpRow({noticeNumber:"2025/BZP 00512345/02",htmlBody:html})]:[])))});
+    expect(result.notices.find(n=>n.external_id.endsWith("/01"))?.official_formal_evidence).toMatchObject({wadium:"yes",wadiumAmount:12000,security:"no"});
+    expect(result.notices.find(n=>n.external_id.endsWith("/02"))?.official_formal_evidence).toBeUndefined();
+  });
   it("prioritizes actual local scope over foreign unresolved titles and never uses buyer location as evidence",async()=>{
     const testRows=[
       bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Modernizacja obiektów sportowych przy SP 6 w Pruszkowie",organizationProvince:"PL14"}),
