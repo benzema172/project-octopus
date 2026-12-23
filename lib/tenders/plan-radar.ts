@@ -46,3 +46,9 @@ export function mergePlanRadar(previous:PlanOpportunity[],incoming:PlanOpportuni
  return {records:[...map.values()],errors:[]};
 }
 export function latestPlanVersions(records:PlanOpportunity[]){const result:Record<string,number>={};for(const r of records)result[r.family]=Math.max(result[r.family]??0,r.version);return result;}
+
+export function projectPlanWatch(history:PlanOpportunity[]){
+ const rows=new Map<string,PlanOpportunity>();
+ for(const r of history){const k=r.family+":"+r.position,old=rows.get(k);if(!old||old.version<r.version)rows.set(k,r);}
+ return [...rows.values()];
+}

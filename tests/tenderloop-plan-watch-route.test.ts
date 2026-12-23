@@ -1,0 +1,14 @@
+import {beforeEach,expect,test,vi} from "vitest";
+const mocks=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),rpc:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:mocks.user}));
+vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:mocks.member}));
+vi.mock("@/lib/authorization",()=>({hasDomainAccess:mocks.access}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:mocks.from,rpc:mocks.rpc})}));
+vi.mock("@/lib/tenders/plan-radar",()=>import("../lib/tenders/plan-radar"));
+import {GET,POST} from "../app/api/company/tenders/plan-watch/route";
+const w="00000000-0000-4000-8000-000000000001",u="00000000-0000-4000-8000-000000000002",url="https://example.test/api/company/tenders/plan-watch?workspaceId="+w;
+const body={revision:0,ref:"2026/BZP 00025184/11/P",planYear:2026,publicationDate:"2026-12-07",verified:true,rows:"1.1.18\tPrzebudowa ulicy w Łeknie\t1 054 030,01\tIV kwartał 2026\tdodana pozycja\t3"};
+const req=(data:unknown)=>new Request(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+beforeEach(()=>{vi.resetAllMocks();mocks.user.mockResolvedValue({id:u});mocks.member.mockResolvedValue("member");mocks.access.mockResolvedValue(true);});
+test("reject unauthenticated / unauthorized before DB and cross-origin",async()=>{mocks.user.mockResolvedValueOnce(null);expect((await GET(new Request(url))).status).toBe(401);mocks.access.mockResolvedValueOnce(false);expect((await POST(req(body))).status).toBe(403);expect(mocks.rpc).not.toHaveBeenCalled();expect(mocks.from).not.toHaveBeenCalled();expect((await POST(new Request(url,{method:"POST",headers:{Origin:"https://other.example"}}))).status).toBe(403);});
+test("scoped read and canonical write, CAS conflict and invalid confirmation",async()=>{const q={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:null,error:null})};q.select.mockReturnValue(q);q.eq.mockReturnValue(q);mocks.from.mockReturnValue(q);expect((await (await GET(new Request(url))).json()).revision).toBe(0);expect(q.eq).toHaveBeenCalledWith("workspace_id",w);expect(await (await POST(req({...body,verified:false}))).status).toBe(400);mocks.rpc.mockResolvedValueOnce({data:null,error:null});expect((await POST(req(body))).status).toBe(409);expect(mocks.rpc).toHaveBeenCalledWith("save_tender_plan_watch",expect.objectContaining({p_workspace:w,p_actor:u,p_revision:0,p_incoming:[expect.objectContaining({amountNet:1054030.01,page:3,source:expect.stringContaining("#page=3")})]}));expect(mocks.access).toHaveBeenLastCalledWith(expect.objectContaining({workspaceId:w,projectId:null,level:"write"}));});
