@@ -23,6 +23,7 @@ import {SEMANTIC_MAX_ITEMS} from "@/lib/tenders/local-semantic";
 import {mergeAiKeywordDraft} from "@/lib/tenders/ai-keywords";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
+import TenderLocalBipCoverage from "./TenderLocalBipCoverage";
 import TenderPlannedInvestments from "./TenderPlannedInvestments";
 import {planPeriodElapsed} from "@/lib/tenders/plan-forecast-period";
 import type {ForecastRow} from "@/lib/tenders/plan-forecast-view";
@@ -60,6 +61,7 @@ import type { PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-geo-review-view";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
+import {isWagrowiecCenter,WAGROWIEC_MAX_SCAN_RADIUS} from "@/lib/tenders/wagrowiec-source-scope";
 import { MAX_RADIUS_KM,distanceKm } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
@@ -141,11 +143,13 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
   const [radius,setRadius]=useState(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(profile.radius_km))));
   const [lat,setLat]=useState(String(profile.center_lat??"")), [lon,setLon]=useState(String(profile.center_lon??""));
   const [area,setArea]=useState(profile.area_label);
+  const radiusMax=isWagrowiecCenter({center_lat:lat.trim()?Number(lat):NaN,center_lon:lon.trim()?Number(lon):NaN,radius_km:radius})?WAGROWIEC_MAX_SCAN_RADIUS:MAX_RADIUS_KM;
+  const cappedRadius=Math.min(radius,radiusMax);
   const [keywordsDraft,setKeywordsDraft]=useState(profile.keywords.join("\n")),[keywordNotice,setKeywordNotice]=useState("");
   return <section className={styles.panel}>
     <div className={workspaceStyles.viewHead}><div><h2>Profil monitorowania</h2><p>{profile.enabled ? "Włączony" : "Wyłączony"} · {profile.area_label} + {profile.radius_km} km</p></div></div>
     <div className={styles.stack}>
-      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w Polsce). Osobne uzupełnienie BZP umożliwia przegląd publikacji do 60 dni wstecz, po jednym ograniczonym przedziale i województwie na skan. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
+      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w zasięgu prefiltra miejsc wykonania). Osobne uzupełnienie BZP umożliwia przegląd publikacji do 60 dni wstecz, po jednym ograniczonym przedziale i województwie na skan. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
       {canWrite && <form key={profileKey} className={`${styles.grid} ${styles.fieldset}`} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -153,11 +157,11 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
       }}>
         <label className={`${styles.check} ${styles.full}`}><input name="enabled" type="checkbox" defaultChecked={profile.enabled} />Włącz profil monitorowania</label>
         <Field label="Obszar"><input name="area" required maxLength={100} value={area} onChange={event=>setArea(event.target.value)} /></Field>
-        <input type="hidden" name="radius" value={radius}/>
-        {profile.radius_km>MAX_RADIUS_KM&&<p className={styles.notice+" "+styles.full}>Dotychczasowy promień przekracza 150 km. Po zapisaniu będzie wynosił {radius} km.</p>}
+        <input type="hidden" name="radius" value={cappedRadius}/>
+        {profile.radius_km>radiusMax&&<p className={styles.notice+" "+styles.full}>Dotychczasowy promień przekracza {radiusMax} km. Po zapisaniu będzie wynosił {cappedRadius} km.</p>}
         <Field label="Szerokość geograficzna"><input name="lat" type="number" step="any" min={-90} max={90} required value={lat} onChange={event=>setLat(event.target.value)} /></Field>
         <Field label="Długość geograficzna"><input name="lon" type="number" step="any" min={-180} max={180} required value={lon} onChange={event=>setLon(event.target.value)} /></Field>
-        <div className={styles.full}><TenderRadiusMap lat={lat.trim()?Number(lat):NaN} lon={lon.trim()?Number(lon):NaN} radius={radius} area={area} showTiles={true} onRadiusChange={setRadius}/></div>
+        <div className={styles.full}><TenderRadiusMap lat={lat.trim()?Number(lat):NaN} lon={lon.trim()?Number(lon):NaN} radius={cappedRadius} radiusMax={radiusMax} area={area} showTiles={true} onRadiusChange={setRadius}/></div>
         <fieldset className={`${styles.full} ${styles.profileChoices}`}><legend>Branże do wyszukiwania</legend>
           <div className={styles.grid}>{Object.entries(industryChoices).map(([id,label])=><label key={id} className={styles.check}><input name="industries" value={id} type="checkbox" defaultChecked={profile.industries.includes(id as Industry)} />{label}</label>)}</div>
           <small>Zaznacz wszystkie, które Cię interesują. Własne słowa kluczowe poszerzają wybór w pobranych robotach i usługach; nie zastępują weryfikacji zakresu.</small>
@@ -788,7 +792,8 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
     } finally { setBusy(false); }
   };
   const profile: Settings={...DEFAULTS,...(activeMetadata?.settings??{}),keywords:activeMetadata?.settings?.keywords??[],sources:activeMetadata?.settings?.sources??DEFAULTS.sources,industries:activeMetadata?.settings?.industries??DEFAULTS.industries};
-  const effectiveProfile={...profile,radius_km:previewRadius??Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(Number(profile.radius_km))))};
+  const radiusMax=isWagrowiecCenter({center_lat:profile.center_lat??NaN,center_lon:profile.center_lon??NaN,radius_km:profile.radius_km})?WAGROWIEC_MAX_SCAN_RADIUS:MAX_RADIUS_KM;
+  const effectiveProfile={...profile,radius_km:Math.max(1,Math.min(radiusMax,Math.round(previewRadius??Number(profile.radius_km))))};
   const planLayerRows=planLayerData?.workspaceId===workspaceId?planLayerData.rows:[];
   const visiblePlans=showPlanLayer?planLayerRows.filter(r=>r.change!=="withdrawn"&&!r.publishedNotice&&(showElapsedPlans||!planPeriodElapsed(r,new Date(now)))&&r.industries.some(i=>profile.industries.includes(i))):[];
   const mapPlans=visiblePlans.flatMap(r=>r.location&&profile.center_lat!==null&&profile.center_lon!==null&&distanceKm(profile.center_lat,profile.center_lon,r.location.lat,r.location.lon)<=effectiveProfile.radius_km+r.location.accuracy?[{id:r.family+":"+r.position,title:r.title,lat:r.location.lat,lon:r.location.lon,location:r.location.name,period:r.period,planYear:r.planYear,amountNet:r.amountNet,source:r.source,older:r.older,elapsed:planPeriodElapsed(r,new Date(now))}]:[]);
@@ -813,7 +818,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const changeLocation=(location:LocationFilter)=>{setPaging(null);setAgendaPaging(null);setLocationFilter(location);};
   const changeDeadline=(deadline:DeadlineFilter)=>{setPaging(null);setDeadlineFilter(deadline);};
   const changePhrase=(value:string)=>{setPaging(null);setAgendaPaging(null);setPhrase(value.slice(0,100));};
-  const changeRadius=(km:number)=>{setPaging(null);setAgendaPaging(null);setPreviewRadius(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(km))));};
+  const changeRadius=(km:number)=>{setPaging(null);setAgendaPaging(null);setPreviewRadius(Math.max(1,Math.min(radiusMax,Math.round(km))));};
   const nextPage=()=>{if(indexReady&&index?.index.nextCursor)setPaging({key:pagingKey,cursors:[...pageState.cursors,index.index.nextCursor],startedAt:Date.parse(index.index.asOf)||Date.now()});};
   const previousPage=()=>setPaging(pageState.cursors.length>1?{key:pagingKey,cursors:pageState.cursors.slice(0,-1),startedAt:paging?.startedAt??Date.now()}:null);
   const pageControls=indexReady&&index?<ServerPageControls count={visible.length} total={index.counts.total} page={pageState.page} hasNext={!!index.index.nextCursor} pending={pendingIndex} onPrevious={previousPage} onNext={nextPage} onFirst={()=>setPaging(null)}/>:null;
@@ -868,7 +873,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
@@ -933,7 +938,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
           </div></div></section>
           {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<details className={styles.panel}><summary>Uzupełnij starsze ogłoszenia BZP (do 60 dni)</summary><div className={styles.stack}>
-            <p className={styles.muted}>Uzupełnienie obejmuje publikacje z jednego wybranego przedziału według województwa siedziby zamawiającego, z przyszłym terminem ofert znanym z ogłoszenia lub znalezionej rewizji. Do promienia kwalifikuje się wyłącznie niezależnie ustalone miejsce robót. Ogólnopolski skaner 36 godzin pozostaje bez zmian.</p>
+            <p className={styles.muted}>Uzupełnienie obejmuje publikacje z jednego wybranego przedziału według województwa siedziby zamawiającego, z przyszłym terminem ofert znanym z ogłoszenia lub znalezionej rewizji. Do promienia kwalifikuje się wyłącznie niezależnie ustalone miejsce robót. Skan dla Wągrowca korzysta z lokalnego prefiltra źródeł; ręczne uzupełnienie to osobny przedział wybranego województwa.</p>
             <form className={styles.toolbar} onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const p=String(form.get("province")) as BzpProvince;const window=String(form.get("window")) as RegionalWindow;void mutate("regionalScan",{province:p,window},"Skan regionalny zakończony.");}}>
               <Field label="Województwo zamawiającego"><select name="province" defaultValue={profile.area_label.toLocaleLowerCase("pl").includes("wągrow")?"PL30":""} required><option value="" disabled>Wybierz województwo</option>{Object.entries(BZP_PROVINCES).map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></Field>
               <Field label="Wiek publikacji (jedno okno)"><select name="window" defaultValue={DEFAULT_REGIONAL_WINDOW} required><option value={DEFAULT_REGIONAL_WINDOW}>{REGIONAL_WINDOWS.recent.label}</option>{(["15-30","31-60"] as const).map(group=><optgroup key={group} label={group.replace("-","–")+" dni temu"}>{Object.entries(REGIONAL_WINDOWS).filter(([,item])=>item.group===group).map(([key,item])=><option key={key} value={key}>{item.label}</option>)}</optgroup>)}</select></Field>
@@ -943,6 +948,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           </div></details>}
           <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
+          <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>

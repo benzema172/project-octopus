@@ -21,6 +21,7 @@ vi.mock("@/lib/tenders/tender-index", () => import("../lib/tenders/tender-index"
 vi.mock("@/lib/tenders/tender-agenda", () => import("../lib/tenders/tender-agenda"));
 vi.mock("@/lib/tenders/regional-rotation", () => import("../lib/tenders/regional-rotation"));
 vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
+vi.mock("@/lib/tenders/wagrowiec-source-scope", () => import("../lib/tenders/wagrowiec-source-scope"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));

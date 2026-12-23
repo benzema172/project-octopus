@@ -1,3 +1,5 @@
+import {localPlanIndexSources,discoverLocalPlanIndex} from "./local-bip-plan-index";
+import type {LocalSourceScope} from "./wagrowiec-source-scope";
 import {PDF_BIP_SOURCES,discoverGenericBipPlans} from "./plan-discovery-bip-pdf";
 /** Public BIP attachment indexes, not a purported nationwide plan API.
  * URLs are maintainer-verified, static seeds; no user-supplied host or redirects. */
@@ -7,12 +9,12 @@ const catalog=[
  {id:"golancz",label:"Miasto i Gmina Gołańcz",url:"https://bip.golancz.pl/wiadomosci/2/wiadomosc/903228/plan_postepowan_na_2026_rok_wersja_nr_3",kind:"idcom",site:"3083",index:"https://bip.golancz.pl/wiadomosci/2/lista/komunikaty"},
 ] as const;
 export type PlanDiscoverySource=typeof catalog[number];
-export type PlanDiscoveryCandidate={ref:string;family:string;version:number;sourceId:string;publisher:string;evidence:string;attachment:string};
+export type PlanDiscoveryCandidate={ref:string;family:string;version:number;sourceId:string;publisher:string;publisherAliases?:string[];evidence:string;attachment:string};
 type DiscoveryResult={sourceId:string;label:string;url:string;status:"found"|"none"|"unavailable";references:number;indexStatus:"found"|"none"|"unavailable"|"not-applicable"};
 export type PlanDiscovery={checkedAt:string;results:DiscoveryResult[];candidates:PlanDiscoveryCandidate[]};
 const maxHtml=768*1024;
 const fileRef=/^(\d{4})[-_]bzp[-_](\d{8})[-_](0[1-9]|[1-9]\d)[-_]p(?:-pdf)?\.pdf$/i;
-export const planSources=()=>[...catalog,...PDF_BIP_SOURCES].map(({id,label,url})=>({id,label,url}));
+export const planSources=()=>[...catalog,...PDF_BIP_SOURCES,...localPlanIndexSources()].map(({id,label,url})=>({id,label,url}));
 export function parsePlanAttachmentLinks(html:string,source:PlanDiscoverySource){
  const found=new Map<string,PlanDiscoveryCandidate>();
  // Only href on actual anchors; scripts/comments/data attributes aren't evidence.
@@ -57,7 +59,7 @@ export function latestDiscovered(candidates:PlanDiscoveryCandidate[]){
  for(const c of candidates){const old=latest.get(c.family);if(!old||c.version>old.version)latest.set(c.family,c);}
  return [...latest.values()].sort((a,b)=>b.ref.localeCompare(a.ref));
 }
-export async function discoverOfficialPlans(fetcher:typeof fetch=fetch,sourceId?:string):Promise<PlanDiscovery>{
+export async function discoverOfficialPlans(fetcher:typeof fetch=fetch,sourceId?:string,scope?:LocalSourceScope):Promise<PlanDiscovery>{
  const checkedAt=new Date().toISOString();
  const currentYear=Number(new Intl.DateTimeFormat("en",{timeZone:"Europe/Warsaw",year:"numeric"}).format(new Date()));
  const generic=Promise.all(PDF_BIP_SOURCES.filter(s=>sourceId===undefined||s.id===sourceId).map(s=>discoverGenericBipPlans(s,fetcher,fetchHtml,currentYear)));
@@ -72,6 +74,9 @@ export async function discoverOfficialPlans(fetcher:typeof fetch=fetch,sourceId?
   const indexStatus=!s.index?"not-applicable":articles===null||additional.some(x=>x===null)?"unavailable":articles.length?"found":"none";
   return {result:{sourceId:s.id,label:s.label,url:s.url,status:base===null&&!items.length?"unavailable":items.length?"found":"none",indexStatus,references:items.length} as DiscoveryResult,items};
  }));
- const results=[...ordinary,...await generic];
- return {checkedAt,results:results.map(r=>r.result),candidates:latestDiscovered(results.flatMap(r=>r.items)).slice(0,30)};
+ const extraSources=localPlanIndexSources(scope).filter(s=>sourceId===undefined||s.id===sourceId);
+ const extra:Awaited<ReturnType<typeof discoverLocalPlanIndex>>[]=[];
+ for(let i=0;i<extraSources.length;i+=6)extra.push(...await Promise.all(extraSources.slice(i,i+6).map(s=>discoverLocalPlanIndex(s,fetcher,fetchHtml,currentYear))));
+ const results=[...ordinary,...await generic,...extra];
+ return {checkedAt,results:results.map(r=>r.result),candidates:latestDiscovered(results.flatMap(r=>r.items)).slice(0,60)};
 }

@@ -35,6 +35,7 @@ export type ScanBriefRun={id?:string;run_key?:string;status?:string;created_at?:
 const statuses:Record<string,string>={ok:"Zakończony",partial:"Częściowy",error:"Błąd",running:"W toku",skipped:"Pominięty"};
 export function scanBrief(run:ScanBriefRun){
   const summary=record(run.summary),scope=record(summary.scanProfile),geo=record(summary.geocoding),queue=record(summary.deferredReview),review=record(summary.locationReview),plan=record(summary.planDiscovery),csv=record(summary.openNexusDaily),high=record(summary.highlights);
+  const local=record(scope.localScope);
   const items:Array<DailyHighlight>=Array.isArray(high.items)?high.items.slice(0,HIGHLIGHT_LIMIT).flatMap(raw=>{
     const v=record(raw),id=str(v.id,100),title=str(v.title),source=str(v.source,32),sourceUrl=https(v.sourceUrl);
     const location=v.location===null?null:typeof v.location==="string"&&Object.hasOwn(locOrder,v.location)?v.location as DailyHighlight["location"]:null;
@@ -44,7 +45,7 @@ export function scanBrief(run:ScanBriefRun){
   const sources=Array.isArray(summary.sources)?summary.sources.slice(0,8).flatMap(raw=>{
     const v=record(raw),source=str(v.source,32);return source?[{source,status:str(v.status,24)??"unknown",count:count(v.count),message:str(v.message,500)}]:[];
   }):[];
-  const plans=Array.isArray(plan.results)?plan.results.slice(0,20).flatMap(raw=>{
+  const plans=Array.isArray(plan.results)?plan.results.slice(0,40).flatMap(raw=>{
     const v=record(raw),label=str(v.label,100);return label?[{label,status:str(v.status,24),indexStatus:str(v.indexStatus,24),references:count(v.references)}]:[];
   }):[];
   return {mode:str(summary.mode,20)??(run.run_key?.startsWith("daily:")?"daily":null),
@@ -54,6 +55,7 @@ export function scanBrief(run:ScanBriefRun){
     inside:count(summary.confirmedInside),borderline:count(summary.borderline),unknown:count(summary.unknown),mixed:count(summary.multiMixed),
     geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),budgetDeferred:count(review.budgetDeferred),failed:count(summary.failed),
     scope:{area:str(scope.area,100),radius:count(scope.radius),sources:Array.isArray(scope.sources)?scope.sources.filter((s):s is string=>s==="bzp"||s==="ted"):[]},
+    localScope:local.label==="Wągrowiec"?{provinces:Array.isArray(local.provinces)?local.provinces.filter(x=>typeof x==="string"&&/^PL\d{2}$/.test(x)):[],nuts:Array.isArray(local.nuts)?local.nuts.filter(x=>typeof x==="string"&&/^PL\d{3}$/.test(x)):[],counties:Array.isArray(local.countyCodes)?local.countyCodes.length:0}:null,
     sources,plans,noticePlans:readNoticePlanHints(summary.noticePlanHints),csv:{state:str(csv.state,30),status:str(csv.status,30),accepted:count(csv.accepted)},highlights:{total:count(high.total),items}};
 }
 export function latestDailyRun(runs:readonly ScanBriefRun[]){

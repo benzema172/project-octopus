@@ -6,6 +6,7 @@
  */
 import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
+import type {LocalSourceScope} from "./wagrowiec-source-scope";
 import { tedProcedureEstimate } from "./ted-value";
 import { bzpProcedureEstimate } from "./bzp-value";
 import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
@@ -52,7 +53,7 @@ export type TenderFeedNotice = {
 };
 type FeedStatus = { source: string; status: "ok" | "partial" | "error"; message?: string; count?: number };
 type FeedResult = { notices: TenderFeedNotice[]; sources: FeedStatus[]; geocoding?: Awaited<ReturnType<typeof enrichLocalities>> };
-type FeedOptions = { now?: Date; regionalProvince?: BzpProvince; regionalWindow?:RegionalWindow; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number; deferAddresses?:boolean };
+type FeedOptions = { localScope?:LocalSourceScope; now?: Date; regionalProvince?: BzpProvince; regionalWindow?:RegionalWindow; sources?: string[]; fetchImpl?: typeof fetch; geocodeFetchImpl?: typeof fetch; geocodeRelevant?: (notice:TenderFeedNotice)=>boolean; geocodePriority?: (notice:TenderFeedNotice)=>number; deferAddresses?:boolean };
 type JsonRecord = Record<string, unknown>;
 type BzpType = "ContractNotice" | "NoticeUpdateNotice";
 const BZP = "https://ezamowienia.gov.pl/mo-board/api/v1/notice";
@@ -306,11 +307,13 @@ function addMapped(state: Collector, raw: unknown[], map: (r: JsonRecord) => Ten
   if (malformed && !state.failures.includes("niepełne lub niepoprawne rekordy")) state.failures.push("niepełne lub niepoprawne rekordy");
 }
 
-async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch, province?:BzpProvince) {
+async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch, province?:BzpProvince, localScope?:LocalSourceScope) {
   const state = collect();
   const stop = AbortSignal.timeout(FEED_MS);
   const budget = { remaining: RETRY_BUDGET };
-  for (const { type, order, pages } of (province?BZP_REGIONAL_STREAMS:BZP_STREAMS)) {
+  const localStreams=[{type:"ContractNotice",order:"Works",pages:2},{type:"ContractNotice",order:"Services",pages:2},{type:"NoticeUpdateNotice",order:undefined,pages:4}] as const;
+  const scopes=province?[province]:localScope?localScope.provinces:[undefined];
+  scan: for (const area of scopes) for (const { type, order, pages } of (province?BZP_REGIONAL_STREAMS:localScope?localStreams:BZP_STREAMS)) {
     const streamStop = AbortSignal.any([stop, AbortSignal.timeout(BZP_STREAM_MS)]);
     try {
       const cursors = new Set<string>();
@@ -320,7 +323,7 @@ async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch, province?
         url.search = new URLSearchParams({
           NoticeType: type,
           ...(order && { OrderType: order }),
-          ...(province && { OrganizationProvince:province }),
+          ...(area && { OrganizationProvince:area }),
           PublicationDateFrom: from.toISOString(),
           PublicationDateTo: now.toISOString(),
           PageSize: String(PAGE_SIZE),
@@ -337,22 +340,22 @@ async function readBzp(from: Date, now: Date, fetchImpl: typeof fetch, province?
         if (page === pages) throw new Error("osiągnięto limit stron");
       }
     } catch (e) {
-      state.failures.push(`${type}${order ? "/" + order : ""}: ${detail(e)}`);
-      if (stop.aborted || /HTTP (403|429)/.test(detail(e))) break;
+      state.failures.push(`${area?area+"/":""}${type}${order ? "/" + order : ""}: ${detail(e)}`);
+      if (stop.aborted || /HTTP (403|429)/.test(detail(e))) break scan;
     }
   }
   return state;
 }
 
 const tedDay = (date: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" }).format(date).replaceAll("-", "");
-async function readTed(from: Date, now: Date, fetchImpl: typeof fetch) {
+async function readTed(from: Date, now: Date, fetchImpl: typeof fetch, localScope?:LocalSourceScope) {
   const state = collect();
   const stop = AbortSignal.timeout(FEED_MS);
   const seenPages = new Set<string>();
   const budget = { remaining: RETRY_BUDGET };
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
-      const query = `(publication-date >= ${tedDay(from)} AND publication-date <= ${tedDay(now)}) AND (place-of-performance IN (POL)) AND (form-type IN (competition, change))`;
+      const query = `(publication-date >= ${tedDay(from)} AND publication-date <= ${tedDay(now)}) AND (place-of-performance IN (${localScope?localScope.nuts.join(", "):"POL"})) AND (form-type IN (competition, change))`;
       const value = record(await publicJson(TED, {
         method: "POST",
         headers: { ...HEAD, "Content-Type": "application/json" },
@@ -388,7 +391,7 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
   const requested = regional?["bzp"]:uniq((options.sources ?? ["bzp", "ted"]).map((x) => x.toLowerCase().trim()));
   const reads = await Promise.all(requested.map(async (source): Promise<{ rows: TenderFeedNotice[]; status: FeedStatus }> => {
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
-    const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional) : readTed(from, now, fetchImpl));
+    const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional,regional?undefined:options.localScope) : readTed(from, now, fetchImpl,options.localScope));
     const dedupe = new Map<string,TenderFeedNotice>();
     const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>();
     for(const row of state.notices){
