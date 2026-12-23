@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { compareMarketPrice, type HypotheticalPrice, type MarketOpening, type MarketAward } from "@/lib/tenders/market-comparison";
+import { compareMarketPrice, makeHypotheticalPrice, marketCostTarget, marketOpeningStats, type HypotheticalPrice, type MarketOpening, type MarketAward } from "@/lib/tenders/market-comparison";
 import styles from "./TenderLoop.module.css";
 
 type Saved<T>={id:string;created_at:string;detail:T};
@@ -23,6 +23,7 @@ export default function TenderMarketComparison({workspaceId,tenderId,revision,ca
   const [records,setRecords]=useState<Records|null>(null),[error,setError]=useState("");
   const [offers,setOffers]=useState([{id:1,bidder:"",gross:""}]);
   const [cancelled,setCancelled]=useState(false);
+  const [targetProfit,setTargetProfit]=useState(10);
   const query=useCallback(async(signal?:AbortSignal):Promise<Records>=>{
     const response=await fetch(`/api/company/tenders?${new URLSearchParams({workspaceId,tenderId,format:"market-comparison"})}`,{cache:"no-store",signal});
     if(!response.ok)throw new Error("Nie udało się odczytać porównania cen.");
@@ -39,6 +40,8 @@ export default function TenderMarketComparison({workspaceId,tenderId,revision,ca
   },[query]);
   const benchmark=records?.benchmark?.detail, opening=records?.opening?.detail, award=records?.award?.detail;
   const comparison=benchmark?compareMarketPrice(benchmark,opening,award):null;
+  const stats=opening?marketOpeningStats(opening):null;
+  const targets=benchmark&&stats?[["Najniższa oferta",stats.lowest],["Druga oferta",stats.second],["Mediana",stats.median],["Budżet zamawiającego",opening?.budgetGross??null]].flatMap(([label,price])=>{if(typeof price!=="number"||price<=0)return [];const result=marketCostTarget(benchmark,price,targetProfit);return result?[{label:String(label),...result}]:[];}):[];
   async function save(e:FormEvent<HTMLFormElement>,action:string,observation:(d:FormData)=>Record<string,unknown>){
     e.preventDefault();const form=e.currentTarget,d=new FormData(form);
     if(await mutate(action,{tenderId,...observation(d)}))await load();
@@ -59,6 +62,8 @@ export default function TenderMarketComparison({workspaceId,tenderId,revision,ca
       {opening.offers.length>0&&<ul>{(comparison?.offers??opening.offers).map((offer,i)=><li className={styles.marketOffer} key={i}><strong>{offer.bidder}</strong>: {currency(offer.gross)}{"delta" in offer&&<> · różnica naszej ceny: {delta(offer.delta as number)}</>}</li>)}</ul>}
       {comparison?.lowest&&<p className={styles.notice}>Różnica wobec najniższej: {delta(comparison.lowest.delta)} ({comparison.lowest.deltaPercent?.toLocaleString("pl-PL")}%). To porównanie wyłącznie cen, nie punktacja ani przewidywany zwycięzca.</p>}
     </div>}
+    {stats&&<div className={styles.stack} aria-label="Statystyka otwarcia ofert"><h4>Rozkład cen ofertowych</h4><div className={`${styles.summary} ${styles.marketSummary}`}><div><small>Najniższa</small><strong>{currency(stats.lowest)}</strong></div><div><small>Mediana</small><strong>{currency(stats.median)}</strong></div><div><small>Najwyższa</small><strong>{currency(stats.highest)}</strong></div><div><small>Powyżej budżetu</small><strong>{stats.aboveBudget===null?"Brak budżetu":`${stats.aboveBudget} / ${stats.count}`}</strong></div></div></div>}
+    {benchmark&&stats&&<details className={styles.marketOptimization} open><summary>Analiza obniżenia ceny po otwarciu</summary><div className={styles.stack}><p className={styles.muted}>Symulacja na zamrożonym koszcie FULL, z zachowaniem narzutu i VAT. Nie zmienia historycznego kosztorysu ani nie wycenia faktycznych oszczędności.</p><div className={styles.marketScenarioGrid}>{[0,5,10,15,20].map(profit=>{const quote=makeHypotheticalPrice({...benchmark,profit});return <div key={profit}><small>Zysk {profit}% od kosztu po narzucie</small><strong>{currency(quote?.gross)}</strong></div>;})}</div><label className={styles.field}>Docelowy zysk od kosztu po narzucie (%)<input type="range" min="0" max="30" step="1" value={targetProfit} onChange={e=>setTargetProfit(Number(e.target.value))}/><output>{targetProfit}%</output></label><div className={styles.marketTargetGrid}>{targets.map(t=><article key={t.label} data-saving={t.requiredSaving>0}><h5>{t.label}</h5><p>Cel brutto: <strong>{currency(t.targetGross)}</strong></p><p>Maks. koszt FULL netto: <strong>{currency(t.maximumDirectCost)}</strong></p>{t.requiredSaving>0?<p>Potrzebna redukcja: <strong>{currency(t.requiredSaving)} ({t.requiredSavingPercent.toLocaleString("pl-PL")}%)</strong></p>:<p>Zapas kosztowy: <strong>{currency(t.headroom)}</strong></p>}</article>)}</div><p className={styles.notice}>Próg matematyczny, nie zalecenie do złożenia oferty. Zweryfikuj ilości, dostawców, wydajność, sprzęt, ryzyka, koszty finansowania i gwarancję. Nie pomijaj robót.</p></div></details>}
     {award&&<div className={styles.stack}><h4>Rozstrzygnięcie</h4><p>{date(award.publishedAt)} · {sourceLink(award.sourceUrl)}</p>{award.outcome==="cancelled"?<p>Unieważniono: {award.note}</p>:<p><strong>{award.bidder}</strong>: {currency(award.gross)}{comparison?.award&&<> · różnica naszej ceny: {delta(comparison.award.delta)}</>}</p>}</div>}
     {records&&canWrite&&<><details><summary>Dodaj informację z otwarcia</summary><form className={styles.stack} onSubmit={e=>save(e,"logMarketOpening",d=>({observation:{sourceUrl:val(d,"source"),publishedAt:observedDate(val(d,"published")),budgetGross:amount(d,"budget"),offers:offers.filter(o=>o.bidder.trim()||o.gross.trim()).map(o=>({bidder:o.bidder,gross:o.gross.trim()?Number(o.gross):null}))}}))}>
       <label className={styles.field}>Link HTTPS do opublikowanej informacji<input name="source" type="url" required/></label><label className={styles.field}>Data i godzina publikacji (czas polski)<input type="datetime-local" name="published" required/></label><label className={styles.field}>Budżet brutto (PLN, opcjonalnie)<input name="budget" type="number" min="0" step="0.01"/></label>
