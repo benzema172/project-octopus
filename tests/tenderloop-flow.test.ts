@@ -244,6 +244,16 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect(Number((await db.query<{n:string}>("select count(*) n from public.tender_events where kind='market_opening_logged'")).rows[0].n)).toBe(2);
     const revisedMarket=await (await get("market-comparison")).json();expect(revisedMarket.opening.detail).toMatchObject({pdfEvidence,offers:revisedObservation.offers,notificationAt:null});
     expect(revisedMarket.benchmark).toEqual(frozen);
+    const historicAt=new Date(Date.parse(publishedAt)-60000).toISOString();
+    await post("logMarketOpening",{observation:{...revisedObservation,publishedAt:historicAt,offers:[{bidder:"Test A",gross:1900}]}},201);
+    await post("logMarketAward",{observation:{sourceUrl:"https://example.test/award-old",publishedAt:historicAt,outcome:"cancelled",note:"Starszy komunikat"}},201);
+    const chronological=await (await get("market-comparison")).json();
+    expect(chronological.opening.id).toBe(revisedMarket.opening.id);
+    expect(chronological.award.id).toBe(market.award.id);
+    expect(chronological.history.opening).toHaveLength(3);
+    expect(chronological.history.opening[0]).toMatchObject({current:false,publishedAt:historicAt});
+    expect(chronological.benchmark).toEqual(frozen);
+
 
     const response = await get("xlsx");
     expect(response.status).toBe(200);
