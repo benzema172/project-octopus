@@ -205,3 +205,11 @@
 @media(max-width:480px){.documentSemanticPanel{padding:10px}.documentSemanticMetrics{grid-template-columns:1fr 1fr}.documentSemanticHeader{gap:7px}.documentSemanticHeader .documentSemanticPrivacy{margin-left:41px}}
 
 .planLayerToggle{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #dcdce1;background:#f7f7f9;border-radius:9px;min-height:44px;cursor:pointer}.planLayerToggle input{accent-color:#737582;width:18px;height:18px;flex:none}.planLayerToggle span{display:grid;gap:3px;min-width:0}.planLayerToggle small{color:#656571;font-size:.72rem}
+.marketOptimization { border:1px solid #e8e1ec; border-radius:12px; padding:12px; }
+.marketOptimization summary { font-weight:650; cursor:pointer; margin-bottom:8px; }
+.marketScenarioGrid,.marketTargetGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:8px; }
+.marketScenarioGrid > div,.marketTargetGrid > article { min-width:0; border:1px solid #dfe6f3; background:#f6f9ff; border-radius:10px; padding:10px; display:grid; gap:5px; overflow-wrap:anywhere; }
+.marketScenarioGrid small { color:#67606b; }
+.marketTargetGrid > article[data-saving="true"] { background:#fff6e8; border-color:#f5dcad; }
+.marketTargetGrid > article[data-saving="false"] { background:#eefbf8; border-color:#c4e9df; }
+.marketTargetGrid h5,.marketTargetGrid p { margin:0; }

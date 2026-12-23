@@ -5,4 +5,5 @@ import counties2 from "./county-polygons-02.json";
 import counties3 from "./county-polygons-03.json";
 import counties4 from "./county-polygons-04.json";
 import counties5 from "./county-polygons-05.json";
-export default [...counties0,...counties1,...counties2,...counties3,...counties4,...counties5];
+const counties = [...counties0,...counties1,...counties2,...counties3,...counties4,...counties5];
+export default counties;

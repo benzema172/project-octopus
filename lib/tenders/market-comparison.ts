@@ -51,3 +51,27 @@ export function compareMarketPrice(benchmark:HypotheticalPrice,opening?:MarketOp
     cancelled:award?.outcome==="cancelled",
   };
 }
+
+/** Retrospective cost target only; the maximum direct cost is solved in grosz
+ * using the same two-stage rounding as the original immutable benchmark. */
+export function marketCostTarget(benchmark:HypotheticalPrice,targetGross:number,profit:number) {
+  const target=money(targetGross),cost=money(benchmark.directCost);
+  if(target===null||target<=0||cost===null||cost<=0||!rate(profit,100)||!rate(benchmark.overhead,100)||!rate(benchmark.vatRate,100))return null;
+  let lo=0,hi=target;
+  while(lo<hi){
+    const mid=Math.floor((lo+hi+1)/2);
+    const price=makeHypotheticalPrice({directCost:mid/100,overhead:benchmark.overhead,profit,vatRate:benchmark.vatRate,source:"Symulacja"});
+    if(price&&money(price.gross)!<=target)lo=mid;else hi=mid-1;
+  }
+  const needed=Math.max(0,cost-lo);
+  return {targetGross:target/100,profit,maximumDirectCost:lo/100,requiredSaving:needed/100,requiredSavingPercent:Math.round(needed/cost*10000)/100,headroom:Math.max(0,lo-cost)/100};
+}
+export function marketOpeningStats(opening:MarketOpening){
+  const prices=opening.offers.map(offer=>money(offer.gross));
+  if(prices.some(n=>n===null||n<=0))return null;
+  const sorted=(prices as number[]).sort((a,b)=>a-b),n=sorted.length;
+  if(!n)return null;
+  const median=n%2?sorted[Math.floor(n/2)]:Math.round((sorted[n/2-1]+sorted[n/2])/2);
+  const budget=money(opening.budgetGross);
+  return {count:n,lowest:sorted[0]/100,second:n>=2?sorted[1]/100:null,median:median/100,highest:sorted[n-1]/100,aboveBudget:budget===null?null:sorted.filter(p=>p>budget).length};
+}
