@@ -243,7 +243,7 @@ export async function GET(request:Request){
       const plannedRows=page.length?checked(await db.from("tender_cases").select("id,"+PLANNED_VALUE_FIELDS).eq("workspace_id",workspaceId).in("id",page.map(row=>row.id)))??[]:[];
       const plans=new Map((plannedRows as unknown as Array<PlannedTenderValue&{id:string}>).map(row=>[row.id,row]));
       const tenders=page.map(row=>withPlannedValueTier(withTenderValueTier({...row,...plans.get(row.id)},thresholds),thresholds));
-      const runs=q.format==="index"&&!q.afterId?checked(await db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20))??[]:undefined;
+      const runs=q.format==="index"&&!q.afterId?checked(await db.from("tender_scan_runs").select("id,run_key,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20))??[]:undefined;
       return reply({tenders,settings:{...profile,...thresholds},...(runs!==undefined?{runs}:{}),counts,
         index:{format:q.format,limit:q.limit,asOf:q.asOf,hasMore,truncated:q.format==="map"&&hasMore,nextCursor:q.format==="index"&&hasMore?indexCursor(q,page[page.length-1]):null,
         order:q.format==="map"?"local_first_created_at_desc_id_desc":"created_at_desc_id_desc",radius:q.radius,phase:q.phase,deadline:q.deadline,location:q.location}});
@@ -251,7 +251,7 @@ export async function GET(request:Request){
     const [cases,settings,runs] = await Promise.all([
       db.from("tender_cases").select("*").eq("workspace_id",workspaceId).order("updated_at",{ascending:false}).limit(250),
       db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle(),
-      db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
+      db.from("tender_scan_runs").select("id,run_key,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
     ]);
     const profile=checked(settings)??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
     return reply({tenders:(checked(cases)??[]).map(row=>({...withPlannedValueTier(withTenderValueTier(row,thresholds),thresholds),...worksiteRanges(row.worksite_set,profile)})),settings:{...profile,...thresholds},runs:checked(runs)??[]});

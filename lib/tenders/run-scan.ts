@@ -4,6 +4,7 @@ import type {PlanDiscovery} from "./plan-discovery";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
+import { industryHints,rankDailyHighlights,type DailyHighlight } from "./daily-brief";
 import { parseWorksiteSet,worksiteRanges,worksiteSetImproves } from "./worksite-set";
 import { enrichLocalities,validAddressQuery } from "./geocode";
 import { addressKey } from "./worksite-address";
@@ -70,6 +71,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let multiComplete=0,multiPartial=0,multiMixed=0,multiEnriched=0;
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
+  const highlights:DailyHighlight[]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
   const deferredSummary={queued:null as number|null,admitted:0,replayed:0,overflow:0,exhausted:0,notEligible:0,failed:0};
@@ -212,6 +214,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(change.error)throw change.error;
           await event(db,workspaceId,existing.id,"source_change",{revision:rev,published_at:pub,source_url:sourceUrl,
             old_deadline:existing.offer_deadline,new_deadline:next ?? existing.offer_deadline,...(declared&&!next&&{historical_declared_deadline:declared}),title:n.title,may_change_scope:true});
+          highlights.push({id:existing.id,kind:"change",title:n.title.trim().slice(0,350),source,sourceUrl,location:null,workLocation:null,deadline:next??existing.offer_deadline,previousDeadline:existing.offer_deadline,industries:industryHints(n.title,n.cpv)});
           existing.revision_key=rev;
           if(next)existing.offer_deadline=next;
           updated++;continue;
@@ -310,6 +313,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
+        highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv)});
         created++;finishDeferred(n,true); if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
     }
@@ -333,7 +337,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
  const openNexusDaily=dailyCsv?await dailyCsv:undefined;
   if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
   const planDiscovery=await planDiscoveryPromise;
-  const summary={...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
