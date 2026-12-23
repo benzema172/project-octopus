@@ -44,7 +44,7 @@ export function scanBrief(run:ScanBriefRun){
     const v=record(raw),source=str(v.source,32);return source?[{source,status:str(v.status,24)??"unknown",count:count(v.count),message:str(v.message,500)}]:[];
   }):[];
   const plans=Array.isArray(plan.results)?plan.results.slice(0,20).flatMap(raw=>{
-    const v=record(raw),label=str(v.label,100);return label?[{label,status:str(v.status,24),references:count(v.references)}]:[];
+    const v=record(raw),label=str(v.label,100);return label?[{label,status:str(v.status,24),indexStatus:str(v.indexStatus,24),references:count(v.references)}]:[];
   }):[];
   return {mode:str(summary.mode,20)??(run.run_key?.startsWith("daily:")?"daily":null),
     day:str(summary.day,10)??run.run_key?.match(/^daily:(\d{4}-\d{2}-\d{2})$/)?.[1]??null,
