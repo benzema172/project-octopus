@@ -39,6 +39,13 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
  // administrative qualifier/address; do not make a single pin for a list.
  const parts=s.split(/[,;](?!\s*(?:powiat\b|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|na\s+działk|obręb\b|nr\b|al\.\s|pl\.\s|os\.\s|kod\b|\d))\s*/iu);
  if(parts.length>1)return parts.flatMap(part=>explicitMention(part,source,nuts)??[]);
+ // TED's explicit place field sometimes uses a full stop instead of a comma
+ // between localities. Split only if *every* fragment is a known complete
+ // registry alias. In particular, do not split ul./gm./woj. or invent names
+ // from a free-text description or incomplete address.
+ const sentenceParts=s.split(/\.\s+(?=\p{Lu})/u).map(clean);
+ if(sentenceParts.length>1&&sentenceParts.every(part=>registryHasAlias(part)))
+   return sentenceParts.flatMap(part=>explicitMention(part,source,nuts)??[]);
  const q=mergeQualifiers(nuts,adminQualifiers(s));
  const prefix=s.replace(/^\s*(?:miasto|miejscowość|miejscowości|wieś|m\.)\s*[:.]?\s*/iu,"");
  if(/^\s*miasto\b/iu.test(s))q.city=true;if(/^\s*wieś\b/iu.test(s))q.village=true;

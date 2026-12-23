@@ -16,6 +16,20 @@ describe("documented worksite registry and evidence",()=>{
   expect(extractWorksite({title:"Roboty",officialPlaces:["Warszawa","Legionowo"],worksiteNuts:["PL911","PL912"]})).toMatchObject({location_review_status:"multi_site"});
   expect(extractWorksite({title:"Remont dróg na terenie powiatu wągrowieckiego"})).toMatchObject({location_review_status:"area"});
  });
+ it("preserves complete locality names across mixed TED list punctuation",()=>{
+  const result=extractWorksite({title:"Roboty",officialPlaces:["Biedrusko, Swarzędz. Sieradz, Jarocin", "Biedrusko, Swarzędz. Sieradz , Jarocin"],worksiteNuts:["PL418"]});
+  expect(result.location_review_status).toBe("multi_site");
+  expect(result.work_location).toContain("Swarzędz");
+  expect(result.work_location).toContain("Sieradz");
+  expect(result.worksite_set?.points.map(p=>p.simc)).toEqual(expect.arrayContaining(["0595329","0971502"]));
+  expect(result.worksite_set?.completeness).toBe("partial");
+  expect(result.latitude).toBeUndefined();
+ });
+ it("does not split official address abbreviations or infer a new site",()=>{
+  const result=extractWorksite({title:"Roboty",officialPlaces:["Skoki, ul. Rogozińska 1"],worksiteNuts:["PL411"]});
+  expect(result.location_review_status).not.toBe("multi_site");
+  expect(result.work_location).not.toContain("Rogozińska,");
+ });
  it("rejects buyer identity and generic capitalized words; reads actual scope",()=>{
   expect(extractBzpWorksite("Budowa garażu","1.4.2.) Miejscowość: Wągrowiec")).toMatchObject({location_review_status:"missing"});
   expect(extractBzpWorksite("Budowa garażu","1.4.2.) Miejscowość: Warszawa. 4.2.2.) Krótki opis przedmiotu zamówienia Budowa garażu w Gołańczy. 4.2.6.) Główny kod CPV: 45000000-7")).toMatchObject({location_review_status:"located",work_location:"Gołańcz"});

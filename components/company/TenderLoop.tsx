@@ -7,9 +7,21 @@ import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, typ
 import TenderEstimate from "./TenderEstimate";
 import TenderRadiusMap from "./TenderRadiusMap";
 import TenderRotationSettings from "./TenderRotationSettings";
+import TenderDeferredReview from "./TenderDeferredReview";
+import TenderSourceHealth from "./TenderSourceHealth";
+import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
+import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderMarketComparison from "./TenderMarketComparison";
+import TenderDecisionBrief from "./TenderDecisionBrief";
+import TenderDocumentDiff from "./TenderDocumentDiff";
+import TenderCompare from "./TenderCompare";
+import TenderBuyerHistory from "./TenderBuyerHistory";
+import intelligenceStyles from "./TenderIntelligence.module.css";
+import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
+import TenderPlannedValueEditor from "./TenderPlannedValueEditor";
 import type { TenderValue,StoredValueThresholds } from "@/lib/tenders/value";
+import type { PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-geo-review-view";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
@@ -20,12 +32,12 @@ import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationB
 import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
 import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,type AgendaFilters,type AgendaKind,type AgendaPeriod,type AgendaRow,type AgendaCounts,type AgendaPage} from "./tender-agenda-view";
 type Tender = {
-  id: string; title: string; reference?: string | null; buyer?: string | null; work_location?: string | null;
+  id: string; title: string; external_id?: string | null; reference?: string | null; buyer?: string | null; work_location?: string | null;
   latitude?: number | null; longitude?: number | null; distance_km?: number | null; location_accuracy_km?: number | null; source?: string | null;
   source_url?: string | null; procedure_url?: string | null; status: Phase; offer_deadline?: string | null;
   questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
   notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
-} & TenderValue & GeoReviewFields & WorksiteFields;
+} & TenderValue & PlannedTenderValue & GeoReviewFields & WorksiteFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
 type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
 type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
@@ -37,7 +49,7 @@ type AgendaRead={key:string;workspaceId:string;data:AgendaResult};
 function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useState(value);useEffect(()=>{const timer=window.setTimeout(()=>setStable(value),delay);return ()=>window.clearTimeout(timer);},[value,delay]);return stable;}
 type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
 type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
-const FORMAL_FIELDS = { scope: "Zakres i części", qualifications: "Kwalifikacje i referencje", documents: "Dokumenty i tryb złożenia", deadline: "Terminy i zmiany", site_visit: "Wizja lokalna", wadium: "Wadium i zabezpieczenia" };
+
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
 const TZ = "Europe/Warsaw";
 const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -182,6 +194,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
 function DocumentRevisions({ detail, canWrite, busy, mutate }: { detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
+    <TenderDocumentDiff key={detail.tender.id} documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
@@ -414,7 +427,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
     </form>
   </details>;
 }
-function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy, mutate, onEstimateSaved }: { workspaceId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy, mutate, onEstimateSaved, now }: { now:number; workspaceId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>("decision");
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
@@ -441,7 +454,8 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>setView(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
-    <section className={`${styles.panel} ${styles.stack}`} aria-label="Szczegóły postępowania">
+    <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else setView(target);}}/>
+    <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
         <Fact title="Numer referencyjny">{tender.reference}</Fact><Fact title="Zamawiający">{tender.buyer}</Fact>
@@ -467,8 +481,10 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
       {canWrite&&!tender.worksite_set&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
       <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,value},"Zapisano wartość.")}/>
+      <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,plannedValue},"Zapisano wartość planowaną.")}/>
       {canWrite && <details><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
+    <TenderBuyerHistory key={tender.id+":"+(tender.updated_at??"")} workspaceId={workspaceId} tenderId={tender.id} buyer={tender.buyer}/>
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
     </>}
     {view==="documents"&&<>
@@ -510,7 +526,7 @@ function GeoReviewHint({tender}:{tender:Tender}){
   if((tender.latitude!=null&&tender.longitude!=null)||!tender.location_review_status||tender.location_review_status==="located")return null;
   return <p className={styles.muted}><strong>{geoReviewLabel(tender.location_review_status)}</strong>{tender.location_review_reason?` · ${tender.location_review_reason}`:""}</p>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange}: {tenders:Tender[];profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare}: {tenders:Tender[];compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
@@ -519,12 +535,22 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
+      {onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}
       {canWrite&&["new","observed"].includes(tender.status)&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>onQuickChange(tender,"formal")}>Bierz 1</button>}
       {canWrite&&canApprove&&tender.status==="formal"&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>onSelect(tender.id)}>Sprawdź i Bierz 2</button>}
       {canWrite&&["new","formal"].includes(tender.status)&&<button type="button" className={styles.button} disabled={busy} onClick={()=>onQuickChange(tender,"observed")}>Obserwuj</button>}
       {canWrite&&["new","formal","observed"].includes(tender.status)&&<button type="button" className={styles.button} disabled={busy} onClick={()=>onQuickChange(tender,"rejected")}>Odrzuć</button>}
     </div>
   </article>)}</div>;
+}
+function ComparableTenderCards({now,...props}:Parameters<typeof TenderCards>[0]&{now:number}){
+  const [ids,setIds]=useState<string[]>([]);
+  const rows=ids.map(id=>props.tenders.find(t=>t.id===id)).filter((t):t is Tender=>!!t);
+  const toggle=(id:string)=>setIds(list=>list.includes(id)?list.filter(v=>v!==id):list.length<3?[...list,id]:list);
+  return <div className={styles.stack}>
+    <TenderCompare rows={rows} profile={props.profile} now={now} onOpen={props.onSelect} onReset={()=>setIds([])}/>
+    <TenderCards {...props} compareIds={ids} onCompare={toggle}/>
+  </div>;
 }
 function ServerPageControls({count,total,page,hasNext,pending,onPrevious,onNext,onFirst,unit="dopasowanych postępowań"}:{count:number;total:number;page:number;hasNext:boolean;pending:boolean;onPrevious:()=>void;onNext:()=>void;onFirst:()=>void;unit?:string}){
   return <div className={workspaceStyles.pagination}><span>Strona {page} · {count} z {total} {unit}</span><div className={styles.actions}><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onFirst}>Pierwsza</button><button type="button" className={styles.button} disabled={pending||page<=1} onClick={onPrevious}>← Poprzednia</button><button type="button" className={styles.primary} disabled={pending||!hasNext} onClick={onNext}>Następna →</button></div></div>;
@@ -784,7 +810,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc.</p>}
             {subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")&&<p className={styles.notice}>Starsza odpowiedź serwera: dodatkowy podzbiór zweryfikowano jedynie na bieżącej stronie; licznik globalny nie jest potwierdzony.</p>}
             {pageStatus}
-            {indexReady&&visible.length>0&&<TenderCards {...cardProps} tenders={visible}/>}
+            {indexReady&&visible.length>0&&<ComparableTenderCards key={indexKey} now={now} {...cardProps} tenders={visible}/>}
             {indexReady&&!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań na tej stronie</h3><p>Zmień filtry lub przejdź do następnej strony, jeżeli jest dostępna.</p></div>}
             {pageControls}
           </section>
@@ -825,10 +851,14 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
           <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
+          <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
+          <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
+          <TenderDeferredReview key={workspaceId} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderRotationSettings key={workspaceId} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail now={now} key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
   </main>;

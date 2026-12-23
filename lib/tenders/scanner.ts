@@ -7,6 +7,7 @@
 import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
 import { tedProcedureEstimate } from "./ted-value";
+import { bzpProcedureEstimate } from "./bzp-value";
 import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
@@ -158,6 +159,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   if (!BZP_NUMBER.test(external_id) || !title || !published_at || str(raw.noticeType) !== kind) return undefined;
   const cpv = cpvCodes(raw.cpvCode);
   const is_update = kind === "NoticeUpdateNotice" || !external_id.endsWith("/01");
+  const officialValue=is_update?null:bzpProcedureEstimate(raw);
   const text = noticeText(raw.htmlBody);
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
@@ -173,6 +175,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   return {
     source: "bzp",
     external_id,
+    ...(officialValue!==null&&{official_value_pln:officialValue}),
     reference,
     title,
     buyer: str(raw.organizationName),
@@ -374,7 +377,14 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
   const reads = await Promise.all(requested.map(async (source): Promise<{ rows: TenderFeedNotice[]; status: FeedStatus }> => {
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
     const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional) : readTed(from, now, fetchImpl));
-    const dedupe = new Map(state.notices.map((row) => [row.external_id, row]));
+    const dedupe = new Map<string,TenderFeedNotice>();
+    const conflictingValues=new Set<string>();
+    for(const row of state.notices){
+      const prior=dedupe.get(row.external_id);
+      if(prior&&prior.official_value_pln!==row.official_value_pln)conflictingValues.add(row.external_id);
+      dedupe.set(row.external_id,row);
+    }
+    for(const id of conflictingValues){const n=dedupe.get(id);if(n)delete n.official_value_pln;}
     const rows = [...dedupe.values()];
     return {
       rows,

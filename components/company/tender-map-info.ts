@@ -1,13 +1,16 @@
 import {deadlineInfo} from "../../lib/tenders/offer-review";
 export type TenderValueTier="$"|"$$"|"$$$";
-export type TenderMapInfo={offer_deadline?:string|null;value_pln?:number|string|null;value_tier?:TenderValueTier|null;value_basis?:"net"|"gross"|null};
-export const VALUE_TIER_LEGEND="$ · $$ · $$$ – wielkość przetargu według progów profilu, nie waluta";
+export type TenderMapInfo={offer_deadline?:string|null;value_pln?:number|string|null;value_tier?:TenderValueTier|null;value_basis?:"net"|"gross"|null;planned_value_pln?:number|string|null;planned_value_tier?:TenderValueTier|null};
+export const VALUE_TIER_LEGEND="$ · $$ · $$$ – wielkość według progów profilu, nie waluta. ~ przed symbolem oznacza wyłącznie orientacyjną kwotę z planu";
 export function valueInfo(tender:TenderMapInfo){
   const value=tender.value_pln===null||tender.value_pln===undefined||tender.value_pln===""?NaN:Number(tender.value_pln);
   const valid=Number.isFinite(value)&&value>0;
   const tier=valid&&(tender.value_tier==="$"||tender.value_tier==="$$"||tender.value_tier==="$$$")?tender.value_tier:null;
   const basis=tender.value_basis==="net"?" netto":tender.value_basis==="gross"?" brutto":" (netto/brutto nieustalone)";
-  return {tier,label:tier??"Wartość nieznana",amount:valid?new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:0}).format(value)+basis:null};
+  if(valid)return {tier,label:tier??"Wartość nieznana",marker:tier,planned:false,amount:new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:0}).format(value)+basis};
+  const planned=Number(tender.planned_value_pln),pt=tender.planned_value_tier;
+  if((tender.value_pln===null||tender.value_pln===undefined||tender.value_pln==="")&&Number.isFinite(planned)&&planned>0&&(pt==="$"||pt==="$$"||pt==="$$$"))return {tier:pt,label:`~${pt} · plan`,marker:`~${pt}`,planned:true,amount:new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:0}).format(planned)+" netto · orientacyjna wartość z planu, nie budżet ani oferta"};
+  return {tier:null,label:"Wartość nieznana",marker:null,planned:false,amount:null};
 }
 export function mapDeadline(tender:TenderMapInfo,now=Date.now()){
   const timestamp=tender.offer_deadline?Date.parse(tender.offer_deadline):NaN;

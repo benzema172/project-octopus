@@ -12,6 +12,8 @@ type MapPinEntry={tender:MapTender;site:TenderMapSite;range:ReturnType<typeof po
 type PinGroup={x:number;y:number;items:MapPinEntry[]};
 type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string};
 type ViewOverride={key:string;view:MapView};
+const stablePercent=(v:number)=>`${Number(v.toFixed(4))}%`;
+const stablePx=(v:number)=>Number(v.toFixed(3));
 function PinInfo({entry}:{entry:MapPinEntry}){
   const {tender:item,site,range}=entry;
   const deadline=mapDeadline(item),value=valueInfo(item),summary=worksiteSummary(item);
@@ -158,19 +160,19 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
       {useOnlineTiles&&model.tiles.map(tile=>
         // Visible OSM tiles only; no prefetch. Native browser cache and referrer.
         // eslint-disable-next-line @next/next/no-img-element
-        <img key={tile.key} src={tile.url} alt="" draggable={false} referrerPolicy="strict-origin-when-cross-origin" onLoad={event=>{event.currentTarget.style.visibility="visible"}} onError={event=>{event.currentTarget.style.visibility="hidden";setUnavailable(true)}} style={{left:`${100*tile.x/MAP_WIDTH}%`,top:`${100*tile.y/MAP_HEIGHT}%`,width:`${25600/MAP_WIDTH}%`,height:`${25600/MAP_HEIGHT}%`}} />
+        <img key={tile.key} src={tile.url} alt="" draggable={false} referrerPolicy="strict-origin-when-cross-origin" onLoad={event=>{event.currentTarget.style.visibility="visible"}} onError={event=>{event.currentTarget.style.visibility="hidden";setUnavailable(true)}} style={{left:stablePercent(100*tile.x/MAP_WIDTH),top:stablePercent(100*tile.y/MAP_HEIGHT),width:`${25600/MAP_WIDTH}%`,height:`${25600/MAP_HEIGHT}%`}} />
       )}
       <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className={styles.ring} aria-hidden="true">
         <polygon points={model.ring} fill="#6452cf" fillOpacity=".15" stroke="#4834ae" strokeWidth="2.5" strokeLinejoin="round"/>
-        <circle cx={model.origin.x} cy={model.origin.y} r="8" fill="#5330b1" stroke="white" strokeWidth="3" />
+        <circle cx={stablePx(model.origin.x)} cy={stablePx(model.origin.y)} r="8" fill="#5330b1" stroke="white" strokeWidth="3" />
       </svg>
       {groups.map(group=>{
         const chosen=group.items.find(entry=>entry.tender.id===selected)??group.items[0],item=chosen.tender,active=group.items.some(entry=>entry.tender.id===selected);
         const info=valueInfo(item),deadline=mapDeadline(item),cluster=group.items.length>1,caseCount=new Set(group.items.map(entry=>entry.tender.id)).size;
         const summary=worksiteSummary(item),mixedRange=new Set(group.items.map(entry=>entry.range.bucket)).size>1;
-        return <button type="button" className={styles.pin} data-phase={item.status} data-selected={active} data-site-range={mixedRange?"mixed":chosen.range.bucket} data-partial={group.items.some(entry=>worksiteSummary(entry.tender)?.complete===false)} data-mixed={new Set(group.items.map(entry=>entry.tender.status)).size>1} key={group.items[0].site.key} style={{left:`${100*group.x/MAP_WIDTH}%`,top:`${100*group.y/MAP_HEIGHT}%`}}
+        return <button type="button" className={styles.pin} data-phase={item.status} data-selected={active} data-site-range={mixedRange?"mixed":chosen.range.bucket} data-partial={group.items.some(entry=>worksiteSummary(entry.tender)?.complete===false)} data-mixed={new Set(group.items.map(entry=>entry.tender.status)).size>1} key={group.items[0].site.key} style={{left:stablePercent(100*group.x/MAP_WIDTH),top:stablePercent(100*group.y/MAP_HEIGHT)}}
           aria-label={cluster?`${group.items.length} miejsca robót, ${caseCount} postępowania w klastrze`:`${item.title}, ${chosen.site.label}, ${PHASES[item.status]}, ${chosen.range.label}, ${summary&&!summary.complete?"niepełny zestaw miejsc, ":""}${deadline.date}, ${deadline.label}, ${info.label}`} aria-pressed={active} aria-describedby={tooltipGroup===group?tooltipId:undefined}
-          onPointerEnter={()=>setHoverPin(group.items[0].site.key)} onPointerLeave={()=>setHoverPin(null)} onFocus={()=>setFocusPin(group.items[0].site.key)} onBlur={()=>setFocusPin(null)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setHoverPin(null);setFocusPin(null);setOpenPin(null);setScrollZoom(false);viewportRef.current?.focus({preventScroll:true});}}} onClick={()=>{setHoverPin(null);setFocusPin(null);if(!cluster&&onSelect){setOpenPin(null);onSelect(item.id);}else setOpenPin(group.items[0].site.key);}}>{cluster?group.items.length:info.tier??"●"}</button>;
+          onPointerEnter={()=>setHoverPin(group.items[0].site.key)} onPointerLeave={()=>setHoverPin(null)} onFocus={()=>setFocusPin(group.items[0].site.key)} onBlur={()=>setFocusPin(null)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setHoverPin(null);setFocusPin(null);setOpenPin(null);setScrollZoom(false);viewportRef.current?.focus({preventScroll:true});}}} onClick={()=>{setHoverPin(null);setFocusPin(null);if(!cluster&&onSelect){setOpenPin(null);onSelect(item.id);}else setOpenPin(group.items[0].site.key);}}>{cluster?group.items.length:info.marker??"●"}</button>;
       })}
       {tooltipGroup&&!compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.tooltip} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*tooltipGroup.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(37,100*tooltipGroup.y/MAP_HEIGHT-24))}%`} as CSSProperties}>
         {tooltipGroup.items.length>1&&<b>{tooltipGroup.items.length} miejsc · {new Set(tooltipGroup.items.map(entry=>entry.tender.id)).size} postępowań · kliknij, by otworzyć klaster</b>}{tooltipGroup.items.slice(0,tooltipGroup.items.length>1?2:1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}{tooltipGroup.items.length>2&&<small>+ {tooltipGroup.items.length-2} kolejnych miejsc</small>}

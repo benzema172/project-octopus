@@ -4,6 +4,7 @@ import {MAP_HEIGHT,MAP_WIDTH,type MapView} from "@/lib/tenders/radius-map";
 import {offlineMapPaths} from "@/lib/tenders/basemap";
 import styles from "./TenderRadiusMap.module.css";
 
+const stablePx=(v:number)=>Number(v.toFixed(3));
 export default memo(function TenderOfflineBasemap({view}:{view:MapView}){
   const paths=useMemo(()=>offlineMapPaths(view),[view]);
   return <svg viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`} className={styles.offlineBasemap} aria-hidden="true" data-testid="tender-offline-basemap">
@@ -16,8 +17,8 @@ export default memo(function TenderOfflineBasemap({view}:{view:MapView}){
     <path d={paths.majorRoads} fill="none" stroke="#d6b17c" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"/>
     <path d={paths.majorRoads} fill="none" stroke="#faf2d9" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"/>
     {paths.labels.map(label=><g key={label.name}>
-      <circle cx={label.x} cy={label.y} r={label.important?2.5:1.75} fill={label.important?"#495964":"#687780"} stroke="#f8fafc" strokeWidth=".65"/>
-      <text x={label.x+4} y={label.y-4} fontSize={label.important?11:9.5} fontWeight={label.important?700:500} fill="#33454e" stroke="#f5f7f2" strokeWidth="2.3" paintOrder="stroke">{label.name}</text>
+      <circle cx={stablePx(label.x)} cy={stablePx(label.y)} r={label.important?2.5:1.75} fill={label.important?"#495964":"#687780"} stroke="#f8fafc" strokeWidth=".65"/>
+      <text x={stablePx(label.x+4)} y={stablePx(label.y-4)} fontSize={label.important?11:9.5} fontWeight={label.important?700:500} fill="#33454e" stroke="#f5f7f2" strokeWidth="2.3" paintOrder="stroke">{label.name}</text>
     </g>)}
   </svg>;
 });
