@@ -11,6 +11,7 @@ import TenderRotationSettings from "./TenderRotationSettings";
 import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
 import TenderFreeAi from "./TenderFreeAi";
+import TenderLocalAi from "./TenderLocalAi";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderPlanRadar from "./TenderPlanRadar";
@@ -899,6 +900,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           </div></details>}
           <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           {canSettings&&<TenderFreeAi key={`free-ai-${workspaceId}`} workspaceId={workspaceId}/>}
+          {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
