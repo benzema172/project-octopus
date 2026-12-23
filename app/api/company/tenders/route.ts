@@ -1,3 +1,4 @@
+import {parseQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getRequestUser } from "@/lib/auth";
@@ -58,7 +59,7 @@ function normalizePatch(raw:unknown) {
   if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
   if("formal_checklist" in x){
     const rows=Object.entries(object(x.formal_checklist));
-    if(rows.length>30 || rows.some(([k,v])=>k==="offer_record"||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    if(rows.length>30 || rows.some(([k,v])=>(k==="offer_record"||k==="qualification_matrix")||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
     patch.formal_checklist=Object.fromEntries(rows);
   }
   return patch;
@@ -305,10 +306,20 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="saveQualificationMatrix"){
+      const rows=parseQualificationMatrix(b.rows);
+      if(!rows)throw new InputError("Podaj wszystkie warunki, źródła i dowody wymagane przez macierz.");
+      if(typeof b.caseVersion!=="string"||b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Odśwież przed zapisem.",409);
+      const formal_checklist={...object(tender.formal_checklist),qualification_matrix:{rows,recorded_at:new Date().toISOString(),recorded_by:user.id}};
+      const row=checked(await db.from("tender_cases").update({formal_checklist}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"qualification_matrix_changed",{decisions:Object.fromEntries(Object.entries(rows).map(([key,value])=>[key,value.decision]))});
+      return reply({ok:true,tender:row});
+    }
     if(action==="setPlannedValue"||action==="setPlannedTenderValue"){
       const plan=b.plannedValue===null?null:parsePlannedValue(b.plannedValue,tender);
       if(b.plannedValue!==null&&!plan)throw new InputError("Potwierdź wszystkie dokładne pozycje planu BZP, jego numer i wersję, zgodność pełnego zakresu i tytułu, kwotę netto oraz oficjalny PDF z dowodem.");
@@ -436,7 +447,7 @@ export async function POST(request:Request){
       if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
-      if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};
+      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{})};}
       if("status" in x){
         const next=x.status as TenderStatus;
         if(!tenderStatuses.includes(next)||!canTransitionTender(tender.status as TenderStatus,next))throw new InputError("Niedozwolone przejście. Krańcowe decyzje wykonuj w kolejności z karty przetargu.",409);
