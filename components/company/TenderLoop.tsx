@@ -23,7 +23,9 @@ import {SEMANTIC_MAX_ITEMS} from "@/lib/tenders/local-semantic";
 import {mergeAiKeywordDraft} from "@/lib/tenders/ai-keywords";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
-import TenderPlanRadar from "./TenderPlanRadar";
+import TenderPlannedInvestments from "./TenderPlannedInvestments";
+import {planPeriodElapsed} from "@/lib/tenders/plan-forecast-period";
+import type {ForecastRow} from "@/lib/tenders/plan-forecast-view";
 import TenderMarketComparison from "./TenderMarketComparison";
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
@@ -58,7 +60,7 @@ import type { PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-geo-review-view";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
 import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
-import { MAX_RADIUS_KM } from "@/lib/tenders/policy";
+import { MAX_RADIUS_KM,distanceKm } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
 import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, mapPhaseLabel, type WorksiteFields} from "./tender-loop-view";
@@ -83,7 +85,7 @@ function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useStat
 type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
 type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
 
-const VIEW_ICONS={overview:MapIcon,cases:ListChecks,deadlines:CalendarDays,scanner:SlidersHorizontal,detail:FolderOpen};
+const VIEW_ICONS={overview:MapIcon,cases:ListChecks,deadlines:CalendarDays,plans:CalendarClock,scanner:SlidersHorizontal,detail:FolderOpen};
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
 const TZ = "Europe/Warsaw";
 const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -678,6 +680,10 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
+  const [showPlanLayer,setShowPlanLayer]=useState(false),[showElapsedPlans,setShowElapsedPlans]=useState(false);
+  const [planLayerData,setPlanLayerData]=useState<{workspaceId:string;rows:ForecastRow[]}|null>(null);
+  const [planLayerError,setPlanLayerError]=useState("");
+  useEffect(()=>{if(!showPlanLayer||view!=="overview")return;const controller=new AbortController();fetch("/api/company/tenders/plan-forecast?workspaceId="+encodeURIComponent(workspaceId),{signal:controller.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(body.error??"Błąd odczytu planów");if(!controller.signal.aborted){setPlanLayerData({workspaceId,rows:body.rows});setPlanLayerError("");}}).catch(e=>{if(!controller.signal.aborted)setPlanLayerError(e.message??"Błąd odczytu planów");});return()=>controller.abort();},[showPlanLayer,view,workspaceId,reload]);
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return ()=>window.clearInterval(timer);},[]);
   const navRef=useRef<HTMLElement>(null);
@@ -783,6 +789,9 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   };
   const profile: Settings={...DEFAULTS,...(activeMetadata?.settings??{}),keywords:activeMetadata?.settings?.keywords??[],sources:activeMetadata?.settings?.sources??DEFAULTS.sources,industries:activeMetadata?.settings?.industries??DEFAULTS.industries};
   const effectiveProfile={...profile,radius_km:previewRadius??Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(Number(profile.radius_km))))};
+  const planLayerRows=planLayerData?.workspaceId===workspaceId?planLayerData.rows:[];
+  const visiblePlans=showPlanLayer?planLayerRows.filter(r=>r.change!=="withdrawn"&&!r.publishedNotice&&(showElapsedPlans||!planPeriodElapsed(r,new Date(now)))&&r.industries.some(i=>profile.industries.includes(i))):[];
+  const mapPlans=visiblePlans.flatMap(r=>r.location&&profile.center_lat!==null&&profile.center_lon!==null&&distanceKm(profile.center_lat,profile.center_lon,r.location.lat,r.location.lon)<=effectiveProfile.radius_km+r.location.accuracy?[{id:r.family+":"+r.position,title:r.title,lat:r.location.lat,lon:r.location.lon,location:r.location.name,period:r.period,planYear:r.planYear,amountNet:r.amountNet,source:r.source,older:r.older,elapsed:planPeriodElapsed(r,new Date(now))}]:[]);
   const radiusChanged=effectiveProfile.radius_km!==Number(profile.radius_km);
   const countsData=indexReady?index?.counts:undefined;
   const mapCounts=countsData?.locationCounts;
@@ -859,13 +868,14 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
               <button type="button" className={styles.locationTile} data-location="inside" aria-pressed={locationFilter==="local"} onClick={()=>changeLocation("local")}><span><b>Lokalne łącznie</b><small>W promieniu, graniczne i mieszane</small></span><strong>{facetNumber(exactCount("local"))}</strong></button>
               {(["inside","mixed","borderline","unknown","outside"] as LocationBucket[]).map(bucket=><button key={bucket} type="button" className={styles.locationTile} data-location={bucket} aria-pressed={locationFilter===bucket} onClick={()=>changeLocation(bucket)}><span><b>{LOCATION_LABELS[bucket]}</b><small>{{inside:"Wszystkie miejsca i pełny zestaw",mixed:"Część w zasięgu, część poza nim",borderline:"Sprawdź dokładność miejsc",unknown:"Brak punktów lub niepełny zestaw",outside:"Wszystkie miejsca poza zasięgiem"}[bucket]}</small></span><strong>{mapCounts?mapCounts[bucket]??0:"…"}</strong></button>)}
               <button type="button" className={styles.button} aria-pressed={locationFilter==="all"} onClick={()=>changeLocation("all")}>Wszystkie miejsca ({facetNumber(exactCount("all"))})</button>
+              <div className={styles.worksiteFilters}><small>Warstwy mapy</small><label className={styles.planLayerToggle}><input type="checkbox" checked={showPlanLayer} onChange={event=>{setShowPlanLayer(event.target.checked);setPlanLayerError("");}}/><span><b>Planowane inwestycje</b><small>Szare znaczniki · niedzielny skan</small></span></label>{showPlanLayer&&<label className={styles.planLayerToggle}><input type="checkbox" checked={showElapsedPlans} onChange={event=>setShowElapsedPlans(event.target.checked)}/><small>Pokaż również plany, których okres minął</small></label>}{showPlanLayer&&<small>{planLayerError||(!planLayerData||planLayerData.workspaceId!==workspaceId?"Wczytuję zapisane plany…":`${mapPlans.length} w promieniu lub na granicy · ${visiblePlans.filter(r=>!r.location).length} bez ustalonego miejsca`)}</small>}<button type="button" className={styles.button} onClick={()=>navigate("plans")}>Otwórz planowane inwestycje →</button></div>
               <div className={styles.worksiteFilters}><small>Filtry dodatkowe (podzbiory, nie nowe postępowania)</small><button type="button" className={styles.button} aria-pressed={locationFilter==="partial"} onClick={()=>changeLocation("partial")}>Niepełne zestawy ({facetNumber(partialCount)})</button><button type="button" className={styles.button} aria-pressed={locationFilter==="multi"} onClick={()=>changeLocation("multi")}>Wiele miejsc ({facetNumber(multiCount)})</button>{subsetFallback&&<small>Serwer nie zwrócił liczników podzbiorów. Nie szacujemy ich z wczytanej strony.</small>}</div>
               {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Brak pinezki w wczytanym zbiorze</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p>
@@ -916,6 +926,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <small className={styles.muted}>Terminy bez ustalonej daty nie występują w terminarzu. Poszczególne rodzaje dat jednego postępowania pozostają osobnymi pozycjami.</small>
           </section>
         </>}
+        {view==="plans"&&<TenderPlannedInvestments workspaceId={workspaceId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/>}
         {view==="scanner"&&<>
           <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł</h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
@@ -935,7 +946,6 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
-          <TenderPlanRadar workspaceId={workspaceId} canWrite={canWrite} key={`plan-radar-${workspaceId}`}/>
           <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>

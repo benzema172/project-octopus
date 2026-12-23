@@ -1,5 +1,6 @@
 import "server-only";
 import { captureDailyOpenNexus } from "./open-nexus-daily";
+import type {PlanForecast} from "./plan-forecast";
 import type {PlanDiscovery} from "./plan-discovery";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
@@ -37,7 +38,7 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>}) {
   const {workspaceId, settings, mode} = input;
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
@@ -70,6 +71,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     runId=claim.data.id as string;
   }
   const planDiscoveryPromise=mode==="daily"&&input.loadPlanDiscovery?input.loadPlanDiscovery().catch(()=>undefined):undefined;
+  const planForecastPromise=mode==="daily"&&input.loadPlanForecast?input.loadPlanForecast().catch(()=>undefined):undefined;
   let multiComplete=0,multiPartial=0,multiMixed=0,multiEnriched=0;
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
@@ -347,7 +349,8 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
  const openNexusDaily=dailyCsv?await dailyCsv:undefined;
   if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
   const planDiscovery=await planDiscoveryPromise;
-  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const planForecast=await planForecastPromise;
+  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

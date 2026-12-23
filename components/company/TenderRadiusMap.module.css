@@ -64,3 +64,6 @@
 @media(prefers-reduced-motion:no-preference){.controls button,.radiusStep{transition:background .15s,border-color .15s,box-shadow .15s}}
 /* Dock is above the canvas, keeping both values and pins in reach without scrolling or overlap. */
 .mapFrame[data-radius-editable=true] .viewport{border-top:1px solid #dfe4e0;border-bottom:0}.mapDock{margin-top:8px;margin-bottom:8px}
+
+/* Separate optional investment-plan layer; gray, not an actual tender stage. */
+.pin.planPin{background:#777985;color:white;border:2px solid white;border-radius:8px;box-shadow:0 2px 6px #34343b66;z-index:2;font-weight:800}.pin.planPin[aria-pressed=true]{background:#4f515c;outline:2px solid #777985;outline-offset:2px}.planTooltip,.planDetails{border-color:#b9bac2;background:#fafafa}.planKey{color:#676975;font-weight:700}.planDetails .pinChoice a{margin-top:5px;color:#5145a8;font-size:.78rem;text-decoration:underline}

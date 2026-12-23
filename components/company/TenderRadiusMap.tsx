@@ -11,7 +11,8 @@ import {mapDeadline,valueInfo,VALUE_TIER_LEGEND,type TenderMapInfo} from "./tend
 export type MapTender=TenderCoordinates & TenderMapInfo & {id:string;title:string;status:Phase;work_location?:string|null};
 type MapPinEntry={tender:MapTender;site:TenderMapSite;range:ReturnType<typeof pointLocation>};
 type PinGroup={x:number;y:number;items:MapPinEntry[]};
-type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string;radiusProfile?:{saved:number;canSave:boolean;saving:boolean;onSave:()=>void;onReset:()=>void}};
+export type MapPlannedInvestment={id:string;title:string;lat:number;lon:number;location:string;period:string;planYear:number;amountNet:number|null;source:string;older:boolean;elapsed?:boolean};
+type Props={plans?:MapPlannedInvestment[];lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string;radiusProfile?:{saved:number;canSave:boolean;saving:boolean;onSave:()=>void;onReset:()=>void}};
 type ViewOverride={key:string;view:MapView};
 const stablePercent=(v:number)=>`${Number(v.toFixed(4))}%`;
 const stablePx=(v:number)=>Number(v.toFixed(3));
@@ -23,7 +24,8 @@ function PinInfo({entry}:{entry:MapPinEntry}){
     {(site.registry||site.source)&&<small>Źródło: {[site.registry,site.source].filter(Boolean).join(" · ").slice(0,160)}</small>}{site.location_accuracy_km!=null&&<small>Dokładność: ±{site.location_accuracy_km} km</small>}</div>
     <small>Termin: {deadline.date} · <b data-deadline={deadline.state}>{deadline.label}</b></small>{value.amount&&<small>Wartość: {value.amount}</small>}</div>;
 }
-export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel,radiusProfile}:Props){
+function PlanPinInfo({plan}:{plan:MapPlannedInvestment}){return <div className={styles.pinInfo}><strong>{plan.title}</strong><small>{plan.location}</small><small>Planowane wszczęcie: {plan.period||"nieustalone"} · {plan.planYear}</small><small>Wartość orientacyjna: {plan.amountNet===null?"nieustalona":plan.amountNet.toLocaleString("pl-PL",{style:"currency",currency:"PLN"})+" netto"}</small>{plan.elapsed&&<small>Planowany okres minął. Nie potwierdzono publikacji ogłoszenia.</small>}{plan.older&&<small>Starsza obserwacja, wymaga weryfikacji.</small>}</div>;}
+export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel,radiusProfile,plans}:Props){
   const tooltipId=useId();
   const key=`${lat}:${lon}:${radius}`;
   const valid=[lat,lon,radius].every(Number.isFinite)&&Math.abs(lat)<=80&&Math.abs(lon)<=180&&radius>=1&&radius<=150;
@@ -34,6 +36,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   const [unavailable,setUnavailable]=useState(false);
   const [tilePreference,setTilePreference]=useState<"osm"|"offline">("offline");
   const useOnlineTiles=showTiles&&tilePreference==="osm"&&!unavailable;
+  const [openPlan,setOpenPlan]=useState<string|null>(null),[hoverPlan,setHoverPlan]=useState<string|null>(null);
   const [openPin,setOpenPin]=useState<string|null>(null);
   const [hoverPin,setHoverPin]=useState<string|null>(null);
   const [focusPin,setFocusPin]=useState<string|null>(null);
@@ -133,12 +136,14 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
     const totalCases=new Set((tenders??[]).map(t=>t.id)).size;
     return {groups,unknown:totalCases-knownCases.size,offscreen:knownCases.size-shownCases.size,visibleCases:shownCases.size,visibleSites,offscreenSites};
   },[tenders,allSites,view,lat,lon,radius,viewportWidth]);
+  const planGroups=useMemo(()=>{const buckets:{x:number;y:number;items:MapPlannedInvestment[]}[]=[];for(const plan of plans??[]){const pos=mapProjection({lat:plan.lat,lon:plan.lon},view);if(pos.x<16||pos.x>MAP_WIDTH-16||pos.y<16||pos.y>MAP_HEIGHT-16)continue;const match=buckets.find(g=>Math.hypot(g.x-pos.x,g.y-pos.y)<mapClusterDistance(viewportWidth));if(match)match.items.push(plan);else buckets.push({x:pos.x,y:pos.y,items:[plan]});}return buckets.map(g=>{const over=groups.some(t=>Math.hypot(t.x-g.x,t.y-g.y)<mapClusterDistance(viewportWidth));const shift=over?(g.x>MAP_WIDTH-70?-1:1)*mapClusterDistance(viewportWidth):0;return {...g,x:g.x+shift};});},[plans,view,viewportWidth,groups]);
+  const selectedPlanGroup=planGroups.find(g=>g.items[0].id===openPlan);const hoveredPlanGroup=planGroups.find(g=>g.items[0].id===hoverPlan);
   if(!model)return <p className={shared.notice}>Wprowadź poprawne współrzędne, aby zobaczyć mapę zasięgu.</p>;
   const expanded=groups.find(group=>group.items.some(entry=>entry.site.key===openPin));
   const hovered=groups.find(group=>group.items.some(entry=>entry.site.key===(focusPin??hoverPin)));
   const tooltipGroup=hovered===expanded?undefined:hovered;
   const compactTooltip=viewportWidth<480;
-  const fitPins=()=>{const points=allSites.map(({site})=>({lat:site.latitude,lon:site.longitude}));setOverride({key,view:fitMapLocations(lat,lon,radius,points)});setHoverPin(null);};
+  const fitPins=()=>{const points=[...allSites.map(({site})=>({lat:site.latitude,lon:site.longitude})),...(plans??[]).map(plan=>({lat:plan.lat,lon:plan.lon}))];setOverride({key,view:fitMapLocations(lat,lon,radius,points)});setHoverPin(null);};
   return <section className={styles.card} aria-label="Mapa promienia wyszukiwania">
     <div className={styles.header}><div><small>{tenders?"MAPA POSTĘPOWAŃ":"OBSZAR WYSZUKIWANIA"}</small><strong>{area||"Wybrany środek"}</strong></div>{!onRadiusChange&&<b className={styles.radiusPill}>{radius} km</b>}</div>
     {scopeLabel&&<p className={styles.scope}><b>Widok:</b> {scopeLabel}</p>}
@@ -180,6 +185,8 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
           aria-label={cluster?`${group.items.length} miejsca robót, ${caseCount} postępowania w klastrze`:`${item.title}, ${chosen.site.label}, ${PHASES[item.status]}, ${chosen.range.label}, ${summary&&!summary.complete?"niepełny zestaw miejsc, ":""}${deadline.date}, ${deadline.label}, ${info.label}`} aria-pressed={active} aria-describedby={tooltipGroup===group?tooltipId:undefined}
           onPointerEnter={()=>setHoverPin(group.items[0].site.key)} onPointerLeave={()=>setHoverPin(null)} onFocus={()=>setFocusPin(group.items[0].site.key)} onBlur={()=>setFocusPin(null)} onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();setHoverPin(null);setFocusPin(null);setOpenPin(null);setScrollZoom(false);viewportRef.current?.focus({preventScroll:true});}}} onClick={()=>{setHoverPin(null);setFocusPin(null);if(!cluster&&onSelect){setOpenPin(null);onSelect(item.id);}else setOpenPin(group.items[0].site.key);}}>{cluster?group.items.length:info.marker??"●"}</button>;
       })}
+      {planGroups.map(g=><button type="button" className={`${styles.pin} ${styles.planPin}`} key={g.items[0].id} data-plan-marker="true" style={{left:stablePercent(100*g.x/MAP_WIDTH),top:stablePercent(100*g.y/MAP_HEIGHT)}} aria-label={g.items.length>1?`${g.items.length} planowane inwestycje`:`Planowana inwestycja: ${g.items[0].title}`} aria-pressed={selectedPlanGroup===g} onPointerEnter={()=>setHoverPlan(g.items[0].id)} onPointerLeave={()=>setHoverPlan(null)} onFocus={()=>setHoverPlan(g.items[0].id)} onBlur={()=>setHoverPlan(null)} onClick={()=>{setOpenPlan(g.items[0].id);setHoverPlan(null);setOpenPin(null);}}>{g.items.length>1?g.items.length:"◇"}</button>)}
+      {hoveredPlanGroup&&!compactTooltip&&<div role="tooltip" className={`${styles.tooltip} ${styles.planTooltip}`} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*hoveredPlanGroup.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(37,100*hoveredPlanGroup.y/MAP_HEIGHT-24))}%`} as CSSProperties}><b>Planowana inwestycja{hoveredPlanGroup.items.length>1?` · ${hoveredPlanGroup.items.length} pozycji`:""}</b>{hoveredPlanGroup.items.slice(0,2).map(plan=><PlanPinInfo key={plan.id} plan={plan}/>)}</div>}
       {tooltipGroup&&!compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.tooltip} style={{"--tooltip-left":`${Math.max(2,Math.min(62,100*tooltipGroup.x/MAP_WIDTH))}%`,top:`${Math.max(3,Math.min(37,100*tooltipGroup.y/MAP_HEIGHT-24))}%`} as CSSProperties}>
         {tooltipGroup.items.length>1&&<b>{tooltipGroup.items.length} miejsc · {new Set(tooltipGroup.items.map(entry=>entry.tender.id)).size} postępowań · kliknij, by otworzyć klaster</b>}{tooltipGroup.items.slice(0,tooltipGroup.items.length>1?2:1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}{tooltipGroup.items.length>2&&<small>+ {tooltipGroup.items.length-2} kolejnych miejsc</small>}
       </div>}
@@ -187,9 +194,11 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
       <span className={styles.mapAttribution}>{useOnlineTiles?<>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</>:<><a href="https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/" target="_blank" rel="noopener noreferrer">GUGiK PRG 2026</a> · <a href="https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-ogolnogeograficznych-bdoo/" target="_blank" rel="noopener noreferrer">BDOO 2026</a></>}</span>
     </div>
     </div>
+    {selectedPlanGroup&&<div className={`${styles.pinDetails} ${styles.planDetails}`} aria-label="Planowane inwestycje w wybranym punkcie"><div className={styles.detailHeading}><b>Planowane inwestycje ({selectedPlanGroup.items.length})</b><button type="button" onClick={()=>setOpenPlan(null)}>Zamknij</button></div>{selectedPlanGroup.items.map(plan=><div key={plan.id} className={styles.pinChoice}><PlanPinInfo plan={plan}/><a href={plan.source} target="_blank" rel="noreferrer">Oficjalny plan ↗</a></div>)}</div>}
     {tooltipGroup&&compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.mobileTooltip}><b>{tooltipGroup.items.length>1?`Klaster: ${tooltipGroup.items.length} miejsc · dotknij, by rozwinąć`:"Wybrane miejsce"}</b>{tooltipGroup.items.slice(0,1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}</div>}
     {expanded&&<div ref={pinDetailsRef} className={styles.pinDetails} aria-label="Miejsca robót w wybranym punkcie"><div className={styles.detailHeading}><b>{expanded.items.length>1?`Miejsca: ${expanded.items.length} · postępowania: ${new Set(expanded.items.map(entry=>entry.tender.id)).size}`:"Wybrane miejsce"}</b><button type="button" onClick={()=>setOpenPin(null)}>Zamknij</button></div>{expanded.items.map(entry=><button type="button" className={styles.pinChoice} key={entry.site.key} aria-pressed={selected===entry.tender.id} onClick={()=>onSelect?.(entry.tender.id)}><PinInfo entry={entry}/></button>)}</div>}
     <p className={styles.gestureHint}>{scrollZoom?"Tryb mapy włączony: kółko powiększa mapę, gesty przesuwają ją. Przełącz na stronę, aby przewijać.":compactTooltip?"Przewijanie strony włączone. Włącz gesty mapy, aby przesuwać i zbliżać palcami. +/− zawsze działa.":"Przewijanie strony włączone. Przeciągaj myszą; Ctrl + kółko, +/− lub włącz gesty mapy."}</p>
+    {plans&&<div className={styles.metrics}><span className={styles.planKey}>◇ Planowane inwestycje</span><b>{planGroups.reduce((total,g)=>total+g.items.length,0)} widocznych z {plans.length} z ustaloną lokalizacją</b></div>}
     {tenders&&<>
       <div className={styles.metrics}><b>{visibleCases} postępowań na mapie</b><span>{visibleSites} miejsc robót</span>{(dataset?dataset.matching-dataset.mappable:unknown)>0&&<span>{dataset?dataset.matching-dataset.mappable:unknown} postępowań bez punktów{dataset?" w dopasowanym zbiorze":""}</span>}{offscreen>0&&<span>{offscreen} postępowań w całości poza widokiem</span>}{offscreenSites>0&&<span>{offscreenSites} miejsc poza widokiem</span>}{partialCases>0&&<span>{partialCases} postępowań z niepełnym zestawem miejsc</span>}</div>
       {!groups.length&&<p className={styles.metrics}>Brak punktów z ustaloną lokalizacją w widocznym obszarze. Dopasuj mapę do wszystkich punktów lub sprawdź kolejki obok.</p>}
