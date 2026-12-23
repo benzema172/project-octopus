@@ -16,3 +16,6 @@ pnpm-debug.log*
 
 # Supabase CLI local version cache
 supabase/.temp/
+
+# Local-only OCR assets generated from pinned dependencies
+/public/tender-ocr-v7/

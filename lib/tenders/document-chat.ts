@@ -20,7 +20,7 @@ export function searchDocumentExcerpts(question:string,docs:readonly ChatDocumen
     const excerpt=raw.slice(0,MAX_DOCUMENT_CHARS);
     // Only the stored extraction's explicit page markers; never infer a page from the offset.
     const nativePdf=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/.test(excerpt)&&/\.pdf$/i.test(d.title);
-    const ocrHeader=excerpt.match(/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256: [a-f0-9]{64};/);
+    const ocrHeader=excerpt.match(/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/);
     let pageLabel=ocrHeader&&Number(ocrHeader[1])<=Number(ocrHeader[2])?Number(ocrHeader[1]):undefined;
     if(nativePdf)pageLabel=undefined;
     // Split paragraphs into exact, contiguous chunks, retaining original character offsets.
