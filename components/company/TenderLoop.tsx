@@ -11,6 +11,10 @@ import TenderRadiusMap from "./TenderRadiusMap";
 import TenderRotationSettings from "./TenderRotationSettings";
 import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
+import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
+import {industryHints} from "@/lib/tenders/daily-brief";
+import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
+import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
 import TenderLocalAi from "./TenderLocalAi";
 import TenderSemanticSearch from "./TenderSemanticSearch";
@@ -66,7 +70,7 @@ type Tender = {
   search_reason?: string | null; notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
 } & TenderValue & PlannedTenderValue & GeoReviewFields & WorksiteFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
-type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
+type Run = { run_key?:string; id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
 type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null; document_id?: string | null };
 type Revision = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version?: number | string | null; created_at?: string | null };
 type Index = { tenders: Tender[]; settings?: Partial<Settings> | null; runs?: Run[]; counts:IndexCounts; index:IndexPage };
@@ -170,7 +174,7 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
         {runs.slice(0, 5).map((run, i) => <div key={run.id ?? i} className={styles.listItem}>
           <div className={styles.inline}><strong>{displayDate(run.finished_at ?? run.started_at ?? run.created_at)}</strong><span className={styles.chip}>{({ ok: "Zakończony", completed: "Zakończony", success: "Zakończony", partial: "Częściowy", failed: "Błąd", error: "Błąd", running: "W toku", skipped: "Pominięty" } as Record<string, string>)[run.status ?? ""] ?? (run.status || "Status nieznany")}</span></div>
           {(()=>{const review=(asObject(run.summary)?.deferredReview);const stats=asObject(review);return stats?<p className={styles.notice}>Kolejka do weryfikacji lokalizacji: <strong>{typeof stats.queued==="number"?stats.queued:"nieustalona"}</strong> · dodano {Number(stats.admitted??0)} · przywrócono {Number(stats.replayed??0)}{Number(stats.exhausted??0)>0?<> · bez automatycznych prób {Number(stats.exhausted)}</>:null}{Number(stats.overflow??0)>0?<> · poza limitem kolejki {Number(stats.overflow)}</>:null}{Number(stats.failed??0)>0?<> · błąd kolejki {Number(stats.failed)}</>:null}. Kandydaci nie mają potwierdzonej lokalizacji; po ponownym dopuszczeniu są widoczni w filtrze „Nieustalone / niepełne miejsce”.</p>:null;})()}
-          {(run.error || run.message || run.details || run.summary) ? <p className={styles.body}>{run.error || run.message || stripText(run.details ?? run.summary)}</p> : null}
+          <ScanBriefDetails run={run}/>{(run.error || run.message || run.details || run.summary) ? <details className={styles.diagnosticDetails}><summary>Szczegóły techniczne</summary><p className={styles.body}>{run.error || run.message || stripText(run.details ?? run.summary)}</p></details> : null}
         </div>)}
       </div>
     </div>
@@ -576,6 +580,22 @@ function GeoReviewHint({tender}:{tender:Tender}){
   if((tender.latitude!=null&&tender.longitude!=null)||!tender.location_review_status||tender.location_review_status==="located")return null;
   return <p className={styles.muted}><strong>{geoReviewLabel(tender.location_review_status)}</strong>{tender.location_review_reason?` · ${tender.location_review_reason}`:""}</p>;
 }
+function TenderQuickFacts({tender}:{tender:Tender}){
+  const names=industryHints(tender.title),matrix=readQualificationMatrix(tender.formal_checklist);
+  const reference=matrix.rows.references,permissions=matrix.rows.permissions;
+  const wadium=tender.wadium!==null&&tender.wadium!==undefined&&String(tender.wadium).trim()!==""&&Number.isFinite(Number(tender.wadium))&&Number(tender.wadium)>=0?Number(tender.wadium):null;
+  const value=tender.value_tier?positivePln(tender.value_pln):null;
+  const money=(n:number)=>n.toLocaleString("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:2});
+  const formal=(row:typeof reference)=>row.requirement&&row.source?row.requirement:"Nie ustalono";
+  return <dl className={styles.quickFacts}>
+    <Fact title="Branża · wskazówka">{names.join(", ")||"Nie ustalono"}</Fact>
+    <Fact title="Wadium · zapis w karcie">{wadium===null?"Nie ustalono":wadium===0?"0 zł · sprawdź podstawę":money(wadium)}</Fact>
+    <Fact title="Wizja lokalna">{tender.site_visit_at?displayDate(tender.site_visit_at):"Nie ustalono"}</Fact>
+    <Fact title="Referencje">{formal(reference)}{reference.requirement&&reference.source&&<small>Źródło: {reference.source}</small>}</Fact>
+    <Fact title="Uprawnienia">{formal(permissions)}{permissions.requirement&&permissions.source&&<small>Źródło: {permissions.source}</small>}</Fact>
+    <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
+  </dl>;
+}
 function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare}: {tenders:Tender[];compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
@@ -583,6 +603,7 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     {tender.search_reason&&<small className={styles.muted}>Dopasowanie: {tender.search_reason}</small>}<small>{[tender.reference,tender.worksite_set?null:tender.work_location].filter(Boolean).join(" · ")||(tender.worksite_set?"Brak numeru":"Brak numeru lub miejsca robót")}</small>
     <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
+    <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
       {onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}
@@ -845,6 +866,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p>
             </section>
           </div>
+          <TenderDailyBrief runs={activeMetadata?.runs??[]} onSelect={selectTender} onScanner={()=>navigate("scanner")}/><TenderOpenNexusCandidates key={`overview-csv-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
             {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
@@ -907,7 +929,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
-          <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
+          <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
           <TenderPlanRadar workspaceId={workspaceId} canWrite={canWrite} key={`plan-radar-${workspaceId}`}/>
           <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>

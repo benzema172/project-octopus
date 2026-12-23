@@ -164,7 +164,7 @@ describe("TenderLoop scan entrypoint", () => {
         ],
       },
     });
-    expect(info).toMatchObject({ status: "ok", summary: { created: 1, outside: 1, filtered: 1, updated: 1, borderline: 1 } });
+    expect(info).toMatchObject({ status: "ok", summary: { created: 1, outside: 1, filtered: 1, updated: 1, borderline: 1,highlights:{total:2,items:[{id:tracked.id,kind:"change",deadline:"2027-01-03T08:00:00.000Z"},{kind:"new",location:"borderline",industries:["Elektryczna"]}]}} });
     expect(current.insert).toHaveBeenCalledWith(expect.objectContaining({
       external_id: "NEW-E", latitude: 53.365, longitude: 17, location_accuracy_km: 2, distance_km: null,
     }));
