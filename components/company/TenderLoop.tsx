@@ -12,6 +12,7 @@ import TenderRotationSettings from "./TenderRotationSettings";
 import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
 import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
+import TenderNoticeFormalEvidence from "./TenderNoticeFormalEvidence";
 import {industryHints} from "@/lib/tenders/daily-brief";
 import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
@@ -65,7 +66,7 @@ import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,ty
 type Tender = {
   id: string; title: string; external_id?: string | null; reference?: string | null; buyer?: string | null; work_location?: string | null;
   latitude?: number | null; longitude?: number | null; distance_km?: number | null; location_accuracy_km?: number | null; source?: string | null;
-  source_url?: string | null; procedure_url?: string | null; status: Phase; offer_deadline?: string | null;
+  source_url?: string | null; procedure_url?: string | null; revision_key?:string|null; status: Phase; offer_deadline?: string | null;
   questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
   search_reason?: string | null; notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
 } & TenderValue & PlannedTenderValue & GeoReviewFields & WorksiteFields;
@@ -504,6 +505,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     </nav>
     {view==="decision"&&<>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else setView(target);}}/>
+    <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||e.kind==="clarification_received"))}/>
     <TenderFitScore input={{title:tender.title,formal_checklist:tender.formal_checklist,industries:profile.industries,keywords:profile.keywords,reviewStale:Boolean(detail.pendingClarifications?.length),location:currentLocation(tender,profile),locationVerified:tender.worksite_set!=null?Boolean(worksiteSummary(tender)?.complete):tender.location_review_status==="located"&&Boolean(tender.location_review_source)&&typeof tender.location_accuracy_km==="number"&&Number.isFinite(tender.location_accuracy_km)&&tender.location_accuracy_km>=0}} onEdit={canWrite?()=>{const editor=document.getElementById("tender-formal-editor") as HTMLDetailsElement|null;if(editor){editor.open=true;editor.scrollIntoView({block:"start"});}}:undefined}/>
     <TenderPreparationTasks key={workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} onAssign={(taskId,assignee)=>mutate("assignPreparationTask",{tenderId:tender.id,caseVersion:tender.updated_at,taskId,assignee},"Zapisano odpowiedzialność za zadanie.")} tender={tender} busy={busy} canWrite={canWrite} onSave={(taskId,taskStatus)=>mutate("savePreparationTask",{tenderId:tender.id,caseVersion:tender.updated_at,taskId,taskStatus},"Zapisano zadanie przygotowania oferty.")}/>
     <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">

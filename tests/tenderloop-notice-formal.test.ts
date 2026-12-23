@@ -1,0 +1,36 @@
+import {describe,it,expect} from "vitest";
+import {extractBzpFormalEvidence as extract,readNoticeFormalEvidence} from "../lib/tenders/notice-formal";
+const prefix="SEKCJA IV 4.1.8.) Możliwe jest składanie ofert częściowych: Nie SEKCJA V 5.3.) Warunki udziału w postępowaniu: Tak 5.4.) Nazwa i opis warunków udziału w postępowaniu: Wykonawca wykaże doświadczenie i referencje z dwóch robót oraz uprawnienia kierownika budowy. 5.11.) Wykaz innych wymaganych oświadczeń lub dokumentów: Wymagana wizja lokalna przed złożeniem oferty. SEKCJA VI ";
+const suffix="6.4.) Zamawiający wymaga wadium: Tak 6.4.1) Informacje dotyczące wadium: Zamawiający wymaga wniesienia wadium w wysokości: 12 500,00 zł. 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak";
+describe("formal hints from official original BZP fields",()=>{
+ it("extracts labelled requirements and an explicit, single whole-scope wadium amount",()=>{
+  const result=extract(prefix+suffix);
+  expect(result).toMatchObject({wadium:"yes",wadiumAmount:12500,participation:"yes",security:"yes",lots:"no",wadiumQuote:{field:"6.4.1"},visit:{field:"5.11",text:expect.stringContaining("wizja lokalna")}});
+  expect(result?.qualifications[0].text).toContain("referencje");
+  expect(readNoticeFormalEvidence(result)).toEqual(result);
+ });
+ it("fails closed on truncated text/oversize numbered fields and zero-valued alternatives",()=>{
+  expect(extract(prefix+suffix.replace("6.5.)"," ".repeat(1)+"x".repeat(22000)+" 13 500 zł 6.5.)"))?.wadiumAmount).toBeNull();
+  expect(extract(prefix+suffix+"x".repeat(512*1024))).toBeNull();
+  expect(extract(prefix+suffix.replace("12 500,00 zł.","12 500,00 zł lub 0 zł."))?.wadiumAmount).toBeNull();
+ });
+ it("does not compute a total for lots or when scope is unknown",()=>{
+  for(const p of [prefix.replace("ofert częściowych: Nie","ofert częściowych: Tak"),prefix.replace("4.1.8.) Możliwe jest składanie ofert częściowych: Nie","")]){
+   expect(extract(p+suffix)).toMatchObject({wadium:"yes",wadiumAmount:null});
+  }
+ });
+ it("rejects amounts in unrelated sections or conflicting/multiple amounts",()=>{
+  expect(extract(prefix+suffix.replace("12 500,00 zł.","12 500,00 zł lub 14 000,00 zł."))?.wadiumAmount).toBeNull();
+  expect(extract(prefix+suffix.replace("wadium w wysokości: 12 500,00 zł","kosztorys w wysokości: 12 500,00 zł"))?.wadiumAmount).toBeNull();
+  expect(extract(prefix+"6.4.) Zamawiający wymaga wadium: Tak 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak 12 500 zł")?.wadiumAmount).toBeNull();
+ });
+ it("does not treat absence of a numbered label as a negative or extract body contact co-ordinates",()=>{
+  expect(extract("Wadium 10 000 zł, wizja lokalna.")).toBeNull();
+  expect(extract(prefix.replace("Wymagana wizja lokalna przed złożeniem oferty.","Wizja lokalna: termin po kontakcie email@example.test.")+suffix)?.visit).toBeNull();
+  expect(extract(prefix+suffix.replace("wadium: Tak","wadium: Nie"))).toMatchObject({wadium:"no",wadiumAmount:null});
+ });
+ it("fails closed on duplicated formal field, validates read-time excerpts",()=>{
+  expect(extract(prefix+suffix+" 6.4.) Zamawiający wymaga wadium: Nie")?.wadium).toBe("unknown");
+  expect(readNoticeFormalEvidence({wadium:"yes",lots:"no",wadiumAmount:10000,wadiumQuote:{field:"6.4.1",text:"kontakt: a@b.pl",fragment:true}})?.wadiumAmount).toBeNull();
+ });
+});

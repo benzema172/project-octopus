@@ -8,6 +8,7 @@ import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
 import { tedProcedureEstimate } from "./ted-value";
 import { bzpProcedureEstimate } from "./bzp-value";
+import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
 import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
@@ -37,6 +38,7 @@ export type TenderFeedNotice = {
   /** Buyer province may only prioritize review; never confirms worksite. */
   region_hint?: string;
   official_value_pln?:number;
+  official_formal_evidence?:NoticeFormalEvidence;
   offer_deadline?: string;
   published_at?: string;
   cpv?: string[];
@@ -161,6 +163,8 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   const is_update = kind === "NoticeUpdateNotice" || !external_id.endsWith("/01");
   const officialValue=is_update?null:bzpProcedureEstimate(raw);
   const text = noticeText(raw.htmlBody);
+  const rawHtml=str(raw.htmlBody);
+  const formal=is_update||rawHtml.length>512*1024?null:extractBzpFormalEvidence(noticeText(rawHtml.replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,"")));
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
   // match an earlier technical tender already captured by the workspace.
@@ -176,6 +180,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
     source: "bzp",
     external_id,
     ...(officialValue!==null&&{official_value_pln:officialValue}),
+    ...(formal&&{official_formal_evidence:formal}),
     reference,
     title,
     buyer: str(raw.organizationName),

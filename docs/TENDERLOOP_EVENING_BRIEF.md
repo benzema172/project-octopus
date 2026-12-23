@@ -9,3 +9,7 @@ Raport pokazuje ostatni zapisany skan **daily**, a nie ostatni ręczny lub regio
 - Status dziennego odczytu CSV dotyczy jednego okna; pełne pokrycie godzinowe jest niezależnie dostępne w ustawieniach źródła.
 
 Zmiana nie wprowadza migracji, dodatkowych zapytań do portali ani zewnętrznych usług/modeli.
+
+## Odczyt warunków BZP
+
+Nowa sprawa może mieć automatyczny odczyt wyłącznie numerowanych pól pierwotnego ogłoszenia BZP z już pobranego htmlBody: 4.1.8 (oferty częściowe), 5.3 (warunki udziału), 5.4/5.7 (fragmenty kwalifikacji), 5.11/4.2.2/3.6 (wzmianka o wizji lokalnej), 6.4/6.4.1 (wadium), 6.5 (zabezpieczenie). Struktura zweryfikowana w historycznych oficjalnych formularzach: [BZP 2026/BZP 00581579](https://ezamowienia.gov.pl/mo-board/api/v1/Board/GetNoticePdfById?noticeId=08df545a-470b-0255-70de-230001fc498d), [BZP 2025/BZP 00239198](https://www.gov.pl/attachment/ee63d339-96d3-4d90-9b73-1129fcf16eae). Tylko jednoznaczna kwota PLN z pola 6.4.1, jawnie bez ofert częściowych; wieloznaczności, kwot części i brakujące dane nie są sumowane ani domyślane. Zapisane migawki nie zmieniają wadium w karcie, macierzy kwalifikacji, etapu ani terminów. Fragmenty są ograniczone i pomijają dane kontaktowe/płatnicze. Po zmianie ogłoszenia migawka raportu nie pokazuje nieaktualnych warunków jako obowiązujących; oryginalny odczyt zachowuje się w historii z ostrzeżeniem. Nie pobiera dodatkowo dokumentów z platform. TED i Open Nexus nie mają tego odczytu, chyba że udokumentowane informacje są zapisane ręcznie w karcie.

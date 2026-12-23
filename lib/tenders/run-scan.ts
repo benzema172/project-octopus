@@ -5,6 +5,7 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
 import { industryHints,rankDailyHighlights,type DailyHighlight } from "./daily-brief";
+import {readNoticeFormalEvidence} from "./notice-formal";
 import { parseWorksiteSet,worksiteRanges,worksiteSetImproves } from "./worksite-set";
 import { enrichLocalities,validAddressQuery } from "./geocode";
 import { addressKey } from "./worksite-address";
@@ -301,6 +302,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(cross.data?.length){duplicate++;finishDeferred(n);continue;}
         }
         const officialValue=noticeValuePatch(n,now);
+        const formal=n.source==="bzp"&&/^\d{4}\/BZP \d{8}\/01$/.test(ext)&&!extended&&!known?.revision_published_at?readNoticeFormalEvidence(n.official_formal_evidence):null;
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
@@ -309,11 +311,11 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
+          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
         if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv)});
+        highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv),...(formal&&{formal})});
         created++;finishDeferred(n,true); if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
     }
