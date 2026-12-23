@@ -1,0 +1,3047 @@
+{
+  "source": "https://aplikacje.gov.pl/app/bip-back/export/subjects/published",
+  "sourcePage": "https://www.gov.pl/web/bip",
+  "asOf": "2026-12-23",
+  "radiusKm": 60,
+  "center": [
+    52.808,
+    17.199
+  ],
+  "note": "PRNG locality point proves conservative possible territorial overlap; same name city/rural codes retained. Directory TERC indicates office location, not actual worksite. URL candidates not verified procurement index. Do not fetch raw contacts.",
+  "areas": {
+    "0413043": {
+      "province": "kujawsko-pomorskie",
+      "county": "sępoleński",
+      "commune": "Więcbork",
+      "minDistanceKm": 53.79,
+      "witnessLocality": "Czarmuń",
+      "ambiguousSameNamedCommune": false
+    },
+    "3001043": {
+      "province": "wielkopolskie",
+      "county": "chodzieski",
+      "commune": "Margonin",
+      "minDistanceKm": 12.25,
+      "witnessLocality": "Klaudia",
+      "ambiguousSameNamedCommune": false
+    },
+    "3001023": {
+      "province": "wielkopolskie",
+      "county": "chodzieski",
+      "commune": "Budzyń",
+      "minDistanceKm": 10.14,
+      "witnessLocality": "Albertynowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024083": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Wronki",
+      "minDistanceKm": 51.78,
+      "witnessLocality": "Nowy Kraków",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028062": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Wapno",
+      "minDistanceKm": 19.92,
+      "witnessLocality": "Komasin",
+      "ambiguousSameNamedCommune": false
+    },
+    "0410053": {
+      "province": "kujawsko-pomorskie",
+      "county": "nakielski",
+      "commune": "Szubin",
+      "minDistanceKm": 31.07,
+      "witnessLocality": "Chraplewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419013": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Barcin",
+      "minDistanceKm": 44.68,
+      "witnessLocality": "Młodocin",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021083": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Kostrzyn",
+      "minDistanceKm": 42.08,
+      "witnessLocality": "Jagodno",
+      "ambiguousSameNamedCommune": false
+    },
+    "3025012": {
+      "province": "wielkopolskie",
+      "county": "średzki",
+      "commune": "Dominowo",
+      "minDistanceKm": 53.55,
+      "witnessLocality": "Karolewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "0403072": {
+      "province": "kujawsko-pomorskie",
+      "county": "bydgoski",
+      "commune": "Sicienko",
+      "minDistanceKm": 55.57,
+      "witnessLocality": "Strzelewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "0410042": {
+      "province": "kujawsko-pomorskie",
+      "county": "nakielski",
+      "commune": "Sadki",
+      "minDistanceKm": 36.42,
+      "witnessLocality": "Ostrówiec",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024042": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Obrzycko",
+      "minDistanceKm": 41.07,
+      "witnessLocality": "Jaryszewo",
+      "ambiguousSameNamedCommune": true
+    },
+    "3025043": {
+      "province": "wielkopolskie",
+      "county": "średzki",
+      "commune": "Środa Wielkopolska",
+      "minDistanceKm": 56.06,
+      "witnessLocality": "Staniszewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3031062": {
+      "province": "wielkopolskie",
+      "county": "złotowski",
+      "commune": "Tarnówka",
+      "minDistanceKm": 58.2,
+      "witnessLocality": "Plecemin",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021042": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Czerwonak",
+      "minDistanceKm": 30.99,
+      "witnessLocality": "Szlachęcin",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419043": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Łabiszyn",
+      "minDistanceKm": 42.03,
+      "witnessLocality": "Jabłówko",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419023": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Gąsawa",
+      "minDistanceKm": 33.14,
+      "witnessLocality": "Huby Gogółkowskie",
+      "ambiguousSameNamedCommune": false
+    },
+    "3002052": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Lubasz",
+      "minDistanceKm": 39.76,
+      "witnessLocality": "Jędrzejewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028053": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Skoki",
+      "minDistanceKm": 9.39,
+      "witnessLocality": "Łosiniec",
+      "ambiguousSameNamedCommune": false
+    },
+    "3064011": {
+      "province": "wielkopolskie",
+      "county": "Poznań",
+      "commune": "Poznań",
+      "minDistanceKm": 38.46,
+      "witnessLocality": "Radojewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3016013": {
+      "province": "wielkopolskie",
+      "county": "obornicki",
+      "commune": "Oborniki",
+      "minDistanceKm": 23.48,
+      "witnessLocality": "Pacholewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3001053": {
+      "province": "wielkopolskie",
+      "county": "chodzieski",
+      "commune": "Szamocin",
+      "minDistanceKm": 23.52,
+      "witnessLocality": "Nowy Młyn Pierwszy",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019083": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Wyrzysk",
+      "minDistanceKm": 32.57,
+      "witnessLocality": "Wyciąg",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003082": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Niechanowo",
+      "minDistanceKm": 44.23,
+      "witnessLocality": "Jelonek",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019053": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Miasteczko Krajeńskie",
+      "minDistanceKm": 33.25,
+      "witnessLocality": "Brzostowice",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003011": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Gniezno",
+      "minDistanceKm": 32.5,
+      "witnessLocality": "Mączniki",
+      "ambiguousSameNamedCommune": true
+    },
+    "3002083": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Wieleń",
+      "minDistanceKm": 54.4,
+      "witnessLocality": "Gniewomierz",
+      "ambiguousSameNamedCommune": false
+    },
+    "3031033": {
+      "province": "wielkopolskie",
+      "county": "złotowski",
+      "commune": "Krajenka",
+      "minDistanceKm": 49.0,
+      "witnessLocality": "Maryniec",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021163": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Swarzędz",
+      "minDistanceKm": 35.42,
+      "witnessLocality": "Karłowice",
+      "ambiguousSameNamedCommune": false
+    },
+    "0409033": {
+      "province": "kujawsko-pomorskie",
+      "county": "mogileński",
+      "commune": "Mogilno",
+      "minDistanceKm": 43.02,
+      "witnessLocality": "Głęboczek",
+      "ambiguousSameNamedCommune": false
+    },
+    "3023072": {
+      "province": "wielkopolskie",
+      "county": "słupecki",
+      "commune": "Strzałkowo",
+      "minDistanceKm": 59.79,
+      "witnessLocality": "Szemborowo-Parcele",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021103": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Mosina",
+      "minDistanceKm": 57.47,
+      "witnessLocality": "Czapury",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024073": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Szamotuły",
+      "minDistanceKm": 42.77,
+      "witnessLocality": "Nowy Folwark",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419063": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Żnin",
+      "minDistanceKm": 23.59,
+      "witnessLocality": "Paryż",
+      "ambiguousSameNamedCommune": false
+    },
+    "0407053": {
+      "province": "kujawsko-pomorskie",
+      "county": "inowrocławski",
+      "commune": "Janikowo",
+      "minDistanceKm": 57.03,
+      "witnessLocality": "Sosnówiec",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024022": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Duszniki",
+      "minDistanceKm": 59.73,
+      "witnessLocality": "Ceradz Dolny",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021172": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Tarnowo Podgórne",
+      "minDistanceKm": 48.77,
+      "witnessLocality": "Chyby",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003062": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Łubowo",
+      "minDistanceKm": 32.88,
+      "witnessLocality": "Siemianowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021123": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Pobiedziska",
+      "minDistanceKm": 28.58,
+      "witnessLocality": "Suchy Bór",
+      "ambiguousSameNamedCommune": false
+    },
+    "3030033": {
+      "province": "wielkopolskie",
+      "county": "wrzesiński",
+      "commune": "Nekla",
+      "minDistanceKm": 47.24,
+      "witnessLocality": "Nekielka",
+      "ambiguousSameNamedCommune": false
+    },
+    "3030053": {
+      "province": "wielkopolskie",
+      "county": "wrzesiński",
+      "commune": "Września",
+      "minDistanceKm": 49.22,
+      "witnessLocality": "Strzyżewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028072": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Wągrowiec",
+      "minDistanceKm": 0.1,
+      "witnessLocality": "Wągrowiec",
+      "ambiguousSameNamedCommune": true
+    },
+    "0461011": {
+      "province": "kujawsko-pomorskie",
+      "county": "Bydgoszcz",
+      "commune": "Bydgoszcz",
+      "minDistanceKm": 59.71,
+      "witnessLocality": "Prądy",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019093": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Wysoka",
+      "minDistanceKm": 40.03,
+      "witnessLocality": "Wysoka Mała",
+      "ambiguousSameNamedCommune": false
+    },
+    "0410013": {
+      "province": "kujawsko-pomorskie",
+      "county": "nakielski",
+      "commune": "Kcynia",
+      "minDistanceKm": 21.89,
+      "witnessLocality": "Dobieszewko",
+      "ambiguousSameNamedCommune": false
+    },
+    "0407092": {
+      "province": "kujawsko-pomorskie",
+      "county": "inowrocławski",
+      "commune": "Złotniki Kujawskie",
+      "minDistanceKm": 55.03,
+      "witnessLocality": "Będzitowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3002073": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Trzcianka",
+      "minDistanceKm": 48.87,
+      "witnessLocality": "Stobno",
+      "ambiguousSameNamedCommune": false
+    },
+    "0403012": {
+      "province": "kujawsko-pomorskie",
+      "county": "bydgoski",
+      "commune": "Białe Błota",
+      "minDistanceKm": 53.76,
+      "witnessLocality": "Murowaniec",
+      "ambiguousSameNamedCommune": false
+    },
+    "0409012": {
+      "province": "kujawsko-pomorskie",
+      "county": "mogileński",
+      "commune": "Dąbrowa",
+      "minDistanceKm": 47.14,
+      "witnessLocality": "Dwie Tonie",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021113": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Murowana Goślina",
+      "minDistanceKm": 19.79,
+      "witnessLocality": "Łoskoń Stary",
+      "ambiguousSameNamedCommune": false
+    },
+    "3002022": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Czarnków",
+      "minDistanceKm": 31.75,
+      "witnessLocality": "Marunówko",
+      "ambiguousSameNamedCommune": true
+    },
+    "3019022": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Białośliwie",
+      "minDistanceKm": 30.17,
+      "witnessLocality": "Notecko",
+      "ambiguousSameNamedCommune": false
+    },
+    "0410023": {
+      "province": "kujawsko-pomorskie",
+      "county": "nakielski",
+      "commune": "Mrocza",
+      "minDistanceKm": 49.17,
+      "witnessLocality": "Janowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021152": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Suchy Las",
+      "minDistanceKm": 34.03,
+      "witnessLocality": "Biedrusko",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019043": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Łobżenica",
+      "minDistanceKm": 46.86,
+      "witnessLocality": "Szczerbin",
+      "ambiguousSameNamedCommune": false
+    },
+    "3031082": {
+      "province": "wielkopolskie",
+      "county": "złotowski",
+      "commune": "Złotów",
+      "minDistanceKm": 49.6,
+      "witnessLocality": "Bługowiec",
+      "ambiguousSameNamedCommune": true
+    },
+    "3021093": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Kórnik",
+      "minDistanceKm": 53.8,
+      "witnessLocality": "Żerniki",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419033": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Janowiec Wielkopolski",
+      "minDistanceKm": 15.31,
+      "witnessLocality": "Puzdrowiec",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003053": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Kłecko",
+      "minDistanceKm": 19.25,
+      "witnessLocality": "Michalcza",
+      "ambiguousSameNamedCommune": false
+    },
+    "0410033": {
+      "province": "kujawsko-pomorskie",
+      "county": "nakielski",
+      "commune": "Nakło nad Notecią",
+      "minDistanceKm": 40.16,
+      "witnessLocality": "Polichno",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024053": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Ostroróg",
+      "minDistanceKm": 50.25,
+      "witnessLocality": "Wygoda",
+      "ambiguousSameNamedCommune": false
+    },
+    "3023032": {
+      "province": "wielkopolskie",
+      "county": "słupecki",
+      "commune": "Orchowo",
+      "minDistanceKm": 59.39,
+      "witnessLocality": "Słowikowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003093": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Trzemeszno",
+      "minDistanceKm": 40.65,
+      "witnessLocality": "Ochodza",
+      "ambiguousSameNamedCommune": false
+    },
+    "3016023": {
+      "province": "wielkopolskie",
+      "county": "obornicki",
+      "commune": "Rogoźno",
+      "minDistanceKm": 8.85,
+      "witnessLocality": "Stare",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028033": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Gołańcz",
+      "minDistanceKm": 11.78,
+      "witnessLocality": "Laskownica Wielka",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003042": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Kiszkowo",
+      "minDistanceKm": 21.15,
+      "witnessLocality": "Rybieniec",
+      "ambiguousSameNamedCommune": false
+    },
+    "0413032": {
+      "province": "kujawsko-pomorskie",
+      "county": "sępoleński",
+      "commune": "Sośno",
+      "minDistanceKm": 58.97,
+      "witnessLocality": "Pod Mroczą",
+      "ambiguousSameNamedCommune": false
+    },
+    "3016032": {
+      "province": "wielkopolskie",
+      "county": "obornicki",
+      "commune": "Ryczywół",
+      "minDistanceKm": 19.7,
+      "witnessLocality": "Trzy Góry",
+      "ambiguousSameNamedCommune": false
+    },
+    "3002062": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Połajewo",
+      "minDistanceKm": 27.48,
+      "witnessLocality": "Budziska",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003072": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Mieleszyn",
+      "minDistanceKm": 21.71,
+      "witnessLocality": "Łopienno",
+      "ambiguousSameNamedCommune": false
+    },
+    "0419052": {
+      "province": "kujawsko-pomorskie",
+      "county": "żniński",
+      "commune": "Rogowo",
+      "minDistanceKm": 25.71,
+      "witnessLocality": "Zbójewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003032": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Gniezno",
+      "minDistanceKm": 32.5,
+      "witnessLocality": "Mączniki",
+      "ambiguousSameNamedCommune": true
+    },
+    "3019033": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Kaczory",
+      "minDistanceKm": 34.44,
+      "witnessLocality": "Byszewice",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019073": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Ujście",
+      "minDistanceKm": 37.89,
+      "witnessLocality": "Chrustowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024032": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Kaźmierz",
+      "minDistanceKm": 49.46,
+      "witnessLocality": "Chrusty",
+      "ambiguousSameNamedCommune": false
+    },
+    "0403052": {
+      "province": "kujawsko-pomorskie",
+      "county": "bydgoski",
+      "commune": "Nowa Wieś Wielka",
+      "minDistanceKm": 56.4,
+      "witnessLocality": "Nowe Smolno",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003023": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Czerniejewo",
+      "minDistanceKm": 41.97,
+      "witnessLocality": "Nowy Las",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028043": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Mieścisko",
+      "minDistanceKm": 7.83,
+      "witnessLocality": "Zbietka",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021062": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Kleszczewo",
+      "minDistanceKm": 49.84,
+      "witnessLocality": "Gowarzewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021132": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Rokietnica",
+      "minDistanceKm": 41.24,
+      "witnessLocality": "Gajówka Sobota",
+      "ambiguousSameNamedCommune": false
+    },
+    "3003103": {
+      "province": "wielkopolskie",
+      "county": "gnieźnieński",
+      "commune": "Witkowo",
+      "minDistanceKm": 51.48,
+      "witnessLocality": "Krzyżówka",
+      "ambiguousSameNamedCommune": false
+    },
+    "3001011": {
+      "province": "wielkopolskie",
+      "county": "chodzieski",
+      "commune": "Chodzież",
+      "minDistanceKm": 23.34,
+      "witnessLocality": "Krystynka",
+      "ambiguousSameNamedCommune": true
+    },
+    "3021072": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Komorniki",
+      "minDistanceKm": 54.99,
+      "witnessLocality": "Plewiska",
+      "ambiguousSameNamedCommune": false
+    },
+    "3001032": {
+      "province": "wielkopolskie",
+      "county": "chodzieski",
+      "commune": "Chodzież",
+      "minDistanceKm": 23.34,
+      "witnessLocality": "Krystynka",
+      "ambiguousSameNamedCommune": true
+    },
+    "3019062": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Szydłowo",
+      "minDistanceKm": 51.22,
+      "witnessLocality": "Kotuń",
+      "ambiguousSameNamedCommune": false
+    },
+    "3002011": {
+      "province": "wielkopolskie",
+      "county": "czarnkowsko-trzcianecki",
+      "commune": "Czarnków",
+      "minDistanceKm": 31.75,
+      "witnessLocality": "Marunówko",
+      "ambiguousSameNamedCommune": true
+    },
+    "3028022": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Damasławek",
+      "minDistanceKm": 13.21,
+      "witnessLocality": "Rakowo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021052": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Dopiewo",
+      "minDistanceKm": 53.9,
+      "witnessLocality": "Skórzewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3028011": {
+      "province": "wielkopolskie",
+      "county": "wągrowiecki",
+      "commune": "Wągrowiec",
+      "minDistanceKm": 0.1,
+      "witnessLocality": "Wągrowiec",
+      "ambiguousSameNamedCommune": true
+    },
+    "0407073": {
+      "province": "kujawsko-pomorskie",
+      "county": "inowrocławski",
+      "commune": "Pakość",
+      "minDistanceKm": 55.65,
+      "witnessLocality": "Karolewo",
+      "ambiguousSameNamedCommune": false
+    },
+    "3019011": {
+      "province": "wielkopolskie",
+      "county": "pilski",
+      "commune": "Piła",
+      "minDistanceKm": 42.76,
+      "witnessLocality": "Kalina",
+      "ambiguousSameNamedCommune": false
+    },
+    "3021011": {
+      "province": "wielkopolskie",
+      "county": "poznański",
+      "commune": "Luboń",
+      "minDistanceKm": 55.79,
+      "witnessLocality": "Luboń",
+      "ambiguousSameNamedCommune": false
+    },
+    "3024011": {
+      "province": "wielkopolskie",
+      "county": "szamotulski",
+      "commune": "Obrzycko",
+      "minDistanceKm": 41.07,
+      "witnessLocality": "Jaryszewo",
+      "ambiguousSameNamedCommune": true
+    },
+    "3031011": {
+      "province": "wielkopolskie",
+      "county": "złotowski",
+      "commune": "Złotów",
+      "minDistanceKm": 49.6,
+      "witnessLocality": "Bługowiec",
+      "ambiguousSameNamedCommune": true
+    }
+  },
+  "summary": {
+    "directoryPublicUnitsWithinCandidateArea": 499,
+    "directoryAuthorities": 49,
+    "directoryOtherPublicUnits": 450,
+    "verifiedIndexAuthorities": 31,
+    "linkedNeedsVerification": 2,
+    "candidateTercs": 94,
+    "countyAreaCount": 20,
+    "allCatalogAuthorities": 148,
+    "boundaryOnlyTercs": 1,
+    "totalCandidateTercsIncludingBoundary": 95,
+    "countyAreaCountIncludingBoundary": 21,
+    "exactCommunes": 97,
+    "unconfiguredAuthorityTargets": 117,
+    "geographicAuthorityTargets": 116
+  },
+  "authorities": [
+    {
+      "id": "125056",
+      "name": "Urząd Gminy Wągrowiec",
+      "terc": "3028011",
+      "serviceTerc": "3028072",
+      "cms": "IDCOM",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://bip.gminawagrowiec.pl/zamowienia_publiczne",
+      "planUrl": "https://bip.gminawagrowiec.pl/wiadomosci/10218/lista/1/plan_postepowan_o_udzielenie_zamowien__informacje"
+    },
+    {
+      "id": "124259",
+      "name": "Urząd Miejski Wągrowiec",
+      "terc": "3028011",
+      "serviceTerc": "3028011",
+      "cms": "unknown",
+      "verificationStatus": "registry-url-only",
+      "note": "Miasto Wągrowiec kieruje zamówienia do oficjalnego profilu Open Nexus; nie skanujemy jego kart ani planu automatycznie. Osobno zweryfikowany dokładny plan BZP 2026/BZP 00021261/14/P z 10.12.2026 i dozwolony CSV godzinowy.",
+      "procurementUrl": null,
+      "planUrl": null,
+      "platformUrl": "https://platformazakupowa.pl/pn/wagrowiec_eu/proceedings",
+      "verifiedPlanReference": "https://ezamowienia.gov.pl/mo-board/api/v1/Board/GetTenderPlanFile?bzpNoticeNumber=2026%2FBZP+00021261%2F14%2FP"
+    },
+    {
+      "id": "authority-3028043",
+      "name": "Urząd Miejski w Mieścisku",
+      "terc": null,
+      "serviceTerc": "3028043",
+      "cms": "bip.net.pl",
+      "verificationStatus": "verified-index",
+      "note": "Indeks odsyła do platformy zakupowej. Karty zewnętrzne nie są automatycznie pobierane.",
+      "procurementUrl": "https://miescisko.bip.net.pl/?c=3595",
+      "planUrl": "https://miescisko.bip.net.pl/?c=2021"
+    },
+    {
+      "id": "111150",
+      "name": "Urząd Miejski w Rogoźnie",
+      "terc": "3016023",
+      "serviceTerc": "3016023",
+      "cms": "HTML CMS",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://bip.rogozno.pl/zamowienia-publiczne.html",
+      "planUrl": "https://bip.rogozno.pl/zamowienia-publiczne-2026.html"
+    },
+    {
+      "id": "authority-3028053",
+      "name": "Urząd Miasta i Gminy w Skokach",
+      "terc": null,
+      "serviceTerc": "3028053",
+      "cms": "Nowoczesna Gmina",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": "https://skoki.nowoczesnagmina.pl/kategorie/357-zamowienia-ktorych-wartosc-jest-rowna-lub-przekracza-170000-zl?lang=PL",
+      "planUrl": "https://skoki.nowoczesnagmina.pl/kategorie/360-plan-postepowan-o-udzielenie-o-udzielenie-zamowien-na-2026-rok-"
+    },
+    {
+      "id": "authority-3028033",
+      "name": "Urząd Miasta i Gminy Gołańcz",
+      "terc": null,
+      "serviceTerc": "3028033",
+      "cms": "IDCOM",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": "https://bip.golancz.pl/wiadomosci/2/lista/komunikaty",
+      "planUrl": "https://bip.golancz.pl/wiadomosci/2/wiadomosc/903228/plan_postepowan_na_2026_rok_wersja_nr_3"
+    },
+    {
+      "id": "100760",
+      "name": "Urząd Miasta i Gminy Margonin",
+      "terc": "3001043",
+      "serviceTerc": "3001043",
+      "cms": "samorzad.gov.pl",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00008120/03/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": null,
+      "planUrl": "https://samorzad.gov.pl/web/gmina-margonin/plan-zamowien-publicznych-na-2026-rok"
+    },
+    {
+      "id": "128005",
+      "name": "Urząd Gminy Damasławek",
+      "terc": "3028022",
+      "serviceTerc": "3028022",
+      "cms": "Nowoczesna Gmina",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://damaslawek.nowoczesnagmina.pl/kategorie/117-zamowienia-publiczne",
+      "planUrl": "https://damaslawek.nowoczesnagmina.pl/kategorie/118-plan-postepowan"
+    },
+    {
+      "id": "107601",
+      "name": "Urząd Miejski w Janowcu Wielkopolskim",
+      "terc": "0419033",
+      "serviceTerc": "0419033",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00065520/05/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": null,
+      "planUrl": "https://bip.um-janowiecwlkp.pl/artykul/plan-postepowan-o-udzielenie-zamowien-gminy-janowiec-wielkopolski-na-lata-2021-2022"
+    },
+    {
+      "id": "123672",
+      "name": "Urząd Miejski Gminy Kłecko",
+      "terc": "3003053",
+      "serviceTerc": "3003053",
+      "cms": "BIP IDCOM custom",
+      "verificationStatus": "verified-index",
+      "note": "Indeks odsyła do platformy zakupowej. Karty zewnętrzne nie są automatycznie pobierane.",
+      "procurementUrl": "https://bip.klecko.pl/cms/21899/zamowienia_publiczne",
+      "planUrl": "https://bip.klecko.pl/cms/25946/plan_postepowan"
+    },
+    {
+      "id": "138911",
+      "name": "Urząd Gminy Ryczywół",
+      "terc": "3016032",
+      "serviceTerc": "3016032",
+      "cms": "HTML CMS",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": "https://bip.ryczywol.pl/przetargi.html",
+      "planUrl": "https://bip.ryczywol.pl/przetargi-2026-rok.html"
+    },
+    {
+      "id": "authority-3021113",
+      "name": "Urząd Miasta i Gminy Murowana Goślina",
+      "terc": null,
+      "serviceTerc": "3021113",
+      "cms": "IDCOM",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00015201/03/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": "https://bip.murowana-goslina.pl/zamowienia_publiczne",
+      "planUrl": "https://bip.murowana-goslina.pl/zamowienia_publiczne/ogloszenie/1240//"
+    },
+    {
+      "id": "authority-3028062",
+      "name": "Urząd Gminy Wapno",
+      "terc": null,
+      "serviceTerc": "3028062",
+      "cms": "HTML CMS",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://bip.wapno.pl/zamowienia-publiczne.html",
+      "planUrl": "https://bip.wapno.pl/218-plan-postepowan.html"
+    },
+    {
+      "id": "authority-3003042",
+      "name": "Urząd Gminy Kiszkowo",
+      "terc": null,
+      "serviceTerc": "3003042",
+      "cms": "Nowoczesna Gmina",
+      "verificationStatus": "verified-index",
+      "note": "Official 2026 article 2203; last week published.",
+      "procurementUrl": null,
+      "planUrl": "https://kiszkowo.bip.net.pl/kategorie/129-plan-postepowan"
+    },
+    {
+      "id": "authority-3003072",
+      "name": "Urząd Gminy Mieleszyn",
+      "terc": null,
+      "serviceTerc": "3003072",
+      "cms": "Nowoczesna Gmina",
+      "verificationStatus": "verified-index",
+      "note": "Specific 2026 article.",
+      "procurementUrl": "https://mieleszyn.nowoczesnagmina.pl/kategorie/18-przetargi",
+      "planUrl": "https://mieleszyn.nowoczesnagmina.pl/kategorie/175-plan-postepowan/artykuly/1142-plan-postepowan-o-udzielenie-zamowien-na-rok-2026?lang=PL"
+    },
+    {
+      "id": "101564",
+      "name": "Urząd Miejski w Kcyni",
+      "terc": "0410013",
+      "serviceTerc": "0410013",
+      "cms": "MojRegion/BIP CMS",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00042837/01/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": "https://bip.kcynia.pl/720/zamowienia-publiczne.html",
+      "planUrl": "https://bip.kcynia.pl/726/plan-postepowan-o-udzielenie-zamowien-art-23-pzp.html"
+    },
+    {
+      "id": "124901",
+      "name": "Urząd Gminy Chodzież",
+      "terc": "3001011",
+      "serviceTerc": "3001032",
+      "cms": "WOKiSS",
+      "verificationStatus": "linked-target-needs-runtime-verification",
+      "note": "Link znaleziony na oficjalnej stronie, lecz nie potwierdzono jeszcze odczytu indeksu.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "137387",
+      "name": "Urząd Miejski w Chodzieży",
+      "terc": "3001011",
+      "serviceTerc": "3001011",
+      "cms": "samorzad.gov.pl",
+      "verificationStatus": "linked-target-needs-runtime-verification",
+      "note": "Official menu explicitly links procurement and plan, target direct pages inaccessible in search. Verify before scanning.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "102387",
+      "name": "Urząd Miejski w Żninie",
+      "terc": "0419063",
+      "serviceTerc": "0419063",
+      "cms": "BIP custom",
+      "verificationStatus": "verified-index",
+      "note": "Official categories indicate plan count 33, need verify direct plan index.",
+      "procurementUrl": "https://bip.gminaznin.pl/zamowienia-publiczne/tryby",
+      "planUrl": null
+    },
+    {
+      "id": "118908",
+      "name": "Urząd Gminy Rogowo (powiat żniński)",
+      "terc": "0419052",
+      "serviceTerc": "0419052",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": null,
+      "planUrl": "https://bip.rogowo.paluki.pl/artykul/plan-postepowan-o-udzielenie-zamowien-rok-2026"
+    },
+    {
+      "id": "100797",
+      "name": "Urząd Gminy Połajewo",
+      "terc": "3002062",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021042",
+      "name": "Urząd Gminy Czerwonak",
+      "terc": null,
+      "serviceTerc": "3021042",
+      "cms": "BIP CMS",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://bip.czerwonak.pl/7108",
+      "planUrl": null
+    },
+    {
+      "id": "100682",
+      "name": "Gmina Szubin",
+      "terc": "0410053",
+      "serviceTerc": "0410053",
+      "cms": "BIP CMS",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00053598/06/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": null,
+      "planUrl": "https://bip.szubin.pl/artykuly/482/plany-postepowan-o-udzielenie-zamowien-publicznych"
+    },
+    {
+      "id": "authority-3003032",
+      "name": "Urząd Gminy Gniezno",
+      "terc": null,
+      "serviceTerc": "3003032",
+      "cms": "WOKiSS",
+      "verificationStatus": "verified-index",
+      "note": "Year 2026 list includes plan and actual links to PA; do not follow automatically.",
+      "procurementUrl": "https://urzadgminy.gniezno.pl/gniezno/bip/zamowienia-publiczne.html",
+      "planUrl": "https://www.urzadgminy.gniezno.pl/gniezno/bip/zamowienia-publiczne/2026.html"
+    },
+    {
+      "id": "109997",
+      "name": "Urząd Miejski Trzemeszna",
+      "terc": "3003011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003011",
+      "name": "Urząd Miejski w Gnieźnie",
+      "terc": null,
+      "serviceTerc": "3003011",
+      "cms": "IDCOM",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00042276/01/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": "https://bip.gniezno.eu/wiadomosci/dzial/3698",
+      "planUrl": "https://bip.gniezno.eu/wiadomosci/11270/plan_postepowan_o_udzielenie_zamowien"
+    },
+    {
+      "id": "102127",
+      "name": "Urząd Miejski w Wyrzysku",
+      "terc": "3019083",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0419023",
+      "name": "Urząd Miasta i Gminy w Gąsawie",
+      "terc": null,
+      "serviceTerc": "0419023",
+      "cms": "bip.net.pl",
+      "verificationStatus": "verified-index",
+      "note": "2026 article ?a=10756; exact plan 2025/BZP 00628442/03/P dated 2026 cross-year.",
+      "procurementUrl": null,
+      "planUrl": "https://gasawa.bip.net.pl/?c=428"
+    },
+    {
+      "id": "117064",
+      "name": "Urząd Gminy Suchy Las",
+      "terc": "3021152",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "100675",
+      "name": "Urząd Miejski Ujście",
+      "terc": "3019073",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "101061",
+      "name": "Starostwo Powiatowe w Poznaniu",
+      "terc": "3064011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "112595",
+      "name": "Urząd Miasta Poznań",
+      "terc": "3064011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "124143",
+      "name": "Urząd Gminy Lubasz",
+      "terc": "3002052",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "106890",
+      "name": "Gmina Nakło nad Notecią",
+      "terc": "0410033",
+      "serviceTerc": "0410033",
+      "cms": "BIP CMS",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00035864/05/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": null,
+      "planUrl": "https://bip.gmina-naklo.pl/artykuly/237/plany-postepowan"
+    },
+    {
+      "id": "123445",
+      "name": "Starostwo Powiatowe w Nakle nad Notecią",
+      "terc": "0410033",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "114283",
+      "name": "Urząd Gminy Rokietnica",
+      "terc": "3021132",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0419043",
+      "name": "Urząd Miejski Gminy Łabiszyn",
+      "terc": null,
+      "serviceTerc": "0419043",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": "https://bip.labiszyn.pl/artykuly/zamowienia-publiczne",
+      "planUrl": "https://bip.labiszyn.pl/artykul/plan-postepowan-o-udzielenie-zamowien-publicznych-w-roku-2026-zmiana-z-dnia-03-09-2026r"
+    },
+    {
+      "id": "100289",
+      "name": "Starostwo Powiatowe w Pile",
+      "terc": "3019011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "131096",
+      "name": "Urząd Miasta Piły",
+      "terc": "3019011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "139200",
+      "name": "Starostwo Powiatowe w Mogilnie",
+      "terc": "0409033",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "102265",
+      "name": "Urząd Miejski w Mogilnie",
+      "terc": "0409033",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "118393",
+      "name": "Urząd Gminy Niechanowo",
+      "terc": "3003082",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "117155",
+      "name": "Gmina Barcin",
+      "terc": "0419013",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "115239",
+      "name": "Urząd Gminy Tarnowo Podgórne",
+      "terc": "3021172",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "109195",
+      "name": "Urząd Miejski Trzcianki",
+      "terc": "3002073",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "111283",
+      "name": "Starostwo Powiatowe we Wrześni",
+      "terc": "3030053",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "124748",
+      "name": "Urząd Gminy w Kaźmierz",
+      "terc": "3024032",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "124711",
+      "name": "Urząd Miejski w Złotowie",
+      "terc": "3031011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "109702",
+      "name": "Urząd Gminy Kleszczewo",
+      "terc": "3021062",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "133671",
+      "name": "Urząd Gminy Szydłowo",
+      "terc": "3019062",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "102312",
+      "name": "Urząd Miasta i Gminy Kórnik",
+      "terc": "3021093",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "132912",
+      "name": "Urząd Miejski w Pakości",
+      "terc": "0407073",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "114849",
+      "name": "Urząd Miejski w Środzie Wielkopolskiej",
+      "terc": "3025043",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "131120",
+      "name": "Urząd Gminy Nowa Wieś Wielka",
+      "terc": "0403052",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "101787",
+      "name": "Urząd Gminy Tarnówka",
+      "terc": "3031062",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "109229",
+      "name": "Urząd Gminy Orchowo",
+      "terc": "3023032",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "130935",
+      "name": "Starostwo Powiatowe w Bydgoszczy",
+      "terc": "0461011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "114759",
+      "name": "Urząd Miasta Bydgoszczy",
+      "terc": "0461011",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "116011",
+      "name": "Urząd Gminy Duszniki",
+      "terc": "3024022",
+      "serviceTerc": null,
+      "cms": null,
+      "verificationStatus": "registry-url-only",
+      "note": null,
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3016",
+      "name": "Starostwo Powiatowe w Obornikach",
+      "terc": null,
+      "serviceTerc": "3016",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "2026 subarticle https://bip.powiatobornicki.pl/artykul/plan-postepowan-o-udzielenie-zamowien-na-rok-2026",
+      "procurementUrl": "https://bip.powiatobornicki.pl/zamowienia-publiczne",
+      "planUrl": "https://bip.powiatobornicki.pl/artykul/plan-zamowien-publicznych"
+    },
+    {
+      "id": "134220",
+      "name": "Starostwo Powiatowe w Wągrowcu",
+      "terc": "3028011",
+      "serviceTerc": "3028",
+      "cms": "powiat CMS",
+      "verificationStatus": "verified-index",
+      "note": null,
+      "procurementUrl": "https://www.bip.wagrowiec.pl/42%2Czamowienia-publiczne",
+      "planUrl": "https://www.bip.wagrowiec.pl/42%2Czamowienia-publiczne"
+    },
+    {
+      "id": "106472",
+      "name": "Starostwo Powiatowe w Żninie",
+      "terc": "0419063",
+      "serviceTerc": "0419",
+      "cms": "AlfaTV",
+      "verificationStatus": "verified-index",
+      "note": "2026 plan page https://bip.powiatzninski.pl/dokumenty/6836",
+      "procurementUrl": "https://bip.powiatzninski.pl/zamowienia",
+      "planUrl": "https://bip.powiatzninski.pl/dokumenty/menu/67"
+    },
+    {
+      "id": "authority-3217",
+      "name": "Starostwo Powiatowe w Wałczu",
+      "terc": null,
+      "serviceTerc": "3217",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowano adres indeksu. Aktualność i pełność pozycji wymagają sprawdzenia.",
+      "procurementUrl": "https://bip.powiatwalecki.pl/zamowienia-publiczne/tryby",
+      "planUrl": "https://bip.powiatwalecki.pl/artykul/plan-postepowan-o-udzielenie-zamowien"
+    },
+    {
+      "id": "authority-3217052",
+      "name": "Urząd Gminy Wałcz (wiejska)",
+      "terc": null,
+      "serviceTerc": "3217052",
+      "cms": "AlfaTV BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana wersja planu: 2026/BZP 00018249/09/P. Aktualność kolejnych wersji do sprawdzenia.",
+      "procurementUrl": "https://bip.gminawalcz.pl/zamowienia-publiczne",
+      "planUrl": "https://bip.gminawalcz.pl/artykul/plan-zamowien-publicznych"
+    },
+    {
+      "id": "authority-3019",
+      "name": "Starostwo Powiatowe w Pile",
+      "terc": null,
+      "serviceTerc": "3019",
+      "cms": "BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana oficjalna lista planów; brak potwierdzonego indeksu zamówień.",
+      "procurementUrl": null,
+      "planUrl": "https://bip.powiat.pila.pl/artykuly/553-plany-postepowan-o-udzielenie-zamowien"
+    },
+    {
+      "id": "authority-0410",
+      "name": "Starostwo Powiatowe w Nakle nad Notecią",
+      "terc": null,
+      "serviceTerc": "0410",
+      "cms": "BIP",
+      "verificationStatus": "verified-index",
+      "note": "Zweryfikowana oficjalna lista planów; brak potwierdzonego indeksu zamówień.",
+      "procurementUrl": null,
+      "planUrl": "https://pow-nakielski.rbip.mojregion.info/213/plany-postepowan.html"
+    },
+    {
+      "id": "authority-3024053",
+      "name": "Gmina Ostroróg (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3024053",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021163",
+      "name": "Gmina Swarzędz (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021163",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024063",
+      "name": "Gmina Pniewy (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3024063",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021033",
+      "name": "Gmina Buk (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021033",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024022",
+      "name": "Gmina Duszniki (wiejska)",
+      "terc": null,
+      "serviceTerc": "3024022",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024032",
+      "name": "Gmina Kaźmierz (wiejska)",
+      "terc": null,
+      "serviceTerc": "3024032",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021152",
+      "name": "Gmina Suchy Las (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021152",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021132",
+      "name": "Gmina Rokietnica (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021132",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021052",
+      "name": "Gmina Dopiewo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021052",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021172",
+      "name": "Gmina Tarnowo Podgórne (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021172",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021093",
+      "name": "Gmina Kórnik (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021093",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3064011",
+      "name": "Gmina Poznań (miejska)",
+      "terc": null,
+      "serviceTerc": "3064011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021011",
+      "name": "Gmina Luboń (miejska)",
+      "terc": null,
+      "serviceTerc": "3021011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021103",
+      "name": "Gmina Mosina (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021103",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021062",
+      "name": "Gmina Kleszczewo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021062",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021072",
+      "name": "Gmina Komorniki (wiejska)",
+      "terc": null,
+      "serviceTerc": "3021072",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024083",
+      "name": "Gmina Wronki (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3024083",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002062",
+      "name": "Gmina Połajewo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3002062",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024042",
+      "name": "Gmina Obrzycko (wiejska)",
+      "terc": null,
+      "serviceTerc": "3024042",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002083",
+      "name": "Gmina Wieleń (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3002083",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024011",
+      "name": "Gmina Obrzycko (miejska)",
+      "terc": null,
+      "serviceTerc": "3024011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002052",
+      "name": "Gmina Lubasz (wiejska)",
+      "terc": null,
+      "serviceTerc": "3002052",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024073",
+      "name": "Gmina Szamotuły (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3024073",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3016013",
+      "name": "Gmina Oborniki (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3016013",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021123",
+      "name": "Gmina Pobiedziska (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021123",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021083",
+      "name": "Gmina Kostrzyn (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3021083",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3025043",
+      "name": "Gmina Środa Wielkopolska (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3025043",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0407073",
+      "name": "Gmina Pakość (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0407073",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003093",
+      "name": "Gmina Trzemeszno (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3003093",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0409012",
+      "name": "Gmina Dąbrowa (wiejska)",
+      "terc": null,
+      "serviceTerc": "0409012",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003082",
+      "name": "Gmina Niechanowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3003082",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3023072",
+      "name": "Gmina Strzałkowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3023072",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003103",
+      "name": "Gmina Witkowo (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3003103",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3025012",
+      "name": "Gmina Dominowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3025012",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3030053",
+      "name": "Gmina Września (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3030053",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003023",
+      "name": "Gmina Czerniejewo (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3003023",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003062",
+      "name": "Gmina Łubowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3003062",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3030033",
+      "name": "Gmina Nekla (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3030033",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0419013",
+      "name": "Gmina Barcin (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0419013",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0407053",
+      "name": "Gmina Janikowo (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0407053",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3023032",
+      "name": "Gmina Orchowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3023032",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0409033",
+      "name": "Gmina Mogilno (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0409033",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3031033",
+      "name": "Gmina Krajenka (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3031033",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3001053",
+      "name": "Gmina Szamocin (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3001053",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002011",
+      "name": "Gmina Czarnków (miejska)",
+      "terc": null,
+      "serviceTerc": "3002011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3031082",
+      "name": "Gmina Złotów (wiejska)",
+      "terc": null,
+      "serviceTerc": "3031082",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3031072",
+      "name": "Gmina Zakrzewo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3031072",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019022",
+      "name": "Gmina Białośliwie (wiejska)",
+      "terc": null,
+      "serviceTerc": "3019022",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3001023",
+      "name": "Gmina Budzyń (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3001023",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002073",
+      "name": "Gmina Trzcianka (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3002073",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019073",
+      "name": "Gmina Ujście (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019073",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019033",
+      "name": "Gmina Kaczory (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019033",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019011",
+      "name": "Gmina Piła (miejska)",
+      "terc": null,
+      "serviceTerc": "3019011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019043",
+      "name": "Gmina Łobżenica (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019043",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019093",
+      "name": "Gmina Wysoka (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019093",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019053",
+      "name": "Gmina Miasteczko Krajeńskie (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019053",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019083",
+      "name": "Gmina Wyrzysk (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "3019083",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002022",
+      "name": "Gmina Czarnków (wiejska)",
+      "terc": null,
+      "serviceTerc": "3002022",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3019062",
+      "name": "Gmina Szydłowo (wiejska)",
+      "terc": null,
+      "serviceTerc": "3019062",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3031062",
+      "name": "Gmina Tarnówka (wiejska)",
+      "terc": null,
+      "serviceTerc": "3031062",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0403072",
+      "name": "Gmina Sicienko (wiejska)",
+      "terc": null,
+      "serviceTerc": "0403072",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0407092",
+      "name": "Gmina Złotniki Kujawskie (wiejska)",
+      "terc": null,
+      "serviceTerc": "0407092",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0403012",
+      "name": "Gmina Białe Błota (wiejska)",
+      "terc": null,
+      "serviceTerc": "0403012",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0461011",
+      "name": "Gmina Bydgoszcz (miejska)",
+      "terc": null,
+      "serviceTerc": "0461011",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0403052",
+      "name": "Gmina Nowa Wieś Wielka (wiejska)",
+      "terc": null,
+      "serviceTerc": "0403052",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0413032",
+      "name": "Gmina Sośno (wiejska)",
+      "terc": null,
+      "serviceTerc": "0413032",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0413043",
+      "name": "Gmina Więcbork (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0413043",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0410023",
+      "name": "Gmina Mrocza (miejsko-wiejska)",
+      "terc": null,
+      "serviceTerc": "0410023",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0410042",
+      "name": "Gmina Sadki (wiejska)",
+      "terc": null,
+      "serviceTerc": "0410042",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3001",
+      "name": "Powiat chodzieski",
+      "terc": null,
+      "serviceTerc": "3001",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3003",
+      "name": "Powiat gnieźnieński",
+      "terc": null,
+      "serviceTerc": "3003",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3021",
+      "name": "Powiat poznański",
+      "terc": null,
+      "serviceTerc": "3021",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3002",
+      "name": "Powiat czarnkowsko-trzcianecki",
+      "terc": null,
+      "serviceTerc": "3002",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3024",
+      "name": "Powiat szamotulski",
+      "terc": null,
+      "serviceTerc": "3024",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0409",
+      "name": "Powiat mogileński",
+      "terc": null,
+      "serviceTerc": "0409",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3030",
+      "name": "Powiat wrzesiński",
+      "terc": null,
+      "serviceTerc": "3030",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3031",
+      "name": "Powiat złotowski",
+      "terc": null,
+      "serviceTerc": "3031",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0403",
+      "name": "Powiat bydgoski",
+      "terc": null,
+      "serviceTerc": "0403",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3025",
+      "name": "Powiat średzki",
+      "terc": null,
+      "serviceTerc": "3025",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0407",
+      "name": "Powiat inowrocławski",
+      "terc": null,
+      "serviceTerc": "0407",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-0413",
+      "name": "Powiat sępoleński",
+      "terc": null,
+      "serviceTerc": "0413",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    },
+    {
+      "id": "authority-3023",
+      "name": "Powiat słupecki",
+      "terc": null,
+      "serviceTerc": "3023",
+      "cms": null,
+      "verificationStatus": "missing-index",
+      "note": "Granica PRG przecina promień; indeks BIP nie został jeszcze zweryfikowany.",
+      "procurementUrl": null,
+      "planUrl": null
+    }
+  ],
+  "scopeNotes": [
+    "Center is actual saved profile. Conservative PRNG point witness, not exact boundary intersection; possible missing edge communes. Directory office TERC may differ from authority service TERC.",
+    "No automatic Open Nexus authorisation; use only official public CSV existing hourly schedule. Procurement URLs are search-verified index pages, not evidence that scanner parser works; runtime confirm and classify.",
+    "Plan article for a particular year is not proof of year-independent latest index; source onboarding must follow known parent or locate next official link.",
+    "Separate counts: verified index / parser tested / active scanned / inaccessible / registry only. Directory may omit authorities; no blanket claim national or local completeness.",
+    "Wałecki is an additional boundary-based inclusion; official rural Wałcz TERC 3217052 polygon min 58.778 km. No wider exact polygon intersection claim for remaining municipalities."
+  ],
+  "boundaryAreas": {
+    "3217052": {
+      "province": "zachodniopomorskie",
+      "county": "wałecki",
+      "commune": "Wałcz (wiejska)",
+      "minBoundaryDistanceKm": 58.77792383675952,
+      "nearestPointLonLat": [
+        16.6383243,
+        53.21497730909571
+      ],
+      "minLocalityDistanceKm": 61.82598994541628,
+      "nearestLocality": "Chude",
+      "boundarySource": "https://ogcapi.geoportal.gov.pl/res/ims/maps/PRG/apiFeatures/collections/GranicaGminy/items?f=json&bbox=16.55,53.15,16.68,53.28&limit=10",
+      "featureId": "ID-b0bc434d-de15-4535-be45-cad96ec2592a",
+      "version": "20261203T100030",
+      "method": "Min great-circle segment distance along actual official GUGiK GeoJSON MultiPolygon from saved Wągrowiec 17.199E 52.808N, sphere 6371 km. Not an office locality."
+    }
+  },
+  "exactBoundary": {
+    "source": "https://ogcapi.geoportal.gov.pl/res/ims/maps/PRG/apiFeatures/collections/GranicaGminy/items",
+    "sourceDocumentation": "https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/",
+    "asOf": "2026-12-23",
+    "method": "Min spherical great-circle distance from center to official PRG polygon boundary segments (0 if inside), radius 6371km. Sources fetched directly via OGC GeoJSON.",
+    "queryResponseCounts": [
+      [
+        44,
+        44
+      ],
+      [
+        46,
+        46
+      ],
+      [
+        36,
+        36
+      ],
+      [
+        36,
+        36
+      ]
+    ],
+    "featuresReturnedUnique": 129,
+    "areas": {
+      "3028011": {
+        "name": "Wągrowiec",
+        "minDistanceKm": 0,
+        "boundaryId": "ID-006b96ad-c8d3-4646-a963-bea929c24779",
+        "version": "20250114T000000"
+      },
+      "3028072": {
+        "name": "Wągrowiec",
+        "minDistanceKm": 0.995514,
+        "boundaryId": "ID-1531bd29-9d9c-43c5-a3c9-b4a48991113f",
+        "version": "20260518T131555"
+      },
+      "3024053": {
+        "name": "Ostroróg",
+        "minDistanceKm": 49.261642,
+        "boundaryId": "ID-57d6c096-8dd5-4f34-aa3c-edf5fbdbcab4",
+        "version": "20260714T115014"
+      },
+      "3028053": {
+        "name": "Skoki",
+        "minDistanceKm": 6.919242,
+        "boundaryId": "ID-0c03428a-98ce-4d06-83e5-b14a777a77ef",
+        "version": "20260729T103901"
+      },
+      "3003042": {
+        "name": "Kiszkowo",
+        "minDistanceKm": 19.595884,
+        "boundaryId": "ID-9085019c-8248-4b48-9884-aa3e760b5a9e",
+        "version": "20260729T103901"
+      },
+      "3021163": {
+        "name": "Swarzędz",
+        "minDistanceKm": 33.845781,
+        "boundaryId": "ID-a6a09e25-b7b8-4dd6-8ac4-a67278882a63",
+        "version": "20260729T103901"
+      },
+      "3021042": {
+        "name": "Czerwonak",
+        "minDistanceKm": 30.519405,
+        "boundaryId": "ID-2d96d9f6-71b9-4f27-8b55-b09a7dac2150",
+        "version": "20260729T103901"
+      },
+      "3021113": {
+        "name": "Murowana Goślina",
+        "minDistanceKm": 18.230273,
+        "boundaryId": "ID-f60bfbb3-490a-430b-8f0e-f226f91049ad",
+        "version": "20260729T103901"
+      },
+      "3024063": {
+        "name": "Pniewy",
+        "minDistanceKm": 59.628413,
+        "boundaryId": "ID-5fe92c81-c806-4ebe-b7f4-a2152a4616e6",
+        "version": "20260729T103901"
+      },
+      "3021033": {
+        "name": "Buk",
+        "minDistanceKm": 59.266407,
+        "boundaryId": "ID-3d7d026c-2bd4-4907-bd50-bb665553df06",
+        "version": "20260729T103901"
+      },
+      "3024022": {
+        "name": "Duszniki",
+        "minDistanceKm": 59.121617,
+        "boundaryId": "ID-4abbb7b6-026f-438a-91ba-a652c808cfab",
+        "version": "20260729T103901"
+      },
+      "3024032": {
+        "name": "Kaźmierz",
+        "minDistanceKm": 48.195253,
+        "boundaryId": "ID-f0eb0de8-704f-4b94-87e0-a24a4989b03f",
+        "version": "20260729T103901"
+      },
+      "3021152": {
+        "name": "Suchy Las",
+        "minDistanceKm": 28.981737,
+        "boundaryId": "ID-8d48546c-9d0e-4504-8d09-df62cca54a9c",
+        "version": "20260729T103901"
+      },
+      "3021132": {
+        "name": "Rokietnica",
+        "minDistanceKm": 39.772236,
+        "boundaryId": "ID-8ec81de2-5f1a-4073-8dd4-d0967a4432e3",
+        "version": "20260729T103901"
+      },
+      "3021052": {
+        "name": "Dopiewo",
+        "minDistanceKm": 52.624495,
+        "boundaryId": "ID-6abfb774-ecc9-4ca0-95bf-82decef1efd0",
+        "version": "20260729T103901"
+      },
+      "3021172": {
+        "name": "Tarnowo Podgórne",
+        "minDistanceKm": 47.388687,
+        "boundaryId": "ID-8e184b12-1569-47c6-85c2-a70f0700f62f",
+        "version": "20260729T103901"
+      },
+      "3021093": {
+        "name": "Kórnik",
+        "minDistanceKm": 52.794602,
+        "boundaryId": "ID-27ebba85-a708-48fb-b49b-fbf24a6c543d",
+        "version": "20260729T103901"
+      },
+      "3064011": {
+        "name": "Poznań",
+        "minDistanceKm": 36.613305,
+        "boundaryId": "ID-6dc78d1c-89b7-4379-9bb1-d37bc32c5674",
+        "version": "20260729T103901"
+      },
+      "3021011": {
+        "name": "Luboń",
+        "minDistanceKm": 54.139994,
+        "boundaryId": "ID-19c1f288-7e9f-46c0-9b05-a2b60b31b44d",
+        "version": "20260729T103901"
+      },
+      "3021103": {
+        "name": "Mosina",
+        "minDistanceKm": 56.210297,
+        "boundaryId": "ID-768a8069-6888-4790-a286-effe82b7f83f",
+        "version": "20260729T103901"
+      },
+      "3021062": {
+        "name": "Kleszczewo",
+        "minDistanceKm": 48.175396,
+        "boundaryId": "ID-6ac34624-9e4a-4851-90ca-aea39a783d69",
+        "version": "20260729T103901"
+      },
+      "3021072": {
+        "name": "Komorniki",
+        "minDistanceKm": 54.048138,
+        "boundaryId": "ID-63fa067c-c1a9-4e85-9645-a26065ab9359",
+        "version": "20260729T103901"
+      },
+      "3024083": {
+        "name": "Wronki",
+        "minDistanceKm": 50.633106,
+        "boundaryId": "ID-b2345c3c-e114-456d-894a-bde282357dbb",
+        "version": "20260828T085144"
+      },
+      "3002062": {
+        "name": "Połajewo",
+        "minDistanceKm": 26.946705,
+        "boundaryId": "ID-169936bb-33fb-4885-986e-d7006d0513b3",
+        "version": "20260828T085144"
+      },
+      "3024042": {
+        "name": "Obrzycko",
+        "minDistanceKm": 39.652754,
+        "boundaryId": "ID-8796fec0-22dd-44c4-bea0-a98a94070cb4",
+        "version": "20260828T085144"
+      },
+      "3002083": {
+        "name": "Wieleń",
+        "minDistanceKm": 53.416051,
+        "boundaryId": "ID-560620b8-2148-4100-960a-a26219299db8",
+        "version": "20260828T085144"
+      },
+      "3024011": {
+        "name": "Obrzycko",
+        "minDistanceKm": 45.078829,
+        "boundaryId": "ID-8406e23f-19c3-4662-892a-f5c2a78e6d51",
+        "version": "20260828T085144"
+      },
+      "3002052": {
+        "name": "Lubasz",
+        "minDistanceKm": 37.757212,
+        "boundaryId": "ID-7b0b412c-cfb3-452f-8be8-989a555f6460",
+        "version": "20260828T085144"
+      },
+      "3024073": {
+        "name": "Szamotuły",
+        "minDistanceKm": 41.431649,
+        "boundaryId": "ID-c82f0df6-fa79-4de9-97d1-d707ebeb4771",
+        "version": "20260828T085144"
+      },
+      "3016013": {
+        "name": "Oborniki",
+        "minDistanceKm": 22.190552,
+        "boundaryId": "ID-2fa9a0b0-37bb-418e-b5d2-f28c05f4a78f",
+        "version": "20260828T085144"
+      },
+      "3016023": {
+        "name": "Rogoźno",
+        "minDistanceKm": 6.109988,
+        "boundaryId": "ID-fd343efa-4a55-47cd-ba05-a4f9d78f5bb3",
+        "version": "20260828T085144"
+      },
+      "3021123": {
+        "name": "Pobiedziska",
+        "minDistanceKm": 28.362097,
+        "boundaryId": "ID-d7284c58-e8c4-46c9-a4b9-90641452d1e6",
+        "version": "20260903T102833"
+      },
+      "3021083": {
+        "name": "Kostrzyn",
+        "minDistanceKm": 40.542639,
+        "boundaryId": "ID-37af2e9a-c517-4c80-86b0-becf56ae2d79",
+        "version": "20260903T102833"
+      },
+      "3025043": {
+        "name": "Środa Wielkopolska",
+        "minDistanceKm": 54.71051,
+        "boundaryId": "ID-81308948-17cc-436b-b567-dac33fe354d0",
+        "version": "20260903T102833"
+      },
+      "3016032": {
+        "name": "Ryczywół",
+        "minDistanceKm": 18.483006,
+        "boundaryId": "ID-e568bebb-15c7-43dd-a07b-ce915ca292f4",
+        "version": "20261203T100030"
+      },
+      "3028043": {
+        "name": "Mieścisko",
+        "minDistanceKm": 6.346425,
+        "boundaryId": "ID-47ef479f-4f6e-4173-bc42-d7b45d66dd09",
+        "version": "20260528T142639"
+      },
+      "3003011": {
+        "name": "Gniezno",
+        "minDistanceKm": 36.616369,
+        "boundaryId": "ID-83ed2548-dcf3-4942-a381-abd791eca119",
+        "version": "20260528T142639"
+      },
+      "3028022": {
+        "name": "Damasławek",
+        "minDistanceKm": 10.495826,
+        "boundaryId": "ID-23dfc9d4-f606-4447-b2cb-a9ee3c088fcf",
+        "version": "20260528T142639"
+      },
+      "3003072": {
+        "name": "Mieleszyn",
+        "minDistanceKm": 18.428177,
+        "boundaryId": "ID-e985c19a-1859-4a0c-ab73-c21a87690fc4",
+        "version": "20260528T142639"
+      },
+      "0419033": {
+        "name": "Janowiec Wielkopolski",
+        "minDistanceKm": 14.462862,
+        "boundaryId": "ID-bdf71a25-9e41-497f-aa75-9ac598f9123c",
+        "version": "20260528T142639"
+      },
+      "0419063": {
+        "name": "Żnin",
+        "minDistanceKm": 22.735976,
+        "boundaryId": "ID-be04bffd-ca51-4d29-91ae-e5808236e6b1",
+        "version": "20260714T115015"
+      },
+      "0407073": {
+        "name": "Pakość",
+        "minDistanceKm": 53.542074,
+        "boundaryId": "ID-dcddc41e-0d05-4348-a92b-f2562a8b76b1",
+        "version": "20260714T115015"
+      },
+      "3003032": {
+        "name": "Gniezno",
+        "minDistanceKm": 30.671171,
+        "boundaryId": "ID-9214a6e0-1e97-44f9-a961-a98bcd39eda6",
+        "version": "20260714T115015"
+      },
+      "3003093": {
+        "name": "Trzemeszno",
+        "minDistanceKm": 39.504322,
+        "boundaryId": "ID-ec852158-9ddc-443e-aecc-9dc54bce2714",
+        "version": "20260714T115015"
+      },
+      "0419023": {
+        "name": "Gąsawa",
+        "minDistanceKm": 32.204964,
+        "boundaryId": "ID-6fddb592-a35f-4f65-ac8d-af803e05e76f",
+        "version": "20260714T115015"
+      },
+      "0419052": {
+        "name": "Rogowo",
+        "minDistanceKm": 24.555222,
+        "boundaryId": "ID-ee05f14e-d13e-4bb7-8fb6-85489d8c7cce",
+        "version": "20260714T115015"
+      },
+      "0409012": {
+        "name": "Dąbrowa",
+        "minDistanceKm": 44.408044,
+        "boundaryId": "ID-3adc270c-8a69-44b1-815c-fc26470cb7fd",
+        "version": "20260714T115015"
+      },
+      "3003053": {
+        "name": "Kłecko",
+        "minDistanceKm": 16.659187,
+        "boundaryId": "ID-b7e2dca8-0240-4585-afb8-bca6509d163b",
+        "version": "20260729T103901"
+      },
+      "3003082": {
+        "name": "Niechanowo",
+        "minDistanceKm": 43.499161,
+        "boundaryId": "ID-9efd1355-8d8e-4b41-9b2a-8f2c09ddd218",
+        "version": "20260903T102833"
+      },
+      "3023072": {
+        "name": "Strzałkowo",
+        "minDistanceKm": 58.828489,
+        "boundaryId": "ID-424d6675-9ead-4fd9-8aac-83173e0a33f5",
+        "version": "20260903T102833"
+      },
+      "3003103": {
+        "name": "Witkowo",
+        "minDistanceKm": 48.948847,
+        "boundaryId": "ID-a488f1de-bd92-40f4-91ce-9b8abd336ac0",
+        "version": "20260903T102833"
+      },
+      "3025012": {
+        "name": "Dominowo",
+        "minDistanceKm": 51.752582,
+        "boundaryId": "ID-212b9122-e605-4dbb-8a77-93c56cdf8249",
+        "version": "20260903T102833"
+      },
+      "3030053": {
+        "name": "Września",
+        "minDistanceKm": 47.902472,
+        "boundaryId": "ID-2012f12f-6d48-4cd1-a495-a6ce27d3769f",
+        "version": "20260903T102833"
+      },
+      "3003023": {
+        "name": "Czerniejewo",
+        "minDistanceKm": 40.782825,
+        "boundaryId": "ID-cce008d0-93a9-4a67-8f0b-ee294cdb52cf",
+        "version": "20260903T102833"
+      },
+      "3003062": {
+        "name": "Łubowo",
+        "minDistanceKm": 31.416793,
+        "boundaryId": "ID-550595d7-96ee-416f-98d0-a1ab9e93045f",
+        "version": "20260903T102833"
+      },
+      "3030033": {
+        "name": "Nekla",
+        "minDistanceKm": 44.905991,
+        "boundaryId": "ID-555e7f0a-70d5-4c31-a8b5-ae332658fe2c",
+        "version": "20260903T102833"
+      },
+      "0419013": {
+        "name": "Barcin",
+        "minDistanceKm": 42.669375,
+        "boundaryId": "ID-248d3353-829f-49c2-be83-f26e7b097a24",
+        "version": "20261110T135341"
+      },
+      "0407053": {
+        "name": "Janikowo",
+        "minDistanceKm": 54.711963,
+        "boundaryId": "ID-f46a6657-ba74-4a9f-9a1d-e2dbc799f595",
+        "version": "20261204T112834"
+      },
+      "3023032": {
+        "name": "Orchowo",
+        "minDistanceKm": 57.906245,
+        "boundaryId": "ID-fb24869d-78c1-4f5a-91cb-89a1b23ee9ae",
+        "version": "20261204T112834"
+      },
+      "0409033": {
+        "name": "Mogilno",
+        "minDistanceKm": 42.400738,
+        "boundaryId": "ID-f07cad97-081b-4c7e-93b0-e5da1ecb2742",
+        "version": "20261204T112834"
+      },
+      "3031033": {
+        "name": "Krajenka",
+        "minDistanceKm": 45.443452,
+        "boundaryId": "ID-b1246626-5e8a-4dba-93f2-9c3212122ba0",
+        "version": "20261203T100030"
+      },
+      "3001043": {
+        "name": "Margonin",
+        "minDistanceKm": 10.480281,
+        "boundaryId": "ID-f7eb40ad-e772-45c7-b37e-b8bf61c7f8c4",
+        "version": "20261203T100030"
+      },
+      "3001053": {
+        "name": "Szamocin",
+        "minDistanceKm": 22.497523,
+        "boundaryId": "ID-87943350-7ba3-4616-9f6e-e3391141321c",
+        "version": "20261203T100030"
+      },
+      "3002011": {
+        "name": "Czarnków",
+        "minDistanceKm": 41.685823,
+        "boundaryId": "ID-960c2d36-f0d5-4bde-a179-c847af314523",
+        "version": "20261203T100030"
+      },
+      "3031082": {
+        "name": "Złotów",
+        "minDistanceKm": 47.942528,
+        "boundaryId": "ID-b68ae16d-83b9-40b9-b011-f44224b48c14",
+        "version": "20261203T100030"
+      },
+      "3031072": {
+        "name": "Zakrzewo",
+        "minDistanceKm": 56.810334,
+        "boundaryId": "ID-9a69e601-61b0-4fed-a573-8a3475d158a9",
+        "version": "20261203T100030"
+      },
+      "3019022": {
+        "name": "Białośliwie",
+        "minDistanceKm": 29.869272,
+        "boundaryId": "ID-14c71b31-d4ce-4c62-aeaf-c79c8c260310",
+        "version": "20261203T100030"
+      },
+      "3217052": {
+        "name": "Wałcz",
+        "minDistanceKm": 58.777924,
+        "boundaryId": "ID-b0bc434d-de15-4535-be45-cad96ec2592a",
+        "version": "20261203T100030"
+      },
+      "3001011": {
+        "name": "Chodzież",
+        "minDistanceKm": 25.6375,
+        "boundaryId": "ID-fc87e55c-5cc6-48c6-b474-ed843363245b",
+        "version": "20261203T100030"
+      },
+      "3001023": {
+        "name": "Budzyń",
+        "minDistanceKm": 9.028212,
+        "boundaryId": "ID-38cc4e79-6cdb-49c2-a05a-ad1c23b02ba5",
+        "version": "20261203T100030"
+      },
+      "3002073": {
+        "name": "Trzcianka",
+        "minDistanceKm": 45.99522,
+        "boundaryId": "ID-1139fedc-3c75-42ee-ad95-a695d70c259c",
+        "version": "20261203T100030"
+      },
+      "3019073": {
+        "name": "Ujście",
+        "minDistanceKm": 36.031202,
+        "boundaryId": "ID-b08c8443-c1cd-441f-b477-b2b99865dc42",
+        "version": "20261203T100030"
+      },
+      "3001032": {
+        "name": "Chodzież",
+        "minDistanceKm": 21.017496,
+        "boundaryId": "ID-a684abfe-90d3-4e5e-9c41-b9362cf6076b",
+        "version": "20261203T100030"
+      },
+      "3028033": {
+        "name": "Gołańcz",
+        "minDistanceKm": 9.606595,
+        "boundaryId": "ID-0826a5a0-0296-4599-9c90-8fa9f10f2644",
+        "version": "20261203T100030"
+      },
+      "3019033": {
+        "name": "Kaczory",
+        "minDistanceKm": 31.800459,
+        "boundaryId": "ID-4a2aa9d0-5f50-437b-be2a-cba61b681647",
+        "version": "20261203T100030"
+      },
+      "3019011": {
+        "name": "Piła",
+        "minDistanceKm": 41.406448,
+        "boundaryId": "ID-da2bc9a6-2d73-483f-9608-96259a1d4f3d",
+        "version": "20261203T100030"
+      },
+      "3019043": {
+        "name": "Łobżenica",
+        "minDistanceKm": 45.244002,
+        "boundaryId": "ID-17080890-3259-4d0a-85ff-a06ab1d40f91",
+        "version": "20261203T100030"
+      },
+      "3019093": {
+        "name": "Wysoka",
+        "minDistanceKm": 38.113461,
+        "boundaryId": "ID-0561308e-9dc4-4842-ab98-99ed4eeaf762",
+        "version": "20261203T100030"
+      },
+      "3019053": {
+        "name": "Miasteczko Krajeńskie",
+        "minDistanceKm": 30.071955,
+        "boundaryId": "ID-41b2ae84-6c44-450e-9e60-cff1ef8d4da8",
+        "version": "20261203T100030"
+      },
+      "3019083": {
+        "name": "Wyrzysk",
+        "minDistanceKm": 30.200498,
+        "boundaryId": "ID-186c7bd1-2d99-44c5-9090-bb9cf6b6f5c3",
+        "version": "20261203T100030"
+      },
+      "3002022": {
+        "name": "Czarnków",
+        "minDistanceKm": 29.421512,
+        "boundaryId": "ID-29007871-6490-444b-930a-c153c1bc6b6b",
+        "version": "20261203T100030"
+      },
+      "3019062": {
+        "name": "Szydłowo",
+        "minDistanceKm": 49.246066,
+        "boundaryId": "ID-08dec589-55a2-4749-8cb5-f83b940e590a",
+        "version": "20261203T100030"
+      },
+      "3031062": {
+        "name": "Tarnówka",
+        "minDistanceKm": 54.607806,
+        "boundaryId": "ID-50a62b40-b921-4024-bdee-c4bdb65862d1",
+        "version": "20261203T100030"
+      },
+      "3028062": {
+        "name": "Wapno",
+        "minDistanceKm": 18.553154,
+        "boundaryId": "ID-64ea3a76-f5a7-4006-b4c9-deeb593297a8",
+        "version": "20260518T131555"
+      },
+      "0403072": {
+        "name": "Sicienko",
+        "minDistanceKm": 52.078697,
+        "boundaryId": "ID-26a01632-9e2d-4a36-8e3c-c8d558333b0f",
+        "version": "20261110T134843"
+      },
+      "0407092": {
+        "name": "Złotniki Kujawskie",
+        "minDistanceKm": 53.180297,
+        "boundaryId": "ID-ec7dc498-2728-4eea-94a8-be71e306fab2",
+        "version": "20261110T135341"
+      },
+      "0410053": {
+        "name": "Szubin",
+        "minDistanceKm": 28.997855,
+        "boundaryId": "ID-973b8f67-f961-4f5f-bc68-c9109346d7c6",
+        "version": "20261110T135341"
+      },
+      "0403012": {
+        "name": "Białe Błota",
+        "minDistanceKm": 50.608187,
+        "boundaryId": "ID-fd1d97e7-d386-45dc-8978-b82fc8b1c114",
+        "version": "20261110T135341"
+      },
+      "0461011": {
+        "name": "Bydgoszcz",
+        "minDistanceKm": 58.506577,
+        "boundaryId": "ID-11409169-3a9f-4b19-8353-c95a568b02b4",
+        "version": "20261110T135341"
+      },
+      "0403052": {
+        "name": "Nowa Wieś Wielka",
+        "minDistanceKm": 55.884427,
+        "boundaryId": "ID-0268f513-0dc1-41f0-966e-a18d5ffebc24",
+        "version": "20261110T135341"
+      },
+      "0410033": {
+        "name": "Nakło nad Notecią",
+        "minDistanceKm": 38.505877,
+        "boundaryId": "ID-0b73b5a1-f21d-4ba3-bae6-9624f2a749c8",
+        "version": "20261110T135341"
+      },
+      "0413032": {
+        "name": "Sośno",
+        "minDistanceKm": 58.601761,
+        "boundaryId": "ID-48580764-627c-40b1-9059-b97a1e95b651",
+        "version": "20261110T135341"
+      },
+      "0419043": {
+        "name": "Łabiszyn",
+        "minDistanceKm": 40.296284,
+        "boundaryId": "ID-3e4a2708-a796-4e22-84c6-cbbe76b2d755",
+        "version": "20261110T135341"
+      },
+      "0413043": {
+        "name": "Więcbork",
+        "minDistanceKm": 53.551917,
+        "boundaryId": "ID-2e53f923-5c22-4cb8-866b-dd9dbc133082",
+        "version": "20261203T100030"
+      },
+      "0410023": {
+        "name": "Mrocza",
+        "minDistanceKm": 48.025389,
+        "boundaryId": "ID-104606bf-ee8f-4022-a81a-bc3eaaffe1b8",
+        "version": "20261203T100030"
+      },
+      "0410042": {
+        "name": "Sadki",
+        "minDistanceKm": 32.804622,
+        "boundaryId": "ID-fe393b87-da83-409e-91d8-c36aa5da6e47",
+        "version": "20261203T100030"
+      },
+      "0410013": {
+        "name": "Kcynia",
+        "minDistanceKm": 20.086622,
+        "boundaryId": "ID-05eda5e8-517d-4c9c-9232-c7608e67b450",
+        "version": "20261203T100030"
+      }
+    }
+  }
+}

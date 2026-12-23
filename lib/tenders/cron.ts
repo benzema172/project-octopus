@@ -1,4 +1,6 @@
 import "server-only";
+import {scanLocalBipIndexes} from "./local-bip-scan";
+import {capWagrowiecScope,wagrowiecSourceScope} from "./wagrowiec-source-scope";
 import {readPlanForecast} from "./plan-forecast";
 import {discoverOfficialPlans} from "./plan-discovery";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -51,17 +53,21 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
     if(!data?.length){log("info","tenderloop_cron.no_profiles",200);return json({ok:true,workspaces:0});}
     // Public feed results can be fetched once, then filtered per workspace.
     let all: ReturnType<typeof fetchTenderFeeds> | undefined;
-    const loadShared=()=>all??=fetchTenderFeeds({now,deferAddresses:true,sources:[...new Set(data.flatMap(s=>s.sources))],...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,data.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
+    const effective=data.map(capWagrowiecScope);
+    const localScope=regional||options.repairWorkspace?null:wagrowiecSourceScope(effective);
+    const loadShared=()=>all??=fetchTenderFeeds({now,...(localScope&&{localScope}),deferAddresses:true,sources:[...new Set(data.flatMap(s=>s.sources))],...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),geocodeRelevant:n=>effective.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,effective.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
     let plans:ReturnType<typeof discoverOfficialPlans>|undefined;
     const sunday=tenderPlanScanDay(now);
-    const loadPlans=()=>plans??=discoverOfficialPlans();
+    const loadPlans=()=>plans??=discoverOfficialPlans(fetch,undefined,localScope??undefined);
     let forecast:ReturnType<typeof readPlanForecast>|undefined;
     const loadForecast=()=>forecast??=loadPlans().then(d=>readPlanForecast(d.candidates,now));
+    let localBips:ReturnType<typeof scanLocalBipIndexes>|undefined;
+    const loadBips=()=>localBips??=scanLocalBipIndexes(localScope!,now);
     const results=[];
-    for(const settings of data.slice(0,50)){
+    for(const settings of effective.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
-        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),now,
+        const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),now,...(localScope&&{localScope,loadLocalBips:loadBips}),
           ...(sunday&&!regional&&!options.repairWorkspace&&{loadPlanDiscovery:loadPlans,loadPlanForecast:loadForecast}),
           loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});

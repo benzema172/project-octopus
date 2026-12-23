@@ -1,5 +1,7 @@
 import "server-only";
 import { captureDailyOpenNexus } from "./open-nexus-daily";
+import type {LocalBipRun} from "./local-bip-scan";
+import {capWagrowiecScope,wagrowiecSourceScope,type LocalSourceScope} from "./wagrowiec-source-scope";
 import type {PlanForecast} from "./plan-forecast";
 import type {PlanDiscovery} from "./plan-discovery";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
@@ -38,8 +40,10 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>}) {
-  const {workspaceId, settings, mode} = input;
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>;localScope?:LocalSourceScope;loadLocalBips?:()=>Promise<LocalBipRun>}) {
+  const {workspaceId, mode} = input;
+  const settings=capWagrowiecScope(input.settings);
+  const localScope=input.localScope??(mode==="daily"||mode==="manual"?wagrowiecSourceScope([settings]):null);
   const now = input.now ?? new Date();
   const db = createServiceSupabaseClient();
   const province=input.regionalProvince;
@@ -71,6 +75,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     runId=claim.data.id as string;
   }
   const planDiscoveryPromise=mode==="daily"&&input.loadPlanDiscovery?input.loadPlanDiscovery().catch(()=>undefined):undefined;
+  const localBipPromise=mode==="daily"&&input.loadLocalBips?input.loadLocalBips().catch(()=>undefined):undefined;
   const planForecastPromise=mode==="daily"&&input.loadPlanForecast?input.loadPlanForecast().catch(()=>undefined):undefined;
   let multiComplete=0,multiPartial=0,multiMixed=0,multiEnriched=0;
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
@@ -92,7 +97,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const dailyCsv=mode==="daily"&&settings.open_nexus_daily_enabled===true ? captureDailyOpenNexus(db,workspaceId,runId) : undefined;
   let status:"ok"|"partial"|"error"="error";
   try {
-    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,deferAddresses:true,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province,regionalWindow:window}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
+    const feeds=input.feeds ?? await (input.loadFeeds ? input.loadFeeds() : fetchTenderFeeds({now,...(localScope&&{localScope}),deferAddresses:true,sources:settings.sources,...(mode==="regional"&&{regionalProvince:province,regionalWindow:window}),geocodeRelevant:n=>isTenderRelevant(n,settings.keywords,settings.industries),geocodePriority:n=>localityPriority(n,[settings])}));
     sourceResults=feeds.sources;geocoding=feeds.geocoding;
     try{valueUpdated=await enrichStoredTenderValues(db,workspaceId,feeds.notices,now);}catch{failed++;}
     try{sourceLinksUpdated=await enrichStoredSourceLinks(db,workspaceId,feeds.notices);}catch{failed++;}
@@ -292,7 +297,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         // Only a candidate with a plausible locality hint can join review.
         // The dashboard separates these from verified in-radius results.
         if(queued&&locationState==="unknown"&&!plausibleDeferredWorksite(n,settings)){unknownDeferred++;deferredSummary.notEligible++;finishDeferred(n);continue;}
-        if(locationState==="unknown"&&!pointLocal&&(!plausibleDeferredWorksite(n,settings)||unknown>=25)){
+        if(locationState==="unknown"&&!pointLocal&&(Boolean(localScope)||!plausibleDeferredWorksite(n,settings)||unknown>=25)){
           unknownDeferred++;
           // Fresh unknowns with actual nearby evidence are retained even when
           // this run's cap is full. Nationwide uncertainty is not queued.
@@ -350,7 +355,8 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
   const planDiscovery=await planDiscoveryPromise;
   const planForecast=await planForecastPromise;
-  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const localBipIndexes=await localBipPromise;
+  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

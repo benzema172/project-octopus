@@ -3,6 +3,7 @@ import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 vi.mock("@/lib/tenders/radius-map",()=>import("../lib/tenders/radius-map"));
 vi.mock("@/lib/tenders/basemap",()=>import("../lib/tenders/basemap"));
+vi.mock("@/lib/tenders/basemap/county-polygons",()=>import("../lib/tenders/basemap/county-polygons"));
 vi.mock("../components/company/TenderOfflineBasemap",()=>({default:()=>null}));
 import TenderRadiusMap from "../components/company/TenderRadiusMap";
 const base={lat:52.808,lon:17.199,radius:60,area:"Wągrowiec",showTiles:false};
@@ -21,7 +22,12 @@ describe("interactive radius dock",()=>{
   const writable=render({onRadiusChange:()=>{},radiusProfile:profile});expect(writable).toContain("Podgląd · zapisano 40 km");expect(writable).toContain("Zapisz promień skanera");expect(writable).toContain("Przywróć zapisany");
   const readonly=render({onRadiusChange:()=>{},radiusProfile:{...profile,canSave:false}});expect(readonly).not.toContain("Zapisz promień skanera");expect(readonly).toContain("Przywróć zapisany");
  });
+ it("renders real county areas separately and allows keyboard selection",()=>{
+   const html=render();expect(html).toContain('data-counties-in-radius="21"');expect(html).toContain('data-county-terc="3217"');expect(html).toContain('aria-label="Podświetl powiat przecinający promień"');expect(html).not.toContain('data-active-county=');
+ });
  it("omits the editable dock entirely if no radius handler and displays invalid location safely",()=>{
   expect(render()).not.toContain('type="range"');expect(render({lat:Infinity,onRadiusChange:()=>{}})).toContain("Wprowadź poprawne współrzędne");
  });
 });
+
+it("supports the Wągrowiec-specific max 60 km without changing generic map ranges",()=>{const html=render({radiusMax:60,onRadiusChange:()=>{}});expect(html).toContain('max="60"');expect(html).toContain('aria-label="Zwiększ promień o 5 km" disabled=""');});

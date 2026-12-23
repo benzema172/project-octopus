@@ -19,6 +19,7 @@ export function ScanBriefDetails({run,showHighlights=false,onSelect}:{run:ScanBr
     <div className={styles.dailyMetrics}>
       {([["Nowe sprawy",b.created],["Zmiany ogłoszeń",b.updated],["Nowe w promieniu",b.inside],["Nowe do weryfikacji miejsca",b.unknown],["Uzupełnione lokalizacje",b.geoUpdated],["Kolejka lokalizacji",b.queue]] as const).map(([label,n])=><div key={label}><small>{label}</small><strong>{number(n)}</strong></div>)}
     </div>
+    {b.localScope&&<p className={styles.notice}>Lokalne źródła: {b.localScope.counties} powiatów, BZP województwa {b.localScope.provinces.join(", ")}, TED miejsca wykonania {b.localScope.nuts.join(", ")}. To prefiltr, nie potwierdzony punkt robót. Zamawiający spoza wybranych województw może nie pojawić się w BZP.</p>}
     <div className={styles.dailySources}>
       {b.sources.map(s=><div key={s.source} title={s.message??undefined}><span>{sourceLabel(s.source)} <b data-tone={s.status}>{stateLabel(s.status)}</b></span><small>{number(s.count)} rekordów źródła</small>{s.message&&s.status!=="ok"&&<small>{s.message}</small>}</div>)}
       {b.noticePlans&&<div><span>Plany wskazane w BZP <b data-tone={b.noticePlans.total>b.noticePlans.items.length?"partial":"neutral"}>{b.noticePlans.total} odnośników</b></span><small>Z lokalnych ogłoszeń, osobno od przeglądu BIP. Wersje wskazane przez zamawiających, niekoniecznie najnowsze.</small></div>}

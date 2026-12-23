@@ -12,6 +12,7 @@ import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
 import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
+import {capWagrowiecScope} from "@/lib/tenders/wagrowiec-source-scope";
 import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
@@ -295,10 +296,10 @@ export async function POST(request:Request){
       const keywords=[...new Set((Array.isArray(x.keywords)?x.keywords:[]).map(k=>trim(k,70)).filter(Boolean))].slice(0,30);
       if(x.enabled===true&&!sources.length)throw new InputError("Włącz co najmniej jedno obsługiwane źródło.");
       if(x.enabled===true&&!industries.length&&!keywords.length)throw new InputError("Wybierz branżę lub wpisz dodatkowe słowa kluczowe.");
-      const row={...defaults,workspace_id:workspaceId,enabled:x.enabled===true,
+      const row=capWagrowiecScope({...defaults,workspace_id:workspaceId,enabled:x.enabled===true,
         area_label:trim(x.area_label,100)||defaults.area_label,radius_km:num(x.radius_km,1,MAX_RADIUS_KM,"promień"),
         center_lat:num(x.center_lat,-90,90,"szerokość"),center_lon:num(x.center_lon,-180,180,"długość"),
-        sources:[...new Set(sources)],industries,keywords};
+        sources:[...new Set(sources)],industries,keywords});
       const settings=checked(await db.from("tender_settings").upsert(row,{onConflict:"workspace_id"}).select("*").single());
       await insertEvent(db,workspaceId,null,user.id,"settings_changed",{enabled:row.enabled,sources:row.sources,industries:row.industries,radius_km:row.radius_km});
       return reply({ok:true,settings});

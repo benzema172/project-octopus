@@ -1,5 +1,6 @@
 import {expect,test,vi} from "vitest";
 import {readFileSync} from "node:fs";
+import {localPlanIndexSources} from "../lib/tenders/local-bip-plan-index";
 import {discoverOfficialPlans,planSources} from "../lib/tenders/plan-discovery";
 const source=planSources();
 const fixture=(id:string)=>readFileSync(new URL("./fixtures/bip-plans-"+id+".html",import.meta.url),"utf8");
@@ -13,8 +14,8 @@ test("official live-captured BIP attachment links yield newest observed referenc
  expect(r.candidates.find(x=>x.family==="2026/BZP 00025184")).toMatchObject({version:11,ref:"2026/BZP 00025184/11/P",publisher:"Gmina Wągrowiec",evidence:source[0].url});
  expect(r.candidates.find(x=>x.family==="2026/BZP 00040099")?.version).toBe(5);
  expect(r.candidates.find(x=>x.family==="2025/BZP 00631672")?.version).toBe(3);
- expect(fetcher).toHaveBeenCalledTimes(7);
- expect(fetcher.mock.calls.every(([u])=>String(u).startsWith("https://bip.")||String(u).startsWith("https://www.bip.")||String(u).startsWith("https://damaslawek.nowoczesnagmina.pl/"))).toBe(true);
+ expect(fetcher).toHaveBeenCalledTimes(7+localPlanIndexSources().length);
+ expect(fetcher.mock.calls.every(([u])=>String(u).startsWith("https://bip.")||String(u).startsWith("https://www.bip.")||String(u).startsWith("https://damaslawek.nowoczesnagmina.pl/")||localPlanIndexSources().some(s=>s.url===u))).toBe(true);
 });
 test("source index follows only matching article on same pinned host, never arbitrary PDF or redirects",async()=>{
  const next="https://bip.gminawagrowiec.pl/wiadomosci/10218/wiadomosc/123456/plan_postepowan_2027_roku";

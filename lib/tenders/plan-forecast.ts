@@ -6,7 +6,7 @@ import {previewOfficialPlan} from "./official-plan";
 // snapshot is evidence of what was readable on a day, not an offer or budget.
 export type ForecastPlan={ref:string;publisher:string;sourceId:string;publicationDate:string;planYear:number;sha256:string;warnings:string[];records:PlanOpportunity[]};
 export type PlanForecast={initial?:boolean;checkedAt:string;plans:ForecastPlan[];unavailable:{ref:string;sourceId:string}[];deferred:number};
-export const MAX_FORECAST_PLANS=8;
+export const MAX_FORECAST_PLANS=24;
 export async function readPlanForecast(candidates:readonly PlanDiscoveryCandidate[],now:Date,reader:typeof previewOfficialPlan=previewOfficialPlan):Promise<PlanForecast>{
  const year=Number(new Intl.DateTimeFormat("en",{timeZone:"Europe/Warsaw",year:"numeric"}).format(now));
  // Round robin across sources, newest reference first within a source. The
@@ -17,15 +17,17 @@ export async function readPlanForecast(candidates:readonly PlanDiscoveryCandidat
   seen.add(c.ref);const group=groups.get(c.sourceId)??[];group.push(c);groups.set(c.sourceId,group);
  }
  const selected:PlanDiscoveryCandidate[]=[];
- for(let i=0;i<MAX_FORECAST_PLANS;i++){for(const group of groups.values()){if(group[i]&&selected.length<MAX_FORECAST_PLANS)selected.push(group[i]);}}
- const results=await Promise.all(selected.map(async c=>{
+ const grouped=[...groups.values()];const rotation=grouped.length?Math.floor(now.valueOf()/604800000)%grouped.length:0;const ordered=[...grouped.slice(rotation),...grouped.slice(0,rotation)];
+ for(let i=0;i<MAX_FORECAST_PLANS;i++){for(const group of ordered){if(group[i]&&selected.length<MAX_FORECAST_PLANS)selected.push(group[i]);}}
+ const readOne=async(c:PlanDiscoveryCandidate)=>{
   try{
    const p=await reader([],c.ref,fetch,true);
-   if(p.ref!==c.ref||!p.publisher||p.publisher.toLocaleLowerCase("pl-PL")!==c.publisher.toLocaleLowerCase("pl-PL")||p.planYear<year||p.planYear>year+1)throw Error("Niepotwierdzona tożsamość planu");
+   if(p.ref!==c.ref||!p.publisher||![c.publisher,...(c.publisherAliases??[])].some(label=>label.toLocaleLowerCase("pl-PL")===p.publisher!.toLocaleLowerCase("pl-PL"))||p.planYear<year||p.planYear>year+1)throw Error("Niepotwierdzona tożsamość planu");
    const parsed=importPlanRadar({...p,verified:true});
    if(parsed.errors.length||!parsed.records.length)throw Error("Niepewny odczyt");
    return {plan:{ref:c.ref,publisher:p.publisher,sourceId:c.sourceId,publicationDate:p.publicationDate,planYear:p.planYear,sha256:p.sha256,warnings:p.warnings,records:parsed.records}};
   }catch{return {unavailable:{ref:c.ref,sourceId:c.sourceId}};}
- }));
+ };
+ const results:Awaited<ReturnType<typeof readOne>>[]=[];for(let i=0;i<selected.length;i+=6)results.push(...await Promise.all(selected.slice(i,i+6).map(readOne)));
  return {checkedAt:now.toISOString(),plans:results.flatMap(r=>r.plan?[r.plan]:[]),unavailable:results.flatMap(r=>r.unavailable?[r.unavailable]:[]),deferred:Math.max(0,seen.size-selected.length)};
 }
