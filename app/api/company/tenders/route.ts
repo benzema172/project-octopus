@@ -311,7 +311,7 @@ export async function POST(request:Request){
     const tender=await findCase(db,workspaceId,tenderId);
     if(action==="setPlannedValue"||action==="setPlannedTenderValue"){
       const plan=b.plannedValue===null?null:parsePlannedValue(b.plannedValue,tender);
-      if(b.plannedValue!==null&&!plan)throw new InputError("Potwierdź jedną dokładną pozycję planu BZP, jego numer i wersję, zgodność pełnego zakresu i tytułu, kwotę netto oraz oficjalny PDF z dowodem.");
+      if(b.plannedValue!==null&&!plan)throw new InputError("Potwierdź wszystkie dokładne pozycje planu BZP, jego numer i wersję, zgodność pełnego zakresu i tytułu, kwotę netto oraz oficjalny PDF z dowodem.");
       const updated=checked(await db.rpc("set_tender_planned_value",{p_workspace:workspaceId,p_tender:tenderId,p_actor:user.id,p_expected_updated_at:tender.updated_at,p_plan:plan?{...plan,case_title:tender.title}:null}));
       if(!updated)throw new InputError("Karta uległa zmianie. Odśwież ją i potwierdź ponownie.",409);
       return reply({ok:true,tender:updated,message:plan?"Zapisano orientacyjną wartość planowaną netto, nie budżet ani ofertę.":"Usunięto wartość planowaną."});

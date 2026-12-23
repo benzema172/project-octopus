@@ -16,6 +16,9 @@ import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderCompare from "./TenderCompare";
 import TenderBuyerHistory from "./TenderBuyerHistory";
+import TenderAgendaExport from "./TenderAgendaExport";
+import TenderFitScore from "./TenderFitScore";
+import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
@@ -161,7 +164,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
         wadium: formString(data, "wadium") ? Number(data.get("wadium")) : null,
         ...Object.fromEntries(["reference", "buyer", "work_location", "source_url", "procedure_url", "notes"].map((key) => [key, formString(data, key) || null])),
         ...Object.fromEntries(["offer_deadline", "questions_deadline", "site_visit_at"].map((key) => [key, dateForApi(formString(data, key))])),
-        formal_checklist: Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),
+        formal_checklist: {...Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),...fitChecklistPatch(data)},
       });
       if (result && !tender) form.reset();
     } catch (error) { setFormError(error instanceof Error ? error.message : "Sprawdź dane formularza."); }
@@ -186,6 +189,11 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
       {Object.entries(FORMAL_FIELDS).map(([key, name]) =>
         <label key={key} className={styles.check}><input name={`check-${key}`} type="checkbox" defaultChecked={checklist[key] === true} />{name}</label>
       )}
+    </div>
+    <div className={`${styles.full} ${styles.grid}`}>
+      <strong className={styles.full}>Ocena dopasowania · decyzja ręczna po sprawdzeniu dokumentacji</strong>
+      {(Object.entries(FIT_FIELDS) as [FitField,string][]).map(([field,label])=><Field key={field} label={label}><select name={field} defaultValue={fitChoice(checklist,field)}><option value="">Nieustalone</option><option value="yes">Tak · potwierdzono</option><option value="no">Nie · nie spełnia</option></select></Field>)}
+      <p className={`${styles.full} ${styles.muted}`}>Zaznacz tylko po sprawdzeniu konkretnych warunków. Uzasadnienie zapisz w notatkach. Samo sprawdzenie wymogu nie oznacza dopasowania.</p>
     </div>
     <div className={`${styles.actions} ${styles.full}`}><button disabled={busy} className={styles.primary}>{tender ? "Zapisz dane i checklistę" : "Dodaj postępowanie"}</button></div>
   </form>;
@@ -455,6 +463,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     </nav>
     {view==="decision"&&<>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else setView(target);}}/>
+    <TenderFitScore input={{title:tender.title,formal_checklist:tender.formal_checklist,industries:profile.industries,keywords:profile.keywords,reviewStale:Boolean(detail.pendingClarifications?.length),location:currentLocation(tender,profile),locationVerified:tender.worksite_set!=null?Boolean(worksiteSummary(tender)?.complete):tender.location_review_status==="located"&&Boolean(tender.location_review_source)&&typeof tender.location_accuracy_km==="number"&&Number.isFinite(tender.location_accuracy_km)&&tender.location_accuracy_km>=0}} onEdit={canWrite?()=>{const editor=document.getElementById("tender-formal-editor") as HTMLDetailsElement|null;if(editor){editor.open=true;editor.scrollIntoView({block:"start"});}}:undefined}/>
     <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
@@ -482,7 +491,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       {canWrite&&!tender.worksite_set&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
       <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,value},"Zapisano wartość.")}/>
       <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,plannedValue},"Zapisano wartość planowaną.")}/>
-      {canWrite && <details><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
+      {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
     <TenderBuyerHistory key={tender.id+":"+(tender.updated_at??"")} workspaceId={workspaceId} tenderId={tender.id} buyer={tender.buyer}/>
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
@@ -832,7 +841,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <div className={workspaceStyles.viewHead}><div><h2>{agendaPeriod==="upcoming"?"Nadchodzące terminy":"Minione terminy"} {agendaDays} dni</h2>{agendaReady&&agendaData?<p>{agendaData.counts.total} terminów · {agendaData.counts.caseTotal} postępowań · od {displayDate(agendaData.agenda.from)} do {displayDate(agendaData.agenda.to)}</p>:<p>Liczniki obejmują cały dopasowany rejestr, niezależnie od strony.</p>}</div><button type="button" className={styles.button} onClick={()=>{setPaging(null);setDeadlineFilter("unknown");navigate("cases");}}>Postępowania bez terminu ofert</button></div>
             {currentAgendaError&&<div className={styles.alert} role="alert">{currentAgendaError} <button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>}
             {agendaPending&&<p className={styles.notice} role="status">Aktualizuję terminarz i dokładne liczniki…</p>}
-            {agendaReady&&agendaData&&<>{agendaData.deadlines.length?<><AgendaRows rows={agendaData.deadlines} onSelect={selectTender} reference={Date.parse(agendaData.agenda.asOf)}/>{agendaControls}</>:<div className={styles.emptyState}><h3>Brak terminów w wybranym zakresie</h3><p>Zwiększ liczbę dni lub wybierz inne filtry. Nieustalone daty nie są wpisywane do terminarza.</p></div>}</>}
+            {agendaReady&&agendaData&&<>{agendaData.deadlines.length?<><TenderAgendaExport key={agendaKey} rows={agendaData.deadlines} page={agendaPageState.page} total={agendaData.counts.total} asOf={agendaData.agenda.asOf}/><AgendaRows rows={agendaData.deadlines} onSelect={selectTender} reference={Date.parse(agendaData.agenda.asOf)}/>{agendaControls}</>:<div className={styles.emptyState}><h3>Brak terminów w wybranym zakresie</h3><p>Zwiększ liczbę dni lub wybierz inne filtry. Nieustalone daty nie są wpisywane do terminarza.</p></div>}</>}
             <small className={styles.muted}>Terminy bez ustalonej daty nie występują w terminarzu. Poszczególne rodzaje dat jednego postępowania pozostają osobnymi pozycjami.</small>
           </section>
         </>}
