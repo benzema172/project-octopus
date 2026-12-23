@@ -39,3 +39,34 @@ export function validateSemanticRows(value:unknown,ids:Set<string>):SemanticRow[
   seen.add(id);return{id,score};
  }).sort((a,b)=>b.score-a.score);
 }
+
+/** Read only the already-authorized workspace index, at most three pages.
+ * Do not pass the local semantic query to the index fetcher. A cursor can
+ * expire or data may change mid-read: never claim full coverage in that case. */
+export const SEMANTIC_MAX_PAGES=3;
+export const SEMANTIC_MAX_CANDIDATES=SEMANTIC_MAX_ITEMS*SEMANTIC_MAX_PAGES;
+export type SemanticIndexPage={cases:SemanticCase[];total:number;asOf:string;nextCursor:string|null;hasMore:boolean};
+export type SemanticCoverage={cases:SemanticCase[];total:number;pages:number;asOf:string;complete:boolean};
+export async function collectSemanticCandidates(read:(cursor:string|null,signal:AbortSignal)=>Promise<SemanticIndexPage>,signal:AbortSignal,onProgress:(count:number,total:number)=>void):Promise<SemanticCoverage>{
+ const candidates=new Map<string,SemanticCase>(),seenCursors=new Set<string>();
+ let cursor:string|null=null,asOf="",total=0,pages=0,consistent=true,more=false;
+ for(let page=0;page<SEMANTIC_MAX_PAGES;page++){
+  if(signal.aborted)throw Error("Odczyt anulowany.");
+  const data=await read(cursor,signal);
+  if(signal.aborted)throw Error("Odczyt anulowany.");
+  if(!Array.isArray(data.cases)||data.cases.length>SEMANTIC_MAX_ITEMS||!Number.isSafeInteger(data.total)||data.total<0||typeof data.asOf!=="string"||!Number.isFinite(Date.parse(data.asOf))||typeof data.hasMore!=="boolean"||!(data.nextCursor===null||typeof data.nextCursor==="string"&&data.nextCursor.length>0&&data.nextCursor.length<=600))throw Error("Nieprawidłowa odpowiedź indeksu.");
+  if(page===0){asOf=data.asOf;total=data.total;}else if(data.asOf!==asOf||data.total!==total)consistent=false;
+  if(data.asOf!==asOf)throw Error("Indeks zmienił migawkę. Wykonaj porównanie ponownie.");
+  for(const item of data.cases){
+   if(!item||typeof item.id!=="string"||!item.id||item.id.length>200||typeof item.title!=="string"||!item.title.trim()||!(item.search_reason==null||typeof item.search_reason==="string"))throw Error("Nieprawidłowy rekord indeksu.");
+   if(candidates.has(item.id)){consistent=false;continue;}
+   candidates.set(item.id,{id:item.id,title:item.title,search_reason:item.search_reason});
+  }
+  pages++;onProgress(candidates.size,total);
+  more=data.hasMore||data.nextCursor!==null;
+  if(!more)break;
+  if(!data.nextCursor||seenCursors.has(data.nextCursor)||!data.cases.length)throw Error("Nie można kontynuować stron indeksu. Spróbuj ponownie.");
+  seenCursors.add(data.nextCursor);cursor=data.nextCursor;
+ }
+ return {cases:[...candidates.values()],total,pages,asOf,complete:consistent&&!more&&candidates.size===total};
+}
