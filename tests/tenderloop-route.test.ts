@@ -14,6 +14,7 @@ const mock = vi.hoisted(() => ({
 
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
 vi.mock("@/lib/tenders/market-portfolio", () => import("../lib/tenders/market-portfolio"));
+vi.mock("@/lib/tenders/preparation-tasks",()=>import("../lib/tenders/preparation-tasks"));
 vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: mock.user }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: mock.access }));

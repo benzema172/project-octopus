@@ -8,6 +8,7 @@ import { calculateEstimates } from "../lib/tenders/estimates";
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
 vi.mock("@/lib/tenders/market-portfolio", () => import("../lib/tenders/market-portfolio"));
+vi.mock("@/lib/tenders/preparation-tasks",()=>import("../lib/tenders/preparation-tasks"));
 vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: async () => ({ id: "30000000-0000-4000-8000-000000000001" }) }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
@@ -124,6 +125,12 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect(matrix.tender.formal_checklist).toMatchObject({fit_references:true,qualification_matrix:{rows:{references:matrixRows.references}}});
     const edited=await post("update",{patch:{formal_checklist:{fit_references:true,scope:true}}},200);
     expect(edited.tender.formal_checklist.qualification_matrix.rows.references).toEqual(matrixRows.references);
+    await post("savePreparationTask",{caseVersion:"stale",taskId:"formal",taskStatus:"done"},409);
+    const preparation=await post("savePreparationTask",{caseVersion:new Date(edited.tender.updated_at).toISOString(),taskId:"formal",taskStatus:"done"},200);
+    expect(preparation.tender.formal_checklist.preparation_tasks.formal).toMatchObject({status:"done",anchor:null});
+    await post("update",{patch:{formal_checklist:{scope:true,fit_references:true}}},200);
+    expect((await (await get()).json()).tender.formal_checklist).toMatchObject({scope:true,fit_references:true,qualification_matrix:{rows:{references:matrixRows.references}},preparation_tasks:{formal:{status:"done"}}});
+    await post("update",{patch:{formal_checklist:{preparation_tasks:true}}},400);
 
     const confirmedValue={amount_pln:500000,basis:"net",kind:"official_estimate",source_url:"https://example.test/notice",evidence:"Syntetyczny dokument: punkt 4",confirmed:true};
     await post("setTenderValue",{value:{...confirmedValue,confirmed:false}},400);
