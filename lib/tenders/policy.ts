@@ -48,3 +48,6 @@ export function tenderScanDistance(distance: number | null, radius: number, accu
   if(margin>0&&distance+margin>=limit)return "borderline";
   return "inside";
 }
+
+/** Procurement plans are checked once on Sunday in the existing Warsaw daily slot. */
+export function tenderPlanScanDay(now:Date){return new Date(warsawSlot(now).date+"T12:00:00Z").getUTCDay()===0;}

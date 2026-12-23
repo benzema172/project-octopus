@@ -30,6 +30,14 @@ describe("TenderLoop official scanner", () => {
     const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({htmlBody:yes}),bzpRow({htmlBody:no})]:[])))});
     expect(result.notices).toHaveLength(1);expect(result.notices[0].official_formal_evidence).toBeUndefined();
   });
+  it("extracts exact linked original BZP plan fields, removes conflicting same-id refs, ignores amendment",async()=>{
+    const fields="<p>2.8.) Zamówienie albo umowa ramowa zostały ujęte w planie postępowań: Tak</p><p>2.9.) Numer planu postępowań w BZP: 2026/BZP 00021261/12/P</p><p>2.10.) Identyfikator pozycji planu postępowań: 1.1.7 Budowa ulicy</p>";
+    const rows=[bzpRow({noticeNumber:"2025/BZP 00512345/01",htmlBody:fields}),bzpRow({noticeNumber:"2025/BZP 00512346/01",htmlBody:fields}),bzpRow({noticeNumber:"2025/BZP 00512346/01",htmlBody:fields.replace("/12/P","/13/P")}),bzpRow({noticeNumber:"2025/BZP 00512345/02",htmlBody:fields})];
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?rows:[])))});
+    expect(result.notices.find(n=>n.external_id==="2025/BZP 00512345/01")?.official_plan_reference).toMatchObject({ref:"2026/BZP 00021261/12/P",positions:["1.1.7"]});
+    expect(result.notices.find(n=>n.external_id==="2025/BZP 00512346/01")?.official_plan_reference).toBeUndefined();
+    expect(result.notices.find(n=>n.external_id.endsWith("/02"))?.official_plan_reference).toBeUndefined();
+  });
   it("prioritizes actual local scope over foreign unresolved titles and never uses buyer location as evidence",async()=>{
     const testRows=[
       bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Modernizacja obiektów sportowych przy SP 6 w Pruszkowie",organizationProvince:"PL14"}),

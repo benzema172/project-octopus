@@ -9,6 +9,7 @@ import { distanceKm } from "./policy";
 import { tedProcedureEstimate } from "./ted-value";
 import { bzpProcedureEstimate } from "./bzp-value";
 import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
+import {extractNoticePlanReference,type NoticePlanReference} from "./notice-plan-references";
 import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
@@ -41,6 +42,7 @@ export type TenderFeedNotice = {
   region_hint?: string;
   official_value_pln?:number;
   official_formal_evidence?:NoticeFormalEvidence;
+  official_plan_reference?:NoticePlanReference;
   offer_deadline?: string;
   published_at?: string;
   cpv?: string[];
@@ -166,7 +168,9 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   const officialValue=is_update?null:bzpProcedureEstimate(raw);
   const text = noticeText(raw.htmlBody);
   const rawHtml=str(raw.htmlBody);
-  const formal=is_update||rawHtml.length>512*1024?null:extractBzpFormalEvidence(noticeText(rawHtml.replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,"")));
+  const originalText=is_update||rawHtml.length>512*1024?null:noticeText(rawHtml.replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,""));
+  const formal=originalText?extractBzpFormalEvidence(originalText):null;
+  const plan=originalText?extractNoticePlanReference(originalText):null;
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
   // match an earlier technical tender already captured by the workspace.
@@ -183,6 +187,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
     external_id,
     ...(officialValue!==null&&{official_value_pln:officialValue}),
     ...(formal&&{official_formal_evidence:formal}),
+    ...(plan&&{official_plan_reference:plan}),
     reference,
     title,
     buyer: str(raw.organizationName),
@@ -385,15 +390,17 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
     const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional) : readTed(from, now, fetchImpl));
     const dedupe = new Map<string,TenderFeedNotice>();
-    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>();
+    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>();
     for(const row of state.notices){
       const prior=dedupe.get(row.external_id);
       if(prior&&prior.official_value_pln!==row.official_value_pln)conflictingValues.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_formal_evidence??null)!==JSON.stringify(row.official_formal_evidence??null))conflictingFormal.add(row.external_id);
+      if(prior&&JSON.stringify(prior.official_plan_reference??null)!==JSON.stringify(row.official_plan_reference??null))conflictingPlan.add(row.external_id);
       dedupe.set(row.external_id,row);
     }
     for(const id of conflictingValues){const n=dedupe.get(id);if(n)delete n.official_value_pln;}
     for(const id of conflictingFormal){const n=dedupe.get(id);if(n)delete n.official_formal_evidence;}
+    for(const id of conflictingPlan){const n=dedupe.get(id);if(n)delete n.official_plan_reference;}
     const rows = [...dedupe.values()];
     return {
       rows,
