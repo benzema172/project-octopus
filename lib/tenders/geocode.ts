@@ -87,7 +87,7 @@ export function parseUugAddress(response:unknown,query:AddressQuery){
   location_review_status:"located" as const,location_review_reason:"Zweryfikowano pełny adres z ogłoszenia w państwowym rejestrze PRG. Punkt adresowy (bufor 100 m), nie granice robót.",
   location_review_source:query.source+" + GUGiK UUG / PRG, SIMC "+text(row.simc)};
 }
-type GeographicNotice = { location_review_status?:LocationReviewStatus;location_review_reason?:string;location_review_source?:string;location_review_candidates?:number;work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; address_query?:AddressQuery; address_attempted?:boolean;address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed"; is_update?:boolean };
+type GeographicNotice = { location_review_status?:LocationReviewStatus;location_review_reason?:string;location_review_source?:string;location_review_candidates?:number;work_location?:string; latitude?:number; longitude?:number; location_accuracy_km?:number; location_registry?:string; locality_query?:string; address_query?:AddressQuery; address_attempted?:boolean;locality_attempted?:boolean;location_lookup_deferred?:boolean;address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed"; is_update?:boolean };
 export async function enrichLocalities<T extends GeographicNotice>(notices:T[], fetchImpl:typeof fetch=fetch, limit=20, priority:(notice:T)=>number=()=>0,addressLimit=5) {
   limit=Math.max(0,Math.min(20,Math.floor(limit)));
   const addressGroups=new Map<string,T[]>();
@@ -114,7 +114,7 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
    while(addressQueue.length&&!stop&&!overall.aborted&&attempted<limit){
     const group=addressQueue.shift()!,query=group[0].address_query!;
     attempted++;addressAttempted++;
-    for(const n of group)n.address_attempted=true;
+    for(const n of group){n.address_attempted=true;n.location_lookup_deferred=false;}
     try{
      const data=await get([query.city,query.street+" "+query.number].join(", "));
      const point=parseUugAddress(data,query);
@@ -126,6 +126,7 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
    }
   }
   await Promise.all([addressWorker(),addressWorker()]);
+  for(const group of eligibleAddress)for(const n of group)if(!n.address_attempted)n.location_lookup_deferred=true;
   const groups=new Map<string,T[]>();
   for(const notice of notices){
     // Full address verification takes precedence; an unverified address
@@ -142,6 +143,7 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
     while(queue.length&&!stop&&!overall.aborted&&attempted<limit){
       const group=queue.shift()!,query=parseLocalityQuery(group[0].locality_query!)!;
       attempted++;attemptedGroups.add(group);
+      for(const row of group){row.locality_attempted=true;row.location_lookup_deferred=false;}
       try{
         const parsed=await get(query.name),resolved=parseUugLocality(parsed,query);
         if(resolved){for(const row of group)Object.assign(row,resolved,{location_review_status:"located",location_review_reason:"Urzędowy punkt miejscowości z GUGiK UUG; przybliżona lokalizacja robót (5 km).",location_review_source:[row.location_review_source,"GUGiK UUG / TERYT"].filter(Boolean).join(" + ")});matched+=group.length;}
@@ -156,7 +158,7 @@ export async function enrichLocalities<T extends GeographicNotice>(notices:T[], 
     }
   }
   await Promise.all([worker(),worker()]);
-  for(const group of groups.values())if(!attemptedGroups.has(group))for(const row of group)Object.assign(row,{location_review_status:"pending",location_review_reason:"Oczekuje na ograniczoną kolejkę sprawdzeń urzędowego rejestru miejscowości."});
+  for(const group of groups.values())if(!attemptedGroups.has(group))for(const row of group)Object.assign(row,{location_lookup_deferred:true,location_review_status:"pending",location_review_reason:"Oczekuje na kolejkę rejestru miejscowości; nie wykonano próby odczytu."});
   const addressCandidates=addressLimit>0?addressGroups.size:0;
   return {lookupCandidates:groups.size+addressCandidates,attempted,matched,unavailable,ambiguous,unmatched,deferred:groups.size+addressCandidates-attempted,addressAttempted,addressMatched,addressRejected,blocked:stop};
 }

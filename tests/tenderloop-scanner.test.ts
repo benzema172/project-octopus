@@ -25,6 +25,11 @@ describe("TenderLoop official scanner", () => {
     expect(result.notices.find(n=>n.external_id.endsWith("/01"))?.official_formal_evidence).toMatchObject({wadium:"yes",wadiumAmount:12000,security:"no"});
     expect(result.notices.find(n=>n.external_id.endsWith("/02"))?.official_formal_evidence).toBeUndefined();
   });
+  it("discards conflicting formal snapshots for duplicate exact original notice identities",async()=>{
+    const yes="<p>6.4.) Zamawiający wymaga wadium: Tak</p>",no="<p>6.4.) Zamawiający wymaga wadium: Nie</p>";
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({htmlBody:yes}),bzpRow({htmlBody:no})]:[])))});
+    expect(result.notices).toHaveLength(1);expect(result.notices[0].official_formal_evidence).toBeUndefined();
+  });
   it("prioritizes actual local scope over foreign unresolved titles and never uses buyer location as evidence",async()=>{
     const testRows=[
       bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Modernizacja obiektów sportowych przy SP 6 w Pruszkowie",organizationProvince:"PL14"}),

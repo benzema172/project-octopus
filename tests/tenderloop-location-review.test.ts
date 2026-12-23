@@ -10,6 +10,23 @@ describe("durable worksite review",()=>{
   expect(reviewPatch({location_review_status:"provider_error"},now,5)).toMatchObject({location_review_status:"missing",location_review_next_at:null});
   expect(reviewPatch({location_review_status:"ambiguous"},now,1)).toMatchObject({location_review_next_at:null});
  });
+ it("waiting for budget does not spend the attempt counter or exhaust a pending address",()=>{
+  expect(reviewPatch({location_review_status:"pending",location_lookup_deferred:true},now,12)).toMatchObject({location_review_attempts:12,location_review_status:"pending",location_review_next_at:"2026-12-23T01:00:00.000Z"});
+  expect(reviewPatch({location_review_status:"provider_error",locality_attempted:true,location_lookup_deferred:false},now,5)).toMatchObject({location_review_attempts:6,location_review_status:"missing",location_review_reason:expect.stringContaining("Limit faktycznych prób")});
+  const address={city:"Poznań",street:"Zamenhofa",number:"142",simcs:["0969400"],source:"opis przedmiotu zamówienia" as const};
+  expect(reviewPatch({location_review_status:"located",latitude:52.4,longitude:16.9,location_accuracy_km:10,address_query:address,location_lookup_deferred:true},now,7)).toMatchObject({location_review_status:"located",location_review_attempts:7,location_review_next_at:"2026-12-23T01:00:00.000Z"});
+ });
+ it("keeps an existing approximate position in the actual retry queue when no lookup budget remains",async()=>{
+  const address={city:"Poznań",street:"Zamenhofa",number:"142",simcs:["0969400"],source:"opis przedmiotu zamówienia" as const};
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","in","or","order","limit","select"])read[k]=vi.fn(()=>read);
+  read.returns=vi.fn(async()=>({data:[{id:"case",source:"bzp",external_id:"test",title:"Przebudowa szkoły w Poznaniu",work_location:"Poznań",location_review_source:"tytuł ogłoszenia + GUGiK PRNG",location_review_address:address,latitude:52.4,longitude:16.9,location_accuracy_km:10,updated_at:now.toISOString(),location_review_attempts:7}],error:null}));
+  const write:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","update","select"])write[k]=vi.fn(()=>write);write.maybeSingle=vi.fn(async()=>({data:{id:"case"},error:null}));
+  const net=vi.fn(),db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(write)};
+  const result=await reviewPendingLocations({db:db as unknown as Parameters<typeof reviewPendingLocations>[0]["db"],workspaceId:"tenant",settings:{...defaults,radius_km:60},now,notices:[],geocodeFetch:net as unknown as typeof fetch,maxLookups:0,maxAddressLookups:0});
+  expect(net).not.toHaveBeenCalled();expect(result).toMatchObject({checked:1,budgetDeferred:1,located:0});
+  expect(write.update).toHaveBeenCalledWith(expect.objectContaining({location_review_attempts:7,location_review_status:"located",latitude:52.4,longitude:16.9,location_accuracy_km:10,location_review_next_at:"2026-12-23T01:00:00.000Z"}));
+  expect(db.from).toHaveBeenCalledTimes(2);
+ });
  it("scopes tenant queue, never replays BZP/TED, retains manual correction and CAS",async()=>{
   const read:Record<string,ReturnType<typeof vi.fn>>={};
   for(const name of ["eq","is","in","or","order","limit","select"])read[name]=vi.fn(()=>read);
