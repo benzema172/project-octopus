@@ -1,10 +1,11 @@
 import {classifyTenderIndustries, INDUSTRY_CATALOG} from "./industries";
 import {readNoticeFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
+import {readNoticePlanReference,readNoticePlanHints,type NoticePlanReference} from "./notice-plan-references";
 
 export type DailyHighlight = {
   id:string; kind:"new"|"change"; title:string; source:string; sourceUrl:string;
   location:"inside"|"borderline"|"mixed"|"unknown"|null; workLocation:string|null;
-  deadline:string|null; previousDeadline?:string|null; changeSourceUrl?:string|null; industries:string[]; formal?:NoticeFormalEvidence;
+  deadline:string|null; previousDeadline?:string|null; changeSourceUrl?:string|null; industries:string[]; formal?:NoticeFormalEvidence;plan?:NoticePlanReference;
 };
 export const HIGHLIGHT_LIMIT=12;
 const record=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
@@ -21,7 +22,7 @@ export function rankDailyHighlights(items:readonly DailyHighlight[]){
     const previous=byId.get(item.id);
     // Keep an admitted case's original location and industry, but apply its latest
     // recorded deadline and link to the modification. No title-based merging.
-    if(previous?.kind==="new"&&item.kind==="change")byId.set(item.id,{...previous,deadline:item.deadline,previousDeadline:previous.previousDeadline??item.previousDeadline,changeSourceUrl:item.sourceUrl,formal:undefined});
+    if(previous?.kind==="new"&&item.kind==="change")byId.set(item.id,{...previous,deadline:item.deadline,previousDeadline:previous.previousDeadline??item.previousDeadline,changeSourceUrl:item.sourceUrl,formal:undefined,plan:undefined});
     else if(previous?.kind==="change"&&item.kind==="change")byId.set(item.id,{...item,previousDeadline:previous.previousDeadline});
     else byId.set(item.id,item);
   }
@@ -38,7 +39,7 @@ export function scanBrief(run:ScanBriefRun){
     const v=record(raw),id=str(v.id,100),title=str(v.title),source=str(v.source,32),sourceUrl=https(v.sourceUrl);
     const location=v.location===null?null:typeof v.location==="string"&&Object.hasOwn(locOrder,v.location)?v.location as DailyHighlight["location"]:null;
     if(!id||!title||!source||!sourceUrl||!(v.kind==="new"||v.kind==="change"))return [];
-    return [{id,title,source,sourceUrl,kind:v.kind,location,workLocation:str(v.workLocation,250),deadline:date(v.deadline),previousDeadline:date(v.previousDeadline),changeSourceUrl:https(v.changeSourceUrl),...(readNoticeFormalEvidence(v.formal)&&{formal:readNoticeFormalEvidence(v.formal)!}),industries:Array.isArray(v.industries)?v.industries.slice(0,8).flatMap(i=>str(i,120)??[]):[]}];
+    return [{id,title,source,sourceUrl,kind:v.kind,location,workLocation:str(v.workLocation,250),deadline:date(v.deadline),previousDeadline:date(v.previousDeadline),changeSourceUrl:https(v.changeSourceUrl),...(readNoticeFormalEvidence(v.formal)&&{formal:readNoticeFormalEvidence(v.formal)!}),...(readNoticePlanReference(v.plan)&&{plan:readNoticePlanReference(v.plan)!}),industries:Array.isArray(v.industries)?v.industries.slice(0,8).flatMap(i=>str(i,120)??[]):[]}];
   }):[];
   const sources=Array.isArray(summary.sources)?summary.sources.slice(0,8).flatMap(raw=>{
     const v=record(raw),source=str(v.source,32);return source?[{source,status:str(v.status,24)??"unknown",count:count(v.count),message:str(v.message,500)}]:[];
@@ -53,7 +54,7 @@ export function scanBrief(run:ScanBriefRun){
     inside:count(summary.confirmedInside),borderline:count(summary.borderline),unknown:count(summary.unknown),mixed:count(summary.multiMixed),
     geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),budgetDeferred:count(review.budgetDeferred),failed:count(summary.failed),
     scope:{area:str(scope.area,100),radius:count(scope.radius),sources:Array.isArray(scope.sources)?scope.sources.filter((s):s is string=>s==="bzp"||s==="ted"):[]},
-    sources,plans,csv:{state:str(csv.state,30),status:str(csv.status,30),accepted:count(csv.accepted)},highlights:{total:count(high.total),items}};
+    sources,plans,noticePlans:readNoticePlanHints(summary.noticePlanHints),csv:{state:str(csv.state,30),status:str(csv.status,30),accepted:count(csv.accepted)},highlights:{total:count(high.total),items}};
 }
 export function latestDailyRun(runs:readonly ScanBriefRun[]){
   return [...runs].filter(r=>scanBrief(r).mode==="daily").sort((a,b)=>(Date.parse(b.created_at??b.started_at??b.finished_at??"")||0)-(Date.parse(a.created_at??a.started_at??a.finished_at??"")||0))[0]??null;
