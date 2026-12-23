@@ -2,18 +2,22 @@
 export type ChatDocument = {id:string;title:string;version?:number|string|null;source_url?:string|null;content_excerpt?:string|null};
 export type DocumentCitation={id:number;documentId:string;title:string;version:number|null;sourceUrl:string|null;quote:string;offset:number;score:number;pageLabel?:number};
 export const CHAT_DOCUMENT_LIMIT=75, CHAT_QUESTION_LIMIT=500;
-const MAX_DOCUMENT_CHARS=20_000, MAX_CITATIONS=8, MAX_QUOTE=400;
+export const CHAT_MAX_DOCUMENT_CHARS=20_000;
+const MAX_DOCUMENT_CHARS=CHAT_MAX_DOCUMENT_CHARS, MAX_CITATIONS=8, MAX_QUOTE=400;
 const stop=new Set("jaki jaka jakie jak czy co gdzie kiedy ile dla oraz tego tym nie jest są ma być może proszę podaj dokument dokumentacja przetarg zamówienia wymagania o w z na do i a lub".split(" "));
 const words=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l").match(/[\p{L}\p{N}]+/gu)??[];
 const ignored=new Set([...stop].flatMap(words));
 const terms=(s:string)=>[...new Set(words(s).filter(x=>x.length>=3&&!ignored.has(x)).map(x=>x.length>=6?x.slice(0,5):x))];
-function link(s:unknown){try{const u=new URL(String(s));return u.protocol==="https:"&&!u.username&&!u.password?u.href:null;}catch{return null;}}
-function version(d:ChatDocument){const n=typeof d.version==="string"&&/^\d+$/.test(d.version)?Number(d.version):d.version;return typeof n==="number"&&Number.isSafeInteger(n)&&n>=0?n:null;}
-export function searchDocumentExcerpts(question:string,docs:readonly ChatDocument[],limitReached=false){
-  const wanted=terms(question).slice(0,30), groups=new Map<string,ChatDocument[]>();
+export function chatDocumentLink(s:unknown){try{const u=new URL(String(s));return u.protocol==="https:"&&!u.username&&!u.password?u.href:null;}catch{return null;}}
+export function chatDocumentVersion(d:ChatDocument){const n=typeof d.version==="string"&&/^\d+$/.test(d.version)?Number(d.version):d.version;return typeof n==="number"&&Number.isSafeInteger(n)&&n>=0?n:null;}
+export function currentChatDocuments(docs:readonly ChatDocument[]){
+  const groups=new Map<string,ChatDocument[]>();
   for(const d of docs.slice(0,CHAT_DOCUMENT_LIMIT)){if(!d.id||!d.title)continue;const key=d.title.trim();const list=groups.get(key)??[];list.push(d);groups.set(key,list);}
   // Highest recorded version of identical title, keeping ties/unknown versions as visible evidence.
-  const current=[...groups.values()].flatMap(list=>{const numbers=list.map(version).filter((n):n is number=>n!==null);const max=numbers.length?Math.max(...numbers):null;return list.filter(d=>version(d)===null||version(d)===max);});
+  return [...groups.values()].flatMap(list=>{const numbers=list.map(chatDocumentVersion).filter((n):n is number=>n!==null);const max=numbers.length?Math.max(...numbers):null;return list.filter(d=>chatDocumentVersion(d)===null||chatDocumentVersion(d)===max);});
+}
+export function searchDocumentExcerpts(question:string,docs:readonly ChatDocument[],limitReached=false){
+  const wanted=terms(question).slice(0,30),current=currentChatDocuments(docs);
   const findings:Omit<DocumentCitation,"id">[]=[];
   let readable=0,truncated=0;
   for(const d of current){const raw=d.content_excerpt;if(typeof raw!=="string"||!raw.trim())continue;readable++;if(raw.length>MAX_DOCUMENT_CHARS)truncated++;
@@ -35,7 +39,7 @@ export function searchDocumentExcerpts(question:string,docs:readonly ChatDocumen
         const chunk=line.slice(p,end),quote=chunk.trim(),offset=(match.index??0)+p+chunk.indexOf(quote);
         p=end;while(p<line.length&&/\s/u.test(line[p]))p++;
         if(quote.length<5)continue;const hay=terms(quote);const hits=wanted.filter(t=>hay.includes(t)).length;
-        if(!hits)continue;findings.push({documentId:d.id,title:d.title,version:version(d),sourceUrl:link(d.source_url),quote,offset,score:hits,...(pageLabel!==undefined?{pageLabel}:{})});
+        if(!hits)continue;findings.push({documentId:d.id,title:d.title,version:chatDocumentVersion(d),sourceUrl:chatDocumentLink(d.source_url),quote,offset,score:hits,...(pageLabel!==undefined?{pageLabel}:{})});
       }
     }
   }

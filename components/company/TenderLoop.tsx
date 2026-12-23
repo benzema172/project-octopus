@@ -37,6 +37,7 @@ import TenderPackageIntake from "./TenderPackageIntake";
 import TenderScanOcr from "./TenderScanOcr";
 import TenderLocalOcr from "./TenderLocalOcr";
 import TenderDocumentChat from "./TenderDocumentChat";
+import TenderLocalDocumentSearch from "./TenderLocalDocumentSearch";
 import TenderCompare from "./TenderCompare";
 import TenderBuyerHistory from "./TenderBuyerHistory";
 import TenderAgendaExport from "./TenderAgendaExport";
@@ -235,14 +236,14 @@ function DocumentRevisions({ workspaceId, detail, canWrite, busy, mutate }: { wo
     <h2>Dokumenty i wersje</h2>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
     {canWrite&&detail.tender.source==="bzp"&&<TenderOfficialNotice key={"official:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano oficjalny wyciąg ogłoszenia BZP.")}/>}
-    {canWrite&&<TenderFileIntake key={detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
-    {canWrite&&<TenderPackageIntake key={detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
+    {canWrite&&<TenderFileIntake key={"file:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
+    {canWrite&&<TenderPackageIntake key={"package:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
     {canWrite&&<TenderLocalOcr key={"localocr:"+detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR lokalny.")}/>}
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
-    <TenderDocumentDiff key={detail.tender.id} documents={detail.documents}/>
+    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
     <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
-    {detail.documents.map((doc) => <article key={doc.id} className={`${styles.listItem} ${styles.stack}`}>
+    {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
       <p className={styles.muted}>{doc.version != null ? `Wersja ${doc.version} · ` : ""}{displayDate(doc.created_at)}</p>
       {doc.content_excerpt && <p className={styles.body}>{doc.content_excerpt}</p>}
@@ -568,6 +569,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
     </section>
+    <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     <DocumentRevisions workspaceId={workspaceId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
     </>}
