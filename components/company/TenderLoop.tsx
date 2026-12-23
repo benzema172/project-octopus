@@ -10,6 +10,7 @@ import TenderRadiusMap from "./TenderRadiusMap";
 import TenderRotationSettings from "./TenderRotationSettings";
 import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
+import TenderFreeAi from "./TenderFreeAi";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderPlanRadar from "./TenderPlanRadar";
@@ -897,6 +898,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
           <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          {canSettings&&<TenderFreeAi key={`free-ai-${workspaceId}`} workspaceId={workspaceId}/>}
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
