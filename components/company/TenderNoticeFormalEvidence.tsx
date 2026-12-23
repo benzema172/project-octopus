@@ -1,5 +1,6 @@
 "use client";
 import {type NoticeFormalEvidence,type NoticeFlag,readNoticeFormalEvidence} from "@/lib/tenders/notice-formal";
+import {readNoticePlanReference,officialNoticePlanUrl,officialNoticeUrl} from "@/lib/tenders/notice-plan-references";
 import styles from "./TenderLoop.module.css";
 
 const flag=(value:NoticeFlag)=>({yes:"Tak",no:"Nie",unknown:"Nie ustalono"}[value]);
@@ -30,5 +31,14 @@ export default function TenderNoticeFormalEvidence({events,changed}:{events:read
  return <section className={styles.dailyBrief} aria-label="Odczyt pierwotnego ogłoszenia BZP"><header><div><h3>Odczyt warunków z ogłoszenia BZP</h3><p className={styles.muted}>{row.id} · sam odczyt, nie decyzja o spełnianiu wymagań.</p></div><a className={styles.button} href={row.source} target="_blank" rel="noreferrer">Otwórz źródło ↗</a></header>
    {changed?<p className={styles.notice}>Zarejestrowano późniejsze zmiany lub wyjaśnienia. Poniższe dane z pierwotnego ogłoszenia mogą być nieaktualne; zweryfikuj aktualną dokumentację.</p>:<p className={styles.muted}>Dane z pierwotnego ogłoszenia. Nie zastępują pełnej SWZ i aktualnych wyjaśnień. Brak wzmianki nie oznacza braku warunku.</p>}
    <NoticeFormalFacts evidence={row.evidence}/><NoticeFormalExcerpts evidence={row.evidence}/>
+ </section>;
+}
+
+export function TenderNoticePlanEvidence({events,changed}:{events:readonly NoticeEvent[];changed:boolean}){
+ const row=events.find(e=>e.kind==="source_added"&&obj(e.detail).original_plan_reference),d=obj(row?.detail);
+ const plan=readNoticePlanReference(d.original_plan_reference),source=officialNoticeUrl(d.source_url,d.notice_external_id);
+ if(!plan||!source)return null;
+ return <section className={styles.dailyBrief} aria-label="Plan w pierwotnym ogłoszeniu BZP"><header><div><h3>Plan wskazany w pierwotnym ogłoszeniu</h3><p className={styles.muted}>{plan.ref}{plan.positions.length?" · poz. "+plan.positions.join(", "):""}</p></div><div className={styles.dailyActions}><a className={styles.button} href={officialNoticePlanUrl(plan.ref)??"#"} target="_blank" rel="noreferrer">Otwórz wersję planu ↗</a><a className={styles.button} href={source} target="_blank" rel="noreferrer">Dowód w ogłoszeniu ↗</a></div></header>
+ <p className={changed?styles.notice:styles.muted}>{changed?"Zarejestrowano późniejsze zmiany. Sprawdź aktualne dokumenty. ":""}To numer podany w polu 2.9 BZP, nie potwierdzenie najnowszej wersji ani budżetu. {plan.positionsIncomplete?"Sprawdź pełną listę pozycji w ogłoszeniu.":""}</p>
  </section>;
 }

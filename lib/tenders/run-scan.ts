@@ -6,6 +6,7 @@ import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } fr
 import { matchesTenderIndustry } from "./industries";
 import { industryHints,rankDailyHighlights,type DailyHighlight } from "./daily-brief";
 import {readNoticeFormalEvidence} from "./notice-formal";
+import {readNoticePlanReference,readNoticePlanHint,collectNoticePlanHints,type NoticePlanHint} from "./notice-plan-references";
 import { parseWorksiteSet,worksiteRanges,worksiteSetImproves } from "./worksite-set";
 import { enrichLocalities,validAddressQuery } from "./geocode";
 import { addressKey } from "./worksite-address";
@@ -73,6 +74,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   const highlights:DailyHighlight[]=[];
+  const noticePlanHints:NoticePlanHint[]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
   const deferredSummary={queued:null as number|null,admitted:0,replayed:0,overflow:0,exhausted:0,notEligible:0,failed:0};
@@ -242,6 +244,12 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const pointLocal=siteSet.worksite_point_ranges.some(p=>p.range==="inside"||p.range==="borderline");
         const locationState=hasMulti?siteRange==="all_inside"?"inside":siteRange==="all_outside"?"outside":siteRange==="borderline"?"borderline":"unknown":tenderScanDistance(range,settings.radius_km,accuracy);
         const acceptedDistance=locationState==="inside"?range:null;
+        const plan=n.source==="bzp"&&/^\d{4}\/BZP \d{8}\/01$/.test(ext)?readNoticePlanReference(n.official_plan_reference):null;
+        const planLocation=siteRange==="mixed"?"mixed":locationState;
+        if(plan&&(planLocation==="inside"||planLocation==="borderline"||planLocation==="mixed")){
+          const hint=readNoticePlanHint({...plan,noticeNumber:ext,noticeUrl:sourceUrl,title:n.title.trim().slice(0,350),publisher:n.buyer?.trim().slice(0,250),location:planLocation,publishedAt:asDate(n.published_at),workLocation:n.work_location?.trim().slice(0,250)||null});
+          if(hint)noticePlanHints.push(hint);
+        }
         const old=existingGeo.get(`${source}:${ext}`);
         if(old){
           finishDeferred(n);
@@ -311,11 +319,11 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
+          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(plan&&{original_plan_reference:plan,notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(extended&&{deadline_evidence_revision:extended.revision})})});
         if(extended)insertedDeadlineEvidence.set(insert.data.id,extended);
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
-        highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv),...(formal&&{formal})});
+        highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv),...(formal&&{formal}),...(plan&&{plan})});
         created++;finishDeferred(n,true); if(hasMulti){if(siteSet.worksite_set?.completeness==="complete")multiComplete++;else multiPartial++;if(siteRange==="mixed")multiMixed++;} if(locationState==="unknown"&&siteRange!=="mixed")unknown++; if(locationState==="borderline")borderline++; if(locationState==="inside")confirmedInside++;
       }catch{ failed++; }
     }
@@ -339,7 +347,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
  const openNexusDaily=dailyCsv?await dailyCsv:undefined;
   if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
   const planDiscovery=await planDiscoveryPromise;
-  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
