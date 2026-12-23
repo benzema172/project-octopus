@@ -1,0 +1,42 @@
+"use client";
+import {useState} from "react";
+import {FREE_AI_PROVIDER_NOTES,type FreeAiTask,type FreeModel} from "@/lib/tenders/free-ai";
+import styles from "./TenderLoop.module.css";
+
+type Reply={answer:string;requestedModel:string;returnedModel:string;costUsd:number;truncated?:boolean};
+const options:Record<FreeAiTask,string>={search:"Rozszerz frazy do wyszukiwania",scope:"Rozpoznaj zakres i branże",formal:"Wyciągnij warunki formalne",summary:"Streść fragment i ryzyka",questions:"Zaproponuj pytania do zamawiającego",costs:"Wychwyć możliwe brakujące koszty",change:"Porównaj dwa fragmenty po zmianie"};
+export default function TenderFreeAi({workspaceId}:{workspaceId:string}){
+  const [inventory,setInventory]=useState<{enabled:boolean;models:FreeModel[];checkedAt?:string}|null>(null);
+  const [model,setModel]=useState(""),[task,setTask]=useState<FreeAiTask>("search"),[text,setText]=useState(""),[publicOnly,setPublicOnly]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[result,setResult]=useState<Reply|null>(null);
+  const url="/api/company/tenders/free-ai?workspaceId="+encodeURIComponent(workspaceId);
+  async function load(){
+    setBusy(true);setError("");setInventory(null);setResult(null);setModel("");
+    try{const res=await fetch(url+"&catalog=1",{cache:"no-store"});const data=await res.json();if(!res.ok)throw new Error(data.error||"Brak katalogu");setInventory(data);setModel(data.models[0]?.id??"");}
+    catch(e){setError(e instanceof Error?e.message:"Brak katalogu");}
+    finally{setBusy(false);}
+  }
+  async function send(){
+    setBusy(true);setError("");setResult(null);
+    try{const res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,task,fragment:text,publicOnly})});const data=await res.json();if(!res.ok)throw new Error(data.error||"Brak wyniku");setResult(data);}
+    catch(e){setError(e instanceof Error?e.message:"Brak wyniku");}
+    finally{setBusy(false);setPublicOnly(false);}
+  }
+  return <details className={styles.panel}><summary>AI 3.0 · Laboratorium darmowych modeli</summary><div className={styles.stack}>
+    <p className={styles.muted}>Tryb ręczny, wyłącznie publiczne dane. Bez automatycznego wysyłania dokumentów firmy, kosztorysów, ofert, danych klientów czy danych osobowych. Zewnętrzni dostawcy mogą przechowywać dane. Wyniki AI to podpowiedzi, nie oficjalne ustalenia.</p>
+    <ul>{FREE_AI_PROVIDER_NOTES.map(p=><li key={p.name}><b>{p.name}</b> · {p.text} <a href={p.url} target="_blank" rel="noreferrer">Zasady dostawcy</a></li>)}</ul>
+    <button type="button" className={styles.button} disabled={busy} onClick={()=>void load()}>{busy?"Operacja w toku…":"Sprawdź aktualny katalog darmowych modeli"}</button>
+    {inventory&&!inventory.enabled&&<p role="status">Wyłączone na serwerze. Wymaga dedykowanego klucza OpenRouter oraz ustawienia TENDERLOOP_FREE_AI_ENABLED=true. Nie ma połączenia z modelem i nie ma automatycznego fallbacku.</p>}
+    {inventory&&<>
+      <p role="status">{inventory.models.length} aktualnych modeli i routerów z ceną katalogową 0 USD. Dostępność i limity zmieniają się. Przed każdym zapytaniem serwer sprawdza cennik ponownie. {inventory.checkedAt&&`Sprawdzono: ${new Date(inventory.checkedAt).toLocaleString("pl-PL")}.`}</p>
+      <label>Model<select value={model} disabled={busy} onChange={e=>{setModel(e.target.value);setResult(null);}}>{inventory.models.map(m=><option key={m.id} value={m.id}>{m.id==="openrouter/free"?"Automatyczny dobór bezpłatnego modelu":m.name} · {(m.context/1000).toFixed(0)}k kontekstu{m.vision?" · obsługa obrazu (tu tylko tekst)":""}{m.openWeight?" · otwarte wagi":""}</option>)}</select></label>
+      {inventory.enabled&&<>
+      <label>Zadanie<select value={task} disabled={busy} onChange={e=>{setTask(e.target.value as FreeAiTask);setResult(null);}}>{Object.entries(options).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+      <label>Fragment publicznego ogłoszenia lub ogólne hasła (15–5000 znaków)<textarea value={text} disabled={busy} maxLength={5000} rows={6} onChange={e=>{setText(e.target.value);setPublicOnly(false);setResult(null);}}/></label><small>{text.length}/5000</small>
+      <label><input type="checkbox" checked={publicOnly} disabled={busy} onChange={e=>setPublicOnly(e.target.checked)}/> Potwierdzam, że tekst jest publiczny, bez danych osobowych i prywatnych danych firmy; zgadzam się na wysłanie tego tekstu do wybranego modelu.</label>
+      <button type="button" className={styles.primary} disabled={busy||!model||text.trim().length<15||!publicOnly} onClick={()=>void send()}>Uruchom jedno zapytanie (0 USD)</button>
+      </>}
+    </>}
+    {error&&<p className={styles.alert} role="alert">{error}</p>}
+    {result&&<section aria-label="Wynik darmowej analizy"><b>Podpowiedź AI · {result.returnedModel} · {result.costUsd} USD według odpowiedzi dostawcy</b><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result.answer}</p><small>Sprawdź dane w oryginalnym ogłoszeniu. Wynik nie zapisuje się do wyceny ani nie modyfikuje listy przetargów.{result.truncated?" Uwaga: wynik skrócony przez limit odpowiedzi.":""}</small></section>}
+  </div></details>;
+}
