@@ -2,6 +2,7 @@
 import {useEffect,useId,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent,type PointerEvent} from "react";
 import {MAP_HEIGHT,MAP_WIDTH,MIN_MAP_ZOOM,MAX_MAP_ZOOM,radiusMap,fitRadiusView,fitMapLocations,mapProjection,panMapView,zoomMapView,type MapView,type MapPixel} from "@/lib/tenders/radius-map";
 import styles from "./TenderRadiusMap.module.css";
+import {Compass,LocateFixed,Maximize2,Minus,Plus,Layers,MousePointer2} from "lucide-react";
 import shared from "./TenderLoop.module.css";
 import TenderOfflineBasemap from "./TenderOfflineBasemap";
 import {localMapIncludes} from "@/lib/tenders/basemap";
@@ -10,7 +11,7 @@ import {mapDeadline,valueInfo,VALUE_TIER_LEGEND,type TenderMapInfo} from "./tend
 export type MapTender=TenderCoordinates & TenderMapInfo & {id:string;title:string;status:Phase;work_location?:string|null};
 type MapPinEntry={tender:MapTender;site:TenderMapSite;range:ReturnType<typeof pointLocation>};
 type PinGroup={x:number;y:number;items:MapPinEntry[]};
-type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string};
+type Props={lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string;radiusProfile?:{saved:number;canSave:boolean;saving:boolean;onSave:()=>void;onReset:()=>void}};
 type ViewOverride={key:string;view:MapView};
 const stablePercent=(v:number)=>`${Number(v.toFixed(4))}%`;
 const stablePx=(v:number)=>Number(v.toFixed(3));
@@ -22,7 +23,7 @@ function PinInfo({entry}:{entry:MapPinEntry}){
     {(site.registry||site.source)&&<small>Źródło: {[site.registry,site.source].filter(Boolean).join(" · ").slice(0,160)}</small>}{site.location_accuracy_km!=null&&<small>Dokładność: ±{site.location_accuracy_km} km</small>}</div>
     <small>Termin: {deadline.date} · <b data-deadline={deadline.state}>{deadline.label}</b></small>{value.amount&&<small>Wartość: {value.amount}</small>}</div>;
 }
-export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel}:Props){
+export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel,radiusProfile}:Props){
   const tooltipId=useId();
   const key=`${lat}:${lon}:${radius}`;
   const valid=[lat,lon,radius].every(Number.isFinite)&&Math.abs(lat)<=80&&Math.abs(lon)<=180&&radius>=1&&radius<=150;
@@ -81,7 +82,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   const pointerStart=(event:PointerEvent<HTMLDivElement>)=>{
     if(event.pointerType==="mouse"&&event.button!==0)return;
     if(event.pointerType==="touch"&&!scrollZoom)return;
-    if((event.target as Element).closest("button,a"))return;
+    if((event.target as Element).closest("button,a,input,label,select"))return;
     if(pointers.current.size>=2)return;
     event.currentTarget.focus({preventScroll:true});
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -139,21 +140,26 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   const compactTooltip=viewportWidth<480;
   const fitPins=()=>{const points=allSites.map(({site})=>({lat:site.latitude,lon:site.longitude}));setOverride({key,view:fitMapLocations(lat,lon,radius,points)});setHoverPin(null);};
   return <section className={styles.card} aria-label="Mapa promienia wyszukiwania">
-    <div className={styles.header}><div><small>{tenders?"MAPA POSTĘPOWAŃ":"OBSZAR WYSZUKIWANIA"}</small><strong>{area||"Wybrany środek"}</strong></div><b className={styles.radiusPill}>{radius} km</b></div>
+    <div className={styles.header}><div><small>{tenders?"MAPA POSTĘPOWAŃ":"OBSZAR WYSZUKIWANIA"}</small><strong>{area||"Wybrany środek"}</strong></div>{!onRadiusChange&&<b className={styles.radiusPill}>{radius} km</b>}</div>
     {scopeLabel&&<p className={styles.scope}><b>Widok:</b> {scopeLabel}</p>}
-    {onRadiusChange&&<div className={styles.slider}><label><span>Promień wyszukiwania</span><strong>{radius} km</strong><input type="range" min={1} max={150} step={1} value={radius} onChange={event=>{setOverride(null);onRadiusChange(Number(event.currentTarget.value));}} aria-label="Promień wyszukiwania w kilometrach" aria-valuetext={`${radius} kilometrów`}/></label><div><span>1 km</span><span>50</span><span>100</span><span>150 km</span></div></div>}
     {updating&&<p className={styles.offlineNote} role="status">Aktualizuję punkty dla wybranego obszaru. Dotychczasowe pinezki mogą dotyczyć poprzednich filtrów.</p>}
     {dataset?.truncated&&<p className={styles.offlineNote}>Mapa pokazuje {tenders?.length??0} z {dataset.mappable} postępowań z punktami. Zawęź filtry, aby zobaczyć pozostałe.</p>}
+    <div className={styles.mapFrame} data-radius-editable={!!onRadiusChange}>
     <div className={styles.controls}>
       <div className={styles.controlGroup} aria-label="Powiększenie i dopasowanie">
-        <div className={styles.zoomGroup}><button type="button" aria-label="Powiększ mapę" disabled={view.zoom>=MAX_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom+1))}>+</button><button type="button" aria-label="Pomniejsz mapę" disabled={view.zoom<=MIN_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom-1))}>−</button></div>
-        <button type="button" title="Wyśrodkuj mapę w promieniu profilu" onClick={reset}>◎ Promień</button>{tenders&&<button type="button" aria-label="⌖ Wszystkie punkty" title="Dopasuj wszystkie dostępne punkty i promień" onClick={fitPins}><span className={styles.fitLong}>⌖ Wszystkie punkty</span><span className={styles.fitShort} aria-hidden="true">⌖ Wszystkie</span></button>}
+        <div className={styles.zoomGroup}><button type="button" aria-label="Powiększ mapę" disabled={view.zoom>=MAX_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom+1))}><Plus size={19} aria-hidden="true"/></button><button type="button" aria-label="Pomniejsz mapę" disabled={view.zoom<=MIN_MAP_ZOOM} onClick={()=>changeView(previous=>zoomMapView(previous,previous.zoom-1))}><Minus size={19} aria-hidden="true"/></button></div>
+        <button type="button" title="Wyśrodkuj mapę w promieniu profilu" onClick={reset}><LocateFixed size={16} aria-hidden="true"/> Promień</button>{tenders&&<button type="button" aria-label="⌖ Wszystkie punkty" title="Dopasuj wszystkie dostępne punkty i promień" onClick={fitPins}><Maximize2 size={15} aria-hidden="true"/><span className={styles.fitLong}>Wszystkie punkty</span><span className={styles.fitShort} aria-hidden="true">Wszystkie</span></button>}
       </div>
       <div className={styles.controlGroup} aria-label="Podkład i gesty">
-        {showTiles&&<div className={styles.basemapControl} aria-label="Wybór podkładu mapy"><button type="button" aria-pressed={useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("osm");}}>OSM</button><button type="button" aria-pressed={!useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("offline");}}>Offline</button></div>}
-        <button type="button" className={styles.gestureToggle} aria-pressed={scrollZoom} title={scrollZoom?"Wyłącz przechwytywanie kółka i gestów dotykowych":"Włącz powiększanie kółkiem oraz przesuwanie i powiększanie palcami"} onClick={()=>{setScrollZoom(value=>!value);setHoverPin(null);}}>Kółko i gesty: {scrollZoom?"mapa":"strona"}</button>
+        {showTiles&&<div className={styles.basemapControl} aria-label="Wybór podkładu mapy"><Layers size={15} aria-hidden="true"/><button type="button" aria-pressed={useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("osm");}}>OSM</button><button type="button" aria-pressed={!useOnlineTiles} onClick={()=>{setUnavailable(false);setTilePreference("offline");}}>Offline</button></div>}
+        <button type="button" className={styles.gestureToggle} aria-pressed={scrollZoom} title={scrollZoom?"Wyłącz przechwytywanie kółka i gestów dotykowych":"Włącz powiększanie kółkiem oraz przesuwanie i powiększanie palcami"} onClick={()=>{setScrollZoom(value=>!value);setHoverPin(null);}}><MousePointer2 size={15} aria-hidden="true"/><span>Kółko i gesty: {scrollZoom?"mapa":"strona"}</span></button>
       </div>
     </div>
+    {onRadiusChange&&<div className={styles.mapDock} aria-label="Regulacja obszaru mapy">
+      <div className={styles.dockTop}><span className={styles.dockTitle}><Compass size={18} aria-hidden="true"/><span>Promień wyszukiwania<small>W linii prostej od środka</small></span></span><output className={styles.dockValue}>{radius} <small>km</small></output></div>
+      <div className={styles.dockSlider}><button type="button" className={styles.radiusStep} aria-label="Zmniejsz promień o 5 km" disabled={radius<=1} onClick={()=>{setOverride(null);onRadiusChange(Math.max(1,radius-5));}}><Minus size={18} aria-hidden="true"/></button><div className={styles.rangeBody}><input type="range" min={1} max={150} step={1} value={radius} onChange={event=>{setOverride(null);onRadiusChange(Number(event.currentTarget.value));}} aria-label="Promień wyszukiwania w kilometrach" aria-valuetext={`${radius} kilometrów`} style={{"--range-progress":`${(radius-1)/149*100}%`} as CSSProperties}/><div className={styles.rangeMarks}><span>1</span><span>50</span><span>100</span><span>150 km</span></div></div><button type="button" className={styles.radiusStep} aria-label="Zwiększ promień o 5 km" disabled={radius>=150} onClick={()=>{setOverride(null);onRadiusChange(Math.min(150,radius+5));}}><Plus size={18} aria-hidden="true"/></button></div>
+      {radiusProfile&&<div className={styles.dockFooter}><span className={styles.radiusStatus} data-preview={radius!==radiusProfile.saved}><i/>{radius!==radiusProfile.saved?`Podgląd · zapisano ${radiusProfile.saved} km`:"Zapisany zakres skanera"}</span>{radius!==radiusProfile.saved&&<div className={styles.dockActions}>{radiusProfile.canSave&&<button type="button" className={shared.primary} disabled={radiusProfile.saving} onClick={radiusProfile.onSave}>Zapisz promień skanera</button>}<button type="button" className={shared.button} disabled={radiusProfile.saving} onClick={radiusProfile.onReset}>Przywróć zapisany</button></div>}</div>}
+    </div>}
     <div ref={viewportRef} tabIndex={0} role="region" aria-label="Interaktywna mapa. Przeciągnij, użyj strzałek, plus, minus lub Home. Ctrl i kółko myszy powiększa mapę." className={styles.viewport} data-dragging={dragging} data-gesture-mode={scrollZoom?"map":"page"}
       onPointerDown={pointerStart} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} onKeyDown={keyboard}>
       <TenderOfflineBasemap view={view}/>
@@ -179,6 +185,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
       </div>}
       {!useOnlineTiles&&<span className={styles.mapStatus}>{unavailable?"Mapa offline · podkład OSM niedostępny":"Mapa offline · dane ogólne"}{!localMapIncludes(view.lat,view.lon)?" · ograniczony zakres":""}</span>}
       <span className={styles.mapAttribution}>{useOnlineTiles?<>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</>:<><a href="https://www.geoportal.gov.pl/pl/dane/panstwowy-rejestr-granic-prg/" target="_blank" rel="noopener noreferrer">GUGiK PRG 2026</a> · <a href="https://www.geoportal.gov.pl/pl/dane/baza-danych-obiektow-ogolnogeograficznych-bdoo/" target="_blank" rel="noopener noreferrer">BDOO 2026</a></>}</span>
+    </div>
     </div>
     {tooltipGroup&&compactTooltip&&<div id={tooltipId} role="tooltip" className={styles.mobileTooltip}><b>{tooltipGroup.items.length>1?`Klaster: ${tooltipGroup.items.length} miejsc · dotknij, by rozwinąć`:"Wybrane miejsce"}</b>{tooltipGroup.items.slice(0,1).map(entry=><PinInfo entry={entry} key={entry.site.key}/>)}</div>}
     {expanded&&<div ref={pinDetailsRef} className={styles.pinDetails} aria-label="Miejsca robót w wybranym punkcie"><div className={styles.detailHeading}><b>{expanded.items.length>1?`Miejsca: ${expanded.items.length} · postępowania: ${new Set(expanded.items.map(entry=>entry.tender.id)).size}`:"Wybrane miejsce"}</b><button type="button" onClick={()=>setOpenPin(null)}>Zamknij</button></div>{expanded.items.map(entry=><button type="button" className={styles.pinChoice} key={entry.site.key} aria-pressed={selected===entry.tender.id} onClick={()=>onSelect?.(entry.tender.id)}><PinInfo entry={entry}/></button>)}</div>}
