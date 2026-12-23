@@ -95,7 +95,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql", "20261222220000_tenderloop_multiple_worksites.sql", "20261223004000_tenderloop_planned_value.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql", "20261222220000_tenderloop_multiple_worksites.sql", "20261223004000_tenderloop_planned_value.sql", "20261223012000_tenderloop_multi_planned_value.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);
