@@ -27,7 +27,7 @@ export default function TenderChangeFeed({workspaceId,refreshToken,onSelect}:{wo
     {rows.map(r=><article key={r.id} className={styles.listItem}>
      <div className={styles.toolbar}><strong>{r.label}</strong><span className={styles.chip} data-phase={r.status}>{PHASES[r.status as keyof typeof PHASES]??r.status}</span></div>
      <p>{r.title}</p><p>{r.summary}</p>{(r.before||r.after)&&<p><b>Termin ofert:</b> {fmt(r.before)} → {fmt(r.after)}</p>}
-     <p className={styles.muted}>Zapisano: {fmt(r.recordedAt)} · publikacja źródła: {fmt(r.publishedAt)} · {r.sourceType==="scanner"?"skaner":r.sourceType==="recorded"?"zapis ręczny / dowód":"wewnętrzna edycja"}</p>
+     <p className={styles.muted}>Zapisano: {fmt(r.recordedAt)} · publikacja źródła: {fmt(r.publishedAt)} {r.firstSeenAt&&<> · pierwszy odnotowany odczyt: {fmt(r.firstSeenAt)}</>}{r.category==="market"&&<> · powiadomienie: {r.notificationAt?fmt(r.notificationAt):"nieodnotowane"}</>} · {r.sourceType==="scanner"?"skaner":r.sourceType==="recorded"?"zapis ręczny / dowód":"wewnętrzna edycja"}</p>
      <div className={styles.actions}><button type="button" className={styles.button} onClick={()=>onSelect(r.caseId)}>Otwórz kartę</button>{r.sourceUrl?<a className={styles.button} href={r.sourceUrl} target="_blank" rel="noopener noreferrer">Zapisany link źródłowy ↗</a>:<span className={styles.muted}>Brak potwierdzonego odnośnika</span>}{r.action!=="information"&&<span className={styles.chip}>{r.action==="resolved"?"Rozstrzygnięto":"Do sprawdzenia"}</span>}</div>
     </article>)}
    </>}

@@ -4,8 +4,10 @@ export type HypotheticalPrice = {
   vatRate: number; source: string; estimateRevision: number | null;
 };
 export type MarketOffer = { bidder: string; gross: number };
-export type MarketOpening = { sourceUrl: string; publishedAt: string; budgetGross: number | null; offers: MarketOffer[] };
-export type MarketAward = { sourceUrl: string; publishedAt: string; outcome: "selected" | "cancelled"; bidder?: string; gross?: number; note?: string };
+export type MarketObservationTimes={firstSeenAt?:string;notificationAt?:string|null;revision?:string};
+export type MarketPdfEvidence={reference:string;procedureUrl:string;sha256:string;reviewed:true};
+export type MarketOpening = MarketObservationTimes & { pdfEvidence?:MarketPdfEvidence; sourceUrl: string; publishedAt: string; budgetGross: number | null; offers: MarketOffer[] };
+export type MarketAward = MarketObservationTimes & { sourceUrl: string; publishedAt: string; outcome: "selected" | "cancelled"; bidder?: string; gross?: number; note?: string };
 const MAX_PLN = 100_000_000_000;
 export function money(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_PLN) return null;
