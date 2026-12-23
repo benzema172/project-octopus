@@ -1,4 +1,5 @@
 "use client";
+import TenderIntentAssistant from "./TenderIntentAssistant";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
@@ -19,6 +20,7 @@ import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
 import TenderSubcontractScope from "./TenderSubcontractScope";
+import TenderOfficialNotice from "./TenderOfficialNotice";
 import TenderFileIntake from "./TenderFileIntake";
 import TenderPackageIntake from "./TenderPackageIntake";
 import TenderScanOcr from "./TenderScanOcr";
@@ -218,6 +220,7 @@ function DocumentRevisions({ workspaceId, detail, canWrite, busy, mutate }: { wo
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
+    {canWrite&&detail.tender.source==="bzp"&&<TenderOfficialNotice key={"official:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano oficjalny wyciąg ogłoszenia BZP.")}/>}
     {canWrite&&<TenderFileIntake key={detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
     {canWrite&&<TenderPackageIntake key={detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
@@ -782,6 +785,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const sharedFilters=<div className={styles.filters}>
     <p className={styles.muted}>Frazy branżowe rozszerzamy słownikiem. Szukamy w danych ogłoszenia i maks. 40 najnowszych zapisanych wyciągach (20 tys. znaków każdy), nie w całej dokumentacji. Dopasowanie nie potwierdza zakresu robót.</p>
     <Field label="Szukaj w tytule, numerze, miejscu lub wyciągach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} onClick={()=>changePhrase("")} aria-label="Wyczyść wyszukiwanie">×</button>}</div></Field>
+    <TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/>
     <PhaseSelect value={filter} onChange={changePhase}/>
     <DeadlineSelect value={deadlineFilter} onChange={changeDeadline} counts={countsData?.deadlineCounts}/>
     <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}{countsData&&exactCount(key as LocationFilter)!=null?` (${exactCount(key as LocationFilter)})`:""}</option>)}</select></Field>
@@ -894,7 +898,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
-          <TenderPlanRadar workspaceId={workspaceId} key={`plan-radar-${workspaceId}`}/>
+          <TenderPlanRadar workspaceId={workspaceId} canWrite={canWrite} key={`plan-radar-${workspaceId}`}/>
           <TenderDeferredReview key={workspaceId} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderRotationSettings key={workspaceId} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
