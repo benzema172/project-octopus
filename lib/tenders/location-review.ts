@@ -8,21 +8,23 @@ import type {TenderFeedNotice} from "./scanner";
 import type {ScanSettings} from "./run-scan";
 
 type Db=ReturnType<typeof createServiceSupabaseClient>;
-type ReviewFields=Pick<TenderFeedNotice,"worksite_set"|"address_query"|"address_attempted"|"address_resolution"|"work_location"|"latitude"|"longitude"|"location_accuracy_km"|"location_registry"|"locality_query"|"location_review_status"|"location_review_reason"|"location_review_source"|"location_review_candidates">;
-export type LocationReviewSummary={checked:number;located:number;inside:number;borderline:number;outside:number;ambiguous:number;multi_site:number;area:number;missing:number;pending:number;provider_error:number;failed:number;geocoding?:Awaited<ReturnType<typeof enrichLocalities>>};
-export const EMPTY_LOCATION_REVIEW:LocationReviewSummary={checked:0,located:0,inside:0,borderline:0,outside:0,ambiguous:0,multi_site:0,area:0,missing:0,pending:0,provider_error:0,failed:0};
+type ReviewFields=Pick<TenderFeedNotice,"worksite_set"|"address_query"|"address_attempted"|"locality_attempted"|"location_lookup_deferred"|"address_resolution"|"work_location"|"latitude"|"longitude"|"location_accuracy_km"|"location_registry"|"locality_query"|"location_review_status"|"location_review_reason"|"location_review_source"|"location_review_candidates">;
+export type LocationReviewSummary={checked:number;located:number;inside:number;borderline:number;outside:number;ambiguous:number;multi_site:number;area:number;missing:number;pending:number;provider_error:number;failed:number;budgetDeferred:number;geocoding?:Awaited<ReturnType<typeof enrichLocalities>>};
+export const EMPTY_LOCATION_REVIEW:LocationReviewSummary={checked:0,located:0,inside:0,borderline:0,outside:0,ambiguous:0,multi_site:0,area:0,missing:0,pending:0,provider_error:0,failed:0,budgetDeferred:0};
+const isBudgetDeferred=(n:ReviewFields)=>n.location_lookup_deferred===true&&!n.address_attempted&&!n.locality_attempted;
 export function reviewPatch(n:ReviewFields,now:Date,priorAttempts=0){
   const coordinates=typeof n.latitude==="number"&&Number.isFinite(n.latitude)&&typeof n.longitude==="number"&&Number.isFinite(n.longitude)&&typeof n.location_accuracy_km==="number"&&Number.isFinite(n.location_accuracy_km)&&n.latitude>=49&&n.latitude<=55&&n.longitude>=14&&n.longitude<=25&&n.location_accuracy_km>=0;
   let status:LocationReviewStatus=coordinates?"located":n.location_review_status==="located"?"missing":n.location_review_status??"pending";
-  const attempts=Math.min(20,Math.max(0,priorAttempts)+1);
+  const budgetDeferred=isBudgetDeferred(n);
+  const attempts=Math.min(20,Math.max(0,priorAttempts)+(budgetDeferred?0:1));
   // Pending due to a bounded budget is revisited in oldest-first order; an
   // actual provider outage gets exponential backoff and eventually manual review.
-  const exhausted=(status==="provider_error"&&attempts>=6)||(status==="pending"&&attempts>=12);
+  const exhausted=!budgetDeferred&&((status==="provider_error"&&attempts>=6)||(status==="pending"&&attempts>=12));
   if(exhausted)status="missing";
   const address=validAddressQuery(n.address_query)?n.address_query:null;
-  const approximateAddress=Boolean(address&&coordinates&&n.location_accuracy_km!>0.1&&!["matched","rejected","not_needed"].includes(n.address_resolution??"")&&attempts<6);
+  const approximateAddress=Boolean(address&&coordinates&&n.location_accuracy_km!>0.1&&!["matched","rejected","not_needed"].includes(n.address_resolution??"")&&(budgetDeferred||attempts<6));
   const retryMs=status==="pending"?2*60*60_000:status==="provider_error"||approximateAddress&&n.address_resolution==="provider_error"?Math.min(7*86400_000,6*3600_000*2**Math.max(0,attempts-1)):approximateAddress?2*60*60_000:null;
-  const reason=exhausted?"Limit automatycznych prób ustalenia miejscowości; sprawdź oficjalny adres robót.":n.location_review_reason??(coordinates?"Urzędowy punkt miejscowości; lokalizacja przybliżona.":"Oczekuje na ścisłą weryfikację miejscowości robót.");
+  const reason=exhausted?"Limit faktycznych prób ustalenia miejscowości; sprawdź oficjalny adres robót.":budgetDeferred?"Oczekuje na kolejkę rejestru; nie wykonano próby odczytu.":n.location_review_reason??(coordinates?"Urzędowy punkt miejscowości; lokalizacja przybliżona.":"Oczekuje na ścisłą weryfikację miejscowości robót.");
   return {location_review_status:status,location_review_reason:reason.slice(0,600),location_review_source:(n.location_review_source??n.location_registry??"").slice(0,350)||null,
     location_review_candidates:typeof n.location_review_candidates==="number"&&Number.isInteger(n.location_review_candidates)&&n.location_review_candidates>=0?n.location_review_candidates:null,
     worksite_set:!coordinates&&["multi_site","area"].includes(status)?parseWorksiteSet(n.worksite_set):null,location_review_address:address,location_review_attempts:attempts,location_review_checked_at:now.toISOString(),location_review_next_at:retryMs===null?null:new Date(now.valueOf()+retryMs).toISOString()};
@@ -73,7 +75,7 @@ export async function reviewPendingLocations(input:{db:Db;workspaceId:string;set
         .eq("workspace_id",workspaceId).eq("id",row.id).eq("status","new").eq("updated_at",row.updated_at);
       const result=await (previousPoint?update.eq("latitude",row.latitude).eq("longitude",row.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();
       if(result.error)throw result.error;if(!result.data)continue; // user edited or another scan resolved it
-      summary.checked++;if(!previousPoint||upgraded||p.location_review_status!=="located")summary[p.location_review_status]++;
+      summary.checked++;if(isBudgetDeferred(evidence))summary.budgetDeferred++;if(!previousPoint||upgraded||p.location_review_status!=="located")summary[p.location_review_status]++;
       if(bucket==="inside"||bucket==="borderline"||bucket==="outside")summary[bucket]++;
       // A reason/timestamp is persisted directly. Audit successful points
       // only, avoiding noisy repetitive failure events.

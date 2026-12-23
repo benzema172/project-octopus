@@ -30,6 +30,8 @@ export type TenderFeedNotice = {
   address_query?: import("./worksite-address").AddressQuery;
   worksite_set?: import("./worksite-set").WorksiteSet;
   address_attempted?:boolean;
+  locality_attempted?:boolean;
+  location_lookup_deferred?:boolean;
   address_resolution?:"matched"|"rejected"|"provider_error"|"not_needed";
   location_review_status?:LocationReviewStatus;
   location_review_reason?:string;
@@ -383,13 +385,15 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
     const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional) : readTed(from, now, fetchImpl));
     const dedupe = new Map<string,TenderFeedNotice>();
-    const conflictingValues=new Set<string>();
+    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>();
     for(const row of state.notices){
       const prior=dedupe.get(row.external_id);
       if(prior&&prior.official_value_pln!==row.official_value_pln)conflictingValues.add(row.external_id);
+      if(prior&&JSON.stringify(prior.official_formal_evidence??null)!==JSON.stringify(row.official_formal_evidence??null))conflictingFormal.add(row.external_id);
       dedupe.set(row.external_id,row);
     }
     for(const id of conflictingValues){const n=dedupe.get(id);if(n)delete n.official_value_pln;}
+    for(const id of conflictingFormal){const n=dedupe.get(id);if(n)delete n.official_formal_evidence;}
     const rows = [...dedupe.values()];
     return {
       rows,

@@ -15,6 +15,8 @@ describe("official locality geocoding",()=>{
     const rows=[{locality_query:"Pruszków"},{locality_query:"Warszawa"},{locality_query:"Łekno, powiat wągrowiecki"}];
     const stub=vi.fn(async(input:URL)=>{expect(input.searchParams.get("address")).toBe("Łekno");return Response.json(lekno);});
     expect(await enrichLocalities(rows,stub as unknown as typeof fetch,1,n=>n.locality_query.startsWith("Łekno")?100:10)).toMatchObject({attempted:1,matched:1,deferred:2});
+    for(const row of rows.slice(0,2))expect(row).toMatchObject({location_lookup_deferred:true});
+    expect(rows[2]).toMatchObject({locality_attempted:true,location_lookup_deferred:false});
   });
   it("does not choose a nearest namesake or incomplete results",()=>{
     expect(parseUugLocality(lekno,parseLocalityQuery("Łekno")!)).toBeNull();

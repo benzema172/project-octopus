@@ -51,7 +51,7 @@ export function scanBrief(run:ScanBriefRun){
     status:run.status??"unknown",statusLabel:statuses[run.status??""]??"Stan nieustalony",
     at:date(run.finished_at)??date(run.started_at)??date(run.created_at),created:count(summary.created),updated:count(summary.updated),
     inside:count(summary.confirmedInside),borderline:count(summary.borderline),unknown:count(summary.unknown),mixed:count(summary.multiMixed),
-    geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),failed:count(summary.failed),
+    geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),budgetDeferred:count(review.budgetDeferred),failed:count(summary.failed),
     scope:{area:str(scope.area,100),radius:count(scope.radius),sources:Array.isArray(scope.sources)?scope.sources.filter((s):s is string=>s==="bzp"||s==="ted"):[]},
     sources,plans,csv:{state:str(csv.state,30),status:str(csv.status,30),accepted:count(csv.accepted)},highlights:{total:count(high.total),items}};
 }
