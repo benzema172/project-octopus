@@ -3,6 +3,7 @@ import TenderIntentAssistant from "./TenderIntentAssistant";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
+import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen, Search, Eye, Layers, CalendarClock} from "lucide-react";
 import workspaceStyles from "./TenderWorkspace.module.css";
 import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
@@ -76,6 +77,7 @@ function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useStat
 type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
 type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
 
+const VIEW_ICONS={overview:MapIcon,cases:ListChecks,deadlines:CalendarDays,scanner:SlidersHorizontal,detail:FolderOpen};
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
 const TZ = "Europe/Warsaw";
 const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -131,7 +133,6 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
   const [radius,setRadius]=useState(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(profile.radius_km))));
   const [lat,setLat]=useState(String(profile.center_lat??"")), [lon,setLon]=useState(String(profile.center_lon??""));
   const [area,setArea]=useState(profile.area_label);
-  const [mapOpen,setMapOpen]=useState(false);
   const [keywordsDraft,setKeywordsDraft]=useState(profile.keywords.join("\n")),[keywordNotice,setKeywordNotice]=useState("");
   return <section className={styles.panel}>
     <div className={workspaceStyles.viewHead}><div><h2>Profil monitorowania</h2><p>{profile.enabled ? "Włączony" : "Wyłączony"} · {profile.area_label} + {profile.radius_km} km</p></div></div>
@@ -144,12 +145,11 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
       }}>
         <label className={`${styles.check} ${styles.full}`}><input name="enabled" type="checkbox" defaultChecked={profile.enabled} />Włącz profil monitorowania</label>
         <Field label="Obszar"><input name="area" required maxLength={100} value={area} onChange={event=>setArea(event.target.value)} /></Field>
-        <div className={styles.radiusControl}><label htmlFor="tender-radius">Promień od środka <strong>{radius} km</strong></label><input id="tender-radius" name="radius" type="range" min={1} max={MAX_RADIUS_KM} step={1} value={radius} onChange={event=>setRadius(Number(event.target.value))} aria-valuetext={`${radius} kilometrów`} /><div className={styles.rangeLabels}><span>1 km</span><span>150 km</span></div></div>
+        <input type="hidden" name="radius" value={radius}/>
         {profile.radius_km>MAX_RADIUS_KM&&<p className={styles.notice+" "+styles.full}>Dotychczasowy promień przekracza 150 km. Po zapisaniu będzie wynosił {radius} km.</p>}
-        <div className={styles.full}><button type="button" className={styles.button} aria-expanded={mapOpen} onClick={()=>setMapOpen(value=>!value)}>{mapOpen?"Ukryj podgląd obszaru":"Pokaż podgląd obszaru ustawień"}</button></div>
-        {mapOpen&&<div className={styles.full}><TenderRadiusMap lat={lat.trim()?Number(lat):NaN} lon={lon.trim()?Number(lon):NaN} radius={radius} area={area} showTiles={true} {...{onRadiusChange:setRadius}}/></div>}
         <Field label="Szerokość geograficzna"><input name="lat" type="number" step="any" min={-90} max={90} required value={lat} onChange={event=>setLat(event.target.value)} /></Field>
         <Field label="Długość geograficzna"><input name="lon" type="number" step="any" min={-180} max={180} required value={lon} onChange={event=>setLon(event.target.value)} /></Field>
+        <div className={styles.full}><TenderRadiusMap lat={lat.trim()?Number(lat):NaN} lon={lon.trim()?Number(lon):NaN} radius={radius} area={area} showTiles={true} onRadiusChange={setRadius}/></div>
         <fieldset className={`${styles.full} ${styles.profileChoices}`}><legend>Branże do wyszukiwania</legend>
           <div className={styles.grid}>{Object.entries(industryChoices).map(([id,label])=><label key={id} className={styles.check}><input name="industries" value={id} type="checkbox" defaultChecked={profile.industries.includes(id as Industry)} />{label}</label>)}</div>
           <small>Zaznacz wszystkie, które Cię interesują. Własne słowa kluczowe poszerzają wybór w pobranych robotach i usługach; nie zastępują weryfikacji zakresu.</small>
@@ -793,12 +793,12 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   const agendaControls=agendaReady&&agendaData?<ServerPageControls unit="terminów" count={agendaData.deadlines.length} total={agendaData.counts.total} page={agendaPageState.page} hasNext={!!agendaData.agenda.nextCursor} pending={agendaPending} onPrevious={previousAgenda} onNext={nextAgenda} onFirst={()=>setAgendaPaging(null)}/>:null;
   const facetNumber=(value:number|null|undefined)=>value??"…";
   const sharedFilters=<div className={styles.filters}>
-    <p className={styles.muted}>Frazy branżowe rozszerzamy słownikiem. Szukamy w danych ogłoszenia i maks. 40 najnowszych zapisanych wyciągach (20 tys. znaków każdy), nie w całej dokumentacji. Dopasowanie nie potwierdza zakresu robót.</p>
+
     <Field label="Szukaj w tytule, numerze, miejscu lub wyciągach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} onClick={()=>changePhrase("")} aria-label="Wyczyść wyszukiwanie">×</button>}</div></Field>
-    <TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/>
     <PhaseSelect value={filter} onChange={changePhase}/>
     <DeadlineSelect value={deadlineFilter} onChange={changeDeadline} counts={countsData?.deadlineCounts}/>
     <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}{countsData&&exactCount(key as LocationFilter)!=null?` (${exactCount(key as LocationFilter)})`:""}</option>)}</select></Field>
+    <div className={styles.filterTools}><TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/><small>Wyszukiwanie w ogłoszeniach i do 40 zapisanych wyciągach, nie w całych dokumentach.</small></div>
   </div>;
   const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki…</p>:null;
   const quickChange=(tender:Tender,status:Phase)=>{
@@ -816,27 +816,24 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
       {!canWrite && !canApprove && !canSettings && <p className={styles.notice}>Masz dostęp tylko do odczytu. Zmiany i zatwierdzenia wykonuje uprawniona osoba.</p>}
 
       <nav ref={navRef} className={workspaceStyles.navigation} data-selected={!!selected} aria-label="Nawigacja po TenderLoop">
-        {(Object.entries(WORKSPACE_VIEWS) as [WorkspaceView,{label:string;description:string}][]).filter(([key])=>key!=="detail"||!!selected).map(([key,item])=><button type="button" className={workspaceStyles.navButton} key={key} aria-current={view===key?"page":undefined} onClick={()=>navigate(key)}><span><strong>{item.label}</strong><small>{item.description}</small></span>{viewCounts[key]!==undefined&&<b className={workspaceStyles.navCount}>{viewCounts[key]}</b>}</button>)}
+        {(Object.entries(WORKSPACE_VIEWS) as [WorkspaceView,{label:string;description:string}][]).filter(([key])=>key!=="detail"||!!selected).map(([key,item])=><button type="button" className={workspaceStyles.navButton} key={key} aria-current={view===key?"page":undefined} onClick={()=>navigate(key)}><span className={workspaceStyles.navIcon}>{(()=>{const Icon=VIEW_ICONS[key];return <Icon size={19} aria-hidden="true"/>;})()}</span><span><strong>{item.label}</strong><small>{item.description}</small></span>{viewCounts[key]!==undefined&&<b className={workspaceStyles.navCount}>{viewCounts[key]}</b>}</button>)}
       </nav>
       <div className={workspaceStyles.view} aria-label={WORKSPACE_VIEWS[view].label}>
         {view==="overview"&&<>
-          <TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
-            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><small>Oferty otwarte · bieżące filtry</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><Search size={20} aria-hidden="true"/><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><Eye size={20} aria-hidden="true"/><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Oferty otwarte</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
-          <TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"} · domyślnie lokalne, aktywne, otwarte.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button></div></div>
-            {radiusChanged&&<div className={`${styles.notice} ${styles.toolbar}`}><span>Podgląd: {effectiveProfile.radius_km} km. Zapisany promień skanera: {profile.radius_km} km. {canSettings?"Możesz zapisać ten obszar na kolejne skany.":"Zmiana nie dotyczy profilu skanera."}</span><div className={styles.actions}>{canSettings&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu.")}>Zapisz promień skanera</button>}<button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setPreviewRadius(null);}}>Przywróć zapisany</button></div></div>}
-            {sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry działają na całym rejestrze, nie tylko na wczytanej stronie.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div>
+            <details className={styles.mapFilterDisclosure}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
             {pageStatus}
           </section>
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} area={profile.area_label} showTiles={true} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
@@ -851,6 +848,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
             {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
+          <div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
         </>}
         {view==="cases"&&<>
           <div className={styles.overviewStats} aria-label="Podsumowanie etapów postępowań">
@@ -911,8 +909,8 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <TenderPlanRadar workspaceId={workspaceId} canWrite={canWrite} key={`plan-radar-${workspaceId}`}/>
-          <TenderDeferredReview key={workspaceId} workspaceId={workspaceId} refreshToken={reload}/>
-          <TenderRotationSettings key={workspaceId} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
+          <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
+          <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
         {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{setSelected("");setDetail(null);navigate(returnView);}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail now={now} key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
