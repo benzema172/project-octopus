@@ -24,3 +24,5 @@ describe("change feed",()=>{
  expect(v.truncated).toBe(true);expect(v.rows).toHaveLength(CHANGE_LIMIT);expect(v.rows[0].before).toBeNull();
  });
 });
+
+it("late opening and award are distinct, exact repeated observation is deduplicated and unread notification is not invented",()=>{const detail={revision:"opening-sha",publishedAt:"2026-12-23T10:08:08Z",firstSeenAt:"2026-12-23T19:43:00Z",notificationAt:null,offers:[{bidder:"A",gross:698000}]};const result=buildChangeFeed([e("1","market_opening_logged",detail),e("2","market_opening_logged",detail),e("3","market_award_logged",{...detail,outcome:"cancelled",revision:"award-sha"})],[row],[],[],null);expect(result.rows).toHaveLength(2);expect(result.rows[0]).toMatchObject({label:"Informacja z otwarcia",publishedAt:"2026-12-23T10:08:08.000Z",firstSeenAt:"2026-12-23T19:43:00.000Z",notificationAt:null});expect(result.rows[1].label).toBe("Rozstrzygnięcie");});

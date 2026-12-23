@@ -227,10 +227,24 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const publishedAt=new Date(Date.now()-60000).toISOString();
     await post("logMarketOpening",{observation:{sourceUrl:"https://example.test/actual",publishedAt,budgetGross:3000,offers:[{bidder:"Test A",gross:2000},{bidder:"Test B",gross:3000}]}},201);
     await post("logMarketAward",{observation:{sourceUrl:"https://example.test/award",publishedAt,outcome:"selected",bidder:"Test B",gross:3000}},201);
+    await post("logMarketOpening",{observation:{sourceUrl:"https://example.test/actual",publishedAt,budgetGross:3000,offers:[{bidder:"Test B",gross:3000},{bidder:"Test A",gross:2000}]}},200);
     const market=await (await get("market-comparison")).json();
     expect(market.benchmark).toEqual(frozen);
     expect(market.opening.detail.offers).toHaveLength(2);
+    expect(market.opening.detail).toMatchObject({publishedAt,firstSeenAt:expect.any(String),notificationAt:null,revision:expect.stringMatching(/^[a-f0-9]{64}$/)});
+    expect(Number((await db.query<{n:string}>("select count(*) n from public.tender_events where kind='market_opening_logged'")).rows[0].n)).toBe(1);
     expect(market.award.detail).toMatchObject({bidder:"Test B",gross:3000});
+    const pdfEvidence={reference:"ZP.TEST.1",procedureUrl:"https://platformazakupowa.pl/transakcja/111",sha256:"a".repeat(64),reviewed:true};
+    const revisedObservation={sourceUrl:"https://example.test/actual",publishedAt,budgetGross:3000,offers:[{bidder:"Test A",gross:1999},{bidder:"Test B",gross:3000}],pdfEvidence};
+    await post("logMarketOpening",{observation:revisedObservation},400); // wrong case
+    await post("update",{patch:{reference:"ZP.TEST.1",procedure_url:pdfEvidence.procedureUrl}},200);
+    await post("logMarketOpening",{observation:{...revisedObservation,pdfEvidence:{...pdfEvidence,reviewed:false}}},400);
+    await post("logMarketOpening",{observation:revisedObservation},201);
+    await post("logMarketOpening",{observation:revisedObservation},200);
+    expect(Number((await db.query<{n:string}>("select count(*) n from public.tender_events where kind='market_opening_logged'")).rows[0].n)).toBe(2);
+    const revisedMarket=await (await get("market-comparison")).json();expect(revisedMarket.opening.detail).toMatchObject({pdfEvidence,offers:revisedObservation.offers,notificationAt:null});
+    expect(revisedMarket.benchmark).toEqual(frozen);
+
     const response = await get("xlsx");
     expect(response.status).toBe(200);
     const book = read(await response.arrayBuffer(), { type: "array" });

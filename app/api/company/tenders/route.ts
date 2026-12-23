@@ -15,6 +15,7 @@ import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
 import {capWagrowiecScope} from "@/lib/tenders/wagrowiec-source-scope";
 import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
+import {marketObservationRevision,marketObservationId,matchesOpeningCase} from "../../../../lib/tenders/market-observation";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
 import { isIndustry } from "@/lib/tenders/industries";
 import { isBzpProvince,BZP_PROVINCES,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,REGIONAL_WINDOWS } from "@/lib/tenders/bzp-regions";
@@ -81,6 +82,15 @@ async function findCase(db:Db,workspace:string,id:string){
 }
 async function insertEvent(db:Db, workspaceId:string,tenderId:string|null, actorId:string,kind:string,detail:Bag={}){
   checked(await db.from("tender_events").insert({workspace_id:workspaceId,tender_id:tenderId,actor_id:actorId,kind,detail}));
+}
+async function insertMarketObservation(db:Db,workspaceId:string,tenderId:string,actorId:string,kind:"market_opening_logged"|"market_award_logged",detail:Bag){
+  const revision=marketObservationRevision(kind,detail), id=marketObservationId(workspaceId,tenderId,kind,revision);
+  const result=await db.from("tender_events").insert({id,workspace_id:workspaceId,tender_id:tenderId,actor_id:actorId,kind,detail:{...detail,revision,firstSeenAt:new Date().toISOString(),notificationAt:null}});
+  if(!result.error)return true;
+  if(result.error.code!=="23505")throw result.error;
+  const existing=checked(await db.from("tender_events").select("detail").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("id",id).eq("kind",kind).maybeSingle());
+  if(object(existing?.detail).revision!==revision)throw result.error;
+  return false;
 }
 async function pendingClarificationsForCase(db:Db, workspaceId:string, tenderId:string) {
   // Unlike the activity feed, action items never age out. Read both event kinds
@@ -434,6 +444,7 @@ export async function POST(request:Request){
     if(action==="logMarketOpening"||action==="logMarketAward"){
       // Recording published outcomes is never a submission or an external action.
       const x=object(b.observation),sourceUrl=url(x.sourceUrl),publishedAt=timestamp(x.publishedAt);
+      let inserted:boolean;
       if(!sourceUrl||!publishedAt||Date.parse(publishedAt)>Date.now())throw new InputError("Podaj adres źródła i faktyczną datę publikacji.");
       if(action==="logMarketOpening"){
         if(!tender.offer_deadline||Date.parse(publishedAt)<Date.parse(tender.offer_deadline))throw new InputError("Informacja z otwarcia musi być po terminie ofert.");
@@ -441,16 +452,18 @@ export async function POST(request:Request){
         const budget=x.budgetGross===null?null:money(x.budgetGross);
         if(x.budgetGross!==null&&budget===null)throw new InputError("Podaj budżet brutto lub pozostaw nieznany.");
         const offers:MarketOffer[]=x.offers.map(value=>{const row=object(value),price=money(row.gross);if(price===null||price<=0)throw new InputError("Cena brutto musi być dodatnia i mieć maksymalnie dwa miejsca po przecinku.");return {bidder:requiredText(row.bidder,250,"Wykonawca"),gross:price/100};});
-        await insertEvent(db,workspaceId,tenderId,user.id,"market_opening_logged",{sourceUrl,publishedAt,budgetGross:budget===null?null:budget/100,offers});
+        let pdfEvidence:Bag|undefined;
+        if(x.pdfEvidence!==undefined){const p=object(x.pdfEvidence),reference=requiredText(p.reference,250,"Numer postępowania PDF"),procedureUrl=url(p.procedureUrl),sha256=trim(p.sha256,64);if(!procedureUrl||typeof p.sha256!=="string"||p.sha256.length!==64||!/^[a-f0-9]{64}$/.test(sha256)||p.reviewed!==true||!matchesOpeningCase({reference,procedureUrl},tender))throw new InputError("Potwierdź zgodność PDF z tą sprawą oraz ręcznie zweryfikuj dane.");pdfEvidence={reference,procedureUrl,sha256,reviewed:true};}
+        inserted=await insertMarketObservation(db,workspaceId,tenderId,user.id,"market_opening_logged",{sourceUrl,publishedAt,budgetGross:budget===null?null:budget/100,offers,...(pdfEvidence&&{pdfEvidence})});
       }else{
         if(x.outcome!=="selected"&&x.outcome!=="cancelled")throw new InputError("Wybierz wynik postępowania.");
         if(x.outcome==="selected"){
           if(!tender.offer_deadline||Date.parse(publishedAt)<Date.parse(tender.offer_deadline))throw new InputError("Wybór oferty musi być po terminie składania.");
           const price=money(x.gross);if(price===null||price<=0)throw new InputError("Podaj dodatnią cenę zwycięską brutto.");
-          await insertEvent(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,bidder:requiredText(x.bidder,250,"Wykonawca"),gross:price/100,note:trim(x.note,3000)});
-        }else await insertEvent(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,note:requiredText(x.note,3000,"Uzasadnienie unieważnienia")});
+          inserted=await insertMarketObservation(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,bidder:requiredText(x.bidder,250,"Wykonawca"),gross:price/100,note:trim(x.note,3000)});
+        }else inserted=await insertMarketObservation(db,workspaceId,tenderId,user.id,"market_award_logged",{sourceUrl,publishedAt,outcome:x.outcome,note:requiredText(x.note,3000,"Uzasadnienie unieważnienia")});
       }
-      return reply({ok:true,message:"Zapisano nową obserwację rynku; cena odniesienia bez zmian."},201);
+      return reply({ok:true,message:inserted?"Zapisano nową obserwację rynku; cena odniesienia bez zmian.":"Ta sama obserwacja została już zapisana; nie utworzono duplikatu."},inserted?201:200);
     }
     if(action==="saveEstimate"){
       if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Wycena wymaga zatwierdzenia analizy szczegółowej.",409);

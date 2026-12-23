@@ -1,0 +1,418 @@
+[
+  {
+    "width": 595.32,
+    "height": 841.92,
+    "items": [
+      {
+        "text": "Budowa garażu",
+        "x": 261.53,
+        "y": 795.48
+      },
+      {
+        "text": "Miejscowość",
+        "x": 261.17,
+        "y": 756.72
+      },
+      {
+        "text": "62-",
+        "x": 328.51,
+        "y": 756.72
+      },
+      {
+        "text": "130 Gołańcz",
+        "x": 343.03,
+        "y": 756.72
+      },
+      {
+        "text": ", dnia",
+        "x": 457.54,
+        "y": 756.72
+      },
+      {
+        "text": "23.12.2026",
+        "x": 499.54,
+        "y": 756.72
+      },
+      {
+        "text": "INFORMACJA Z OTWARCIA OFERT",
+        "x": 171.14,
+        "y": 646.18
+      },
+      {
+        "text": "Nazwa zamówienia:",
+        "x": 34.44,
+        "y": 622.3
+      },
+      {
+        "text": "Budowa garażu",
+        "x": 148.46,
+        "y": 619.54
+      },
+      {
+        "text": "Numer postępowania",
+        "x": 34.44,
+        "y": 595.42
+      },
+      {
+        "text": "ZP.271.14.2026",
+        "x": 148.46,
+        "y": 595.42
+      },
+      {
+        "text": "Tryb postępowania:",
+        "x": 34.44,
+        "y": 572.26
+      },
+      {
+        "text": "PL - Tryb Podstawowy (art. 275)",
+        "x": 148.46,
+        "y": 572.26
+      },
+      {
+        "text": "Link do postępowania:",
+        "x": 34.44,
+        "y": 548.95
+      },
+      {
+        "text": "https://platformazakupowa.pl/transakcja/1421769",
+        "x": 150.5,
+        "y": 548.95
+      },
+      {
+        "text": "Działając na mocy art. 222 ust. 5 ustawy z 11 września 2019 r. –",
+        "x": 34.44,
+        "y": 523.51
+      },
+      {
+        "text": "Prawo zamówień publicznych, zwanej dalej ustawą Pzp, zawiadamiamy, że",
+        "x": 267.65,
+        "y": 523.51
+      },
+      {
+        "text": "1.",
+        "x": 34.44,
+        "y": 497.95
+      },
+      {
+        "text": "Otwarcie ofert odbyło się w dniu",
+        "x": 64.464,
+        "y": 497.95
+      },
+      {
+        "text": "23-12-2026",
+        "x": 196.37,
+        "y": 497.95
+      },
+      {
+        "text": "godz.",
+        "x": 254.21,
+        "y": 497.95
+      },
+      {
+        "text": "10:05:00",
+        "x": 288.05,
+        "y": 497.95
+      },
+      {
+        "text": "w",
+        "x": 342.79,
+        "y": 497.95
+      },
+      {
+        "text": "Urząd Miasta i Gminy Gołańcz",
+        "x": 362.23,
+        "y": 497.95
+      },
+      {
+        "text": "2.",
+        "x": 34.44,
+        "y": 474.79
+      },
+      {
+        "text": "Kwota brutto, jaką Zamawiający zamierza przeznaczyć na sfinansowanie zamówienia wynosi:",
+        "x": 64.464,
+        "y": 473.71
+      },
+      {
+        "text": "485 000,00 BRUTTO PLN",
+        "x": 405.31,
+        "y": 473.71
+      },
+      {
+        "text": "3.",
+        "x": 34.44,
+        "y": 450.31
+      },
+      {
+        "text": "Do wyznaczonego terminu składania ofert, oferty złożyli następujący Wykonawcy:",
+        "x": 64.464,
+        "y": 450.31
+      },
+      {
+        "text": "Lp.",
+        "x": 37.32,
+        "y": 426.07
+      },
+      {
+        "text": "Nazwa (firma) Wykonawcy i adres siedziby Wykonawcy",
+        "x": 140.18,
+        "y": 426.07
+      },
+      {
+        "text": "Cena",
+        "x": 455.14,
+        "y": 426.07
+      },
+      {
+        "text": "60%",
+        "x": 456.46,
+        "y": 415.03
+      },
+      {
+        "text": "Okres gwarancji",
+        "x": 509.5,
+        "y": 426.07
+      },
+      {
+        "text": "40%",
+        "x": 530.86,
+        "y": 415.03
+      },
+      {
+        "text": "1.",
+        "x": 39.36,
+        "y": 393.07
+      },
+      {
+        "text": "Wykonawca 1, adres pominięty",
+        "x": 61.704,
+        "y": 393.07
+      },
+      {
+        "text": "1 053 455,91PLN",
+        "x": 436.75,
+        "y": 393.07
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 393.07
+      },
+      {
+        "text": "2.",
+        "x": 39.36,
+        "y": 371.09
+      },
+      {
+        "text": "Wykonawca 2, adres pominięty",
+        "x": 61.704,
+        "y": 371.09
+      },
+      {
+        "text": "1 109 078,88 PLN",
+        "x": 434.71,
+        "y": 371.09
+      },
+      {
+        "text": "60",
+        "x": 517.3,
+        "y": 371.09
+      },
+      {
+        "text": "miesięcy",
+        "x": 528.46,
+        "y": 371.09
+      },
+      {
+        "text": "3.",
+        "x": 39.36,
+        "y": 349.13
+      },
+      {
+        "text": "Wykonawca 3, adres pominięty",
+        "x": 61.704,
+        "y": 349.13
+      },
+      {
+        "text": "839 000,00 PLN",
+        "x": 441.34,
+        "y": 349.13
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 349.13
+      },
+      {
+        "text": "4.",
+        "x": 39.36,
+        "y": 327.05
+      },
+      {
+        "text": "Wykonawca 4, adres pominięty",
+        "x": 61.704,
+        "y": 327.05
+      },
+      {
+        "text": "1 088 600,00 PLN",
+        "x": 434.71,
+        "y": 327.05
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 327.05
+      },
+      {
+        "text": "5.",
+        "x": 39.36,
+        "y": 305.09
+      },
+      {
+        "text": "Wykonawca 5, adres pominięty",
+        "x": 61.704,
+        "y": 305.09
+      },
+      {
+        "text": "945 870,00 PLN",
+        "x": 441.34,
+        "y": 305.09
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 305.09
+      },
+      {
+        "text": "6.",
+        "x": 39.36,
+        "y": 282.29
+      },
+      {
+        "text": "Wykonawca 6, adres pominięty",
+        "x": 63.744,
+        "y": 282.29
+      },
+      {
+        "text": "925 000,00 PLN",
+        "x": 441.34,
+        "y": 282.29
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 282.29
+      },
+      {
+        "text": "7.",
+        "x": 39.36,
+        "y": 260.33
+      },
+      {
+        "text": "Wykonawca 7, adres pominięty",
+        "x": 63.744,
+        "y": 260.33
+      },
+      {
+        "text": "1 895 709,21 PLN",
+        "x": 434.71,
+        "y": 260.33
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 260.33
+      },
+      {
+        "text": "8.",
+        "x": 39.36,
+        "y": 238.37
+      },
+      {
+        "text": "Wykonawca 8, adres pominięty",
+        "x": 61.704,
+        "y": 238.37
+      },
+      {
+        "text": "698 000,00 PLN",
+        "x": 441.34,
+        "y": 238.37
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 238.37
+      },
+      {
+        "text": "9.",
+        "x": 39.36,
+        "y": 216.17
+      },
+      {
+        "text": "Wykonawca 9, adres pominięty",
+        "x": 61.704,
+        "y": 216.17
+      },
+      {
+        "text": "1 232 323,75 PLN",
+        "x": 434.71,
+        "y": 216.17
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 216.17
+      },
+      {
+        "text": "10.",
+        "x": 37.08,
+        "y": 194.21
+      },
+      {
+        "text": "Wykonawca 10, adres pominięty",
+        "x": 61.704,
+        "y": 194.21
+      },
+      {
+        "text": "1 089 780,00 PLN",
+        "x": 434.71,
+        "y": 194.21
+      },
+      {
+        "text": "60",
+        "x": 517.3,
+        "y": 194.21
+      },
+      {
+        "text": "miesięcy",
+        "x": 528.46,
+        "y": 194.21
+      },
+      {
+        "text": "11.",
+        "x": 37.08,
+        "y": 172.1
+      },
+      {
+        "text": "Wykonawca 11, adres pominięty",
+        "x": 61.704,
+        "y": 172.1
+      },
+      {
+        "text": "976 620,00 PLN",
+        "x": 441.34,
+        "y": 172.1
+      },
+      {
+        "text": "60 miesięcy",
+        "x": 517.3,
+        "y": 172.1
+      },
+      {
+        "text": "Informacje dodatkowe:",
+        "x": 33.72,
+        "y": 142.46
+      }
+    ]
+  }
+]
