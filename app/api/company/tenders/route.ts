@@ -6,6 +6,7 @@ import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
 import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { buyerHistory, BUYER_HISTORY_LIMIT, BUYER_AWARD_LIMIT } from "@/lib/tenders/buyer-history";
+import {marketPortfolio,MARKET_EVENT_KINDS,PORTFOLIO_EVENT_LIMIT} from "@/lib/tenders/market-portfolio";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
@@ -176,6 +177,14 @@ export async function GET(request:Request){
         parseWorksiteSet(tender.worksite_set)?db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle():Promise.resolve({data:null,error:null}),
       ]);
       return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
+    }
+    if(params.get("format")==="market-portfolio"){
+      const groups=await Promise.all(MARKET_EVENT_KINDS.map(kind=>db.from("tender_events").select("tender_id,kind,detail,created_at")
+        .eq("workspace_id",workspaceId).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(PORTFOLIO_EVENT_LIMIT+1)));
+      const lists=groups.map(result=>checked(result)??[]),events=lists.flatMap(list=>list.slice(0,PORTFOLIO_EVENT_LIMIT));
+      const ids=[...new Set(events.map(event=>event.tender_id).filter((id):id is string=>typeof id==="string"&&uuidPattern.test(id)))];
+      const cases=ids.length?checked(await db.from("tender_cases").select("id,title,buyer,source_url").eq("workspace_id",workspaceId).in("id",ids).limit(ids.length))??[]:[];
+      return reply({portfolio:marketPortfolio(cases,events,lists.some(list=>list.length>PORTFOLIO_EVENT_LIMIT))});
     }
     if(params.get("format")==="open_nexus_candidates"){
       const limit=params.get("limit")??"25";

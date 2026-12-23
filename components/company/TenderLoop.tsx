@@ -17,6 +17,7 @@ import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
+import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderCompare from "./TenderCompare";
 import TenderBuyerHistory from "./TenderBuyerHistory";
 import TenderAgendaExport from "./TenderAgendaExport";
@@ -25,6 +26,7 @@ import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tender
 import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
+import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
@@ -506,6 +508,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
     <TenderQualificationMatrix key={`matrix-${tender.id}-${tender.updated_at??""}`} checklist={tender.formal_checklist} wadium={tender.wadium} canWrite={canWrite} busy={busy} pendingClarifications={detail.pendingClarifications?.length??0} onSave={rows=>mutate("saveQualificationMatrix",{tenderId:tender.id,caseVersion:tender.updated_at,rows},"Zapisano macierz kwalifikacji.")}/>
+    <TenderSubcontractScope input={{documents:detail.documents,notes:tender.notes}}/>
     <TenderBuyerHistory key={tender.id+":"+(tender.updated_at??"")} workspaceId={workspaceId} tenderId={tender.id} buyer={tender.buyer}/>
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
     </>}
@@ -796,6 +799,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><small>Oferty otwarte · bieżące filtry</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
+          <TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"} · domyślnie lokalne, aktywne, otwarte.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button></div></div>
             {radiusChanged&&<div className={`${styles.notice} ${styles.toolbar}`}><span>Podgląd: {effectiveProfile.radius_km} km. Zapisany promień skanera: {profile.radius_km} km. {canSettings?"Możesz zapisać ten obszar na kolejne skany.":"Zmiana nie dotyczy profilu skanera."}</span><div className={styles.actions}>{canSettings&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu.")}>Zapisz promień skanera</button>}<button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setPreviewRadius(null);}}>Przywróć zapisany</button></div></div>}
             {sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry działają na całym rejestrze, nie tylko na wczytanej stronie.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div>

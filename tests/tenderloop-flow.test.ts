@@ -7,6 +7,7 @@ import { calculateEstimates } from "../lib/tenders/estimates";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
+vi.mock("@/lib/tenders/market-portfolio", () => import("../lib/tenders/market-portfolio"));
 vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: async () => ({ id: "30000000-0000-4000-8000-000000000001" }) }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
