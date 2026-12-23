@@ -28,3 +28,12 @@ export function validateOcrImage(bytes:ArrayBuffer):{width:number;height:number}
  if(!width||!height||width>4096||height>4096||width*height>LOCAL_OCR_MAX_PIXELS)return fail() as never;
  return {width,height};
 }
+
+/** Optional provenance is manually declared, never extracted from a source PDF. */
+export function describeOcrSourcePage(page:string,total:string):string {
+ if(page===""&&total==="")return "obraz 1/1";
+ if(!/^\d{1,5}$/.test(page)||Number(page)<1||Number(page)>10000||
+   (total!==""&&(!/^\d{1,5}$/.test(total)||Number(total)<Number(page)||Number(total)>10000)))
+  throw Error("Nieprawidłowy numer strony dokumentu (1–10000).");
+ return `strona ${Number(page)}/${total===""?"?":Number(total)} (numer podany ręcznie)`;
+}
