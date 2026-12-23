@@ -31,6 +31,8 @@ import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
+import TenderPreparationTasks from "./TenderPreparationTasks";
+import TenderChangeFeed from "./TenderChangeFeed";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
@@ -484,6 +486,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     {view==="decision"&&<>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else setView(target);}}/>
     <TenderFitScore input={{title:tender.title,formal_checklist:tender.formal_checklist,industries:profile.industries,keywords:profile.keywords,reviewStale:Boolean(detail.pendingClarifications?.length),location:currentLocation(tender,profile),locationVerified:tender.worksite_set!=null?Boolean(worksiteSummary(tender)?.complete):tender.location_review_status==="located"&&Boolean(tender.location_review_source)&&typeof tender.location_accuracy_km==="number"&&Number.isFinite(tender.location_accuracy_km)&&tender.location_accuracy_km>=0}} onEdit={canWrite?()=>{const editor=document.getElementById("tender-formal-editor") as HTMLDetailsElement|null;if(editor){editor.open=true;editor.scrollIntoView({block:"start"});}}:undefined}/>
+    <TenderPreparationTasks tender={tender} busy={busy} canWrite={canWrite} onSave={(taskId,taskStatus)=>mutate("savePreparationTask",{tenderId:tender.id,caseVersion:tender.updated_at,taskId,taskStatus},"Zapisano zadanie przygotowania oferty.")}/>
     <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
@@ -801,6 +804,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
       </nav>
       <div className={workspaceStyles.view} aria-label={WORKSPACE_VIEWS[view].label}>
         {view==="overview"&&<>
+          <TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
             <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>

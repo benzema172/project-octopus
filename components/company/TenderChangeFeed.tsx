@@ -1,0 +1,36 @@
+"use client";
+import {useEffect,useState} from "react";
+import type {ChangeFeed} from "@/lib/tenders/change-feed";
+import {PHASES} from "./tender-loop-view";
+import styles from "./TenderLoop.module.css";
+const fmt=(v:string|null)=>v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}).format(new Date(v)):"nieustalona";
+const filters={all:"Wszystkie",action:"Do sprawdzenia",source:"Ogłoszenia",clarification:"Odpowiedzi",market:"Wyniki",document:"Dokumenty",internal:"Edycje własne"} as const;
+export default function TenderChangeFeed({workspaceId,refreshToken,onSelect}:{workspaceId:string;refreshToken:number;onSelect:(id:string)=>void}){
+ const [open,setOpen]=useState(false),[feed,setFeed]=useState<ChangeFeed|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0),[filter,setFilter]=useState<keyof typeof filters>("all");
+ useEffect(()=>{
+  if(!open)return;
+  const controller=new AbortController();
+  fetch("/api/company/tenders/change-feed?"+new URLSearchParams({workspaceId}),{cache:"no-store",signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!v.feed||!Array.isArray(v.feed.rows))throw Error();return v.feed as ChangeFeed;}).then(v=>{if(!controller.signal.aborted){setFeed(v);setError(false);}}).catch(()=>{if(!controller.signal.aborted){setFeed(null);setError(true);}});
+  return ()=>controller.abort();
+ },[open,workspaceId,refreshToken,retry]);
+ const rows=feed?.rows.filter(r=>filter==="all"||filter==="action"&&r.action==="review"||r.category===filter)??[];
+ return <details className={styles.panel} onToggle={e=>setOpen(e.currentTarget.open)}>
+  <summary>Centrum monitoringu · zmiany postępowań</summary>
+  {open&&<div className={styles.stack}>
+   <p className={styles.muted}>Ostatnie maks. 100 zapisanych zdarzeń w tej firmie, niezależnie od filtrów mapy. Nie jest to dowód kompletności źródeł. Automatyczny skan wykrywa wersje ogłoszeń; odpowiedzi, wyniki i dokumenty mogą być dodane ręcznie. „Do sprawdzenia” to wskazówki, nie licznik nieprzeczytanych zmian.</p>
+   {error&&<div role="alert" className={styles.alert}>Nie udało się odczytać zmian. <button className={styles.button} onClick={()=>{setError(false);setRetry(v=>v+1);}}>Ponów</button></div>}
+   {!feed&&!error&&<p role="status">Wczytuję zapisane zmiany…</p>}
+   {feed&&<>
+    <div className={styles.listItem}><strong>Ostatni zapis skanera: {feed.scan?({ok:"zakończony",partial:"częściowy",error:"błąd",running:"w toku"} as Record<string,string>)[feed.scan.status]??feed.scan.status:"brak danych"}</strong>{feed.scan&&<p>Start: {fmt(feed.scan.startedAt)} · koniec: {fmt(feed.scan.finishedAt)}{feed.scan.sources.length?" · "+feed.scan.sources.map(s=>s.source+": "+s.status).join(", "):" · brak zapisanej listy źródeł"}</p>}<small>Sam status skanu nie potwierdza pełnego monitorowania dokumentacji.</small></div>
+    <div className={styles.toolbar}><label>Rodzaj zdarzenia <select value={filter} onChange={e=>setFilter(e.target.value as keyof typeof filters)}>{Object.entries(filters).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><span>{rows.length} z {feed.rows.length} zapisów{feed.truncated?" · starsze poza limitem":""}</span><button type="button" className={styles.button} onClick={()=>setRetry(v=>v+1)}>Odśwież zmiany</button></div>
+    {!rows.length&&<p className={styles.notice}>Brak zapisów w tym widoku. Nie oznacza braku zmian na platformach.</p>}
+    {rows.map(r=><article key={r.id} className={styles.listItem}>
+     <div className={styles.toolbar}><strong>{r.label}</strong><span className={styles.chip} data-phase={r.status}>{PHASES[r.status as keyof typeof PHASES]??r.status}</span></div>
+     <p>{r.title}</p><p>{r.summary}</p>{(r.before||r.after)&&<p><b>Termin ofert:</b> {fmt(r.before)} → {fmt(r.after)}</p>}
+     <p className={styles.muted}>Zapisano: {fmt(r.recordedAt)} · publikacja źródła: {fmt(r.publishedAt)} · {r.sourceType==="scanner"?"skaner":r.sourceType==="recorded"?"zapis ręczny / dowód":"wewnętrzna edycja"}</p>
+     <div className={styles.actions}><button type="button" className={styles.button} onClick={()=>onSelect(r.caseId)}>Otwórz kartę</button>{r.sourceUrl?<a className={styles.button} href={r.sourceUrl} target="_blank" rel="noopener noreferrer">Zapisany link źródłowy ↗</a>:<span className={styles.muted}>Brak potwierdzonego odnośnika</span>}{r.action!=="information"&&<span className={styles.chip}>{r.action==="resolved"?"Rozstrzygnięto":"Do sprawdzenia"}</span>}</div>
+    </article>)}
+   </>}
+  </div>}
+ </details>;
+}
