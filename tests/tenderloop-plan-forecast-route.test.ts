@@ -1,0 +1,10 @@
+import {beforeEach,expect,test,vi} from "vitest";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+vi.mock("@/lib/tenders/plan-forecast-initial.json",()=>import("../lib/tenders/plan-forecast-initial.json"));
+vi.mock("@/lib/tenders/plan-forecast-view",()=>import("../lib/tenders/plan-forecast-view"));
+import {GET} from "../app/api/company/tenders/plan-forecast/route";
+const workspaceId="00000000-0000-4000-8000-000000000001",url="https://example.test/api/company/tenders/plan-forecast?workspaceId="+workspaceId;
+beforeEach(()=>{vi.resetAllMocks();m.user.mockResolvedValue({id:"user"});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);});
+test("unauthorized request never accesses stored rows",async()=>{m.user.mockResolvedValueOnce(null);expect((await GET(new Request(url))).status).toBe(401);m.access.mockResolvedValueOnce(false);expect((await GET(new Request(url))).status).toBe(403);expect(m.from).not.toHaveBeenCalled();});
+test("read-only latest snapshots and portfolio use same scoped workspace, no external retrieval",async()=>{const q={select:vi.fn(),eq:vi.fn(),like:vi.fn(),not:vi.fn(),order:vi.fn(),limit:vi.fn().mockResolvedValue({data:[{forecast:{checkedAt:"2026-12-23T19:00:00Z",plans:[],unavailable:[],deferred:0},hints:null}],error:null}),maybeSingle:vi.fn().mockResolvedValue({data:{observations:[]},error:null})};for(const k of ["select","eq","like","not","order"] as const)q[k].mockReturnValue(q);m.from.mockReturnValue(q);const r=await GET(new Request(url));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({historyRuns:1,latest:{checkedAt:"2026-12-23T19:00:00Z"}});expect(q.eq.mock.calls).toEqual([["workspace_id",workspaceId],["workspace_id",workspaceId],["workspace_id",workspaceId]]);expect(q.limit).toHaveBeenCalledWith(10);});

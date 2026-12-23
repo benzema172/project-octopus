@@ -4,6 +4,7 @@ export const WORKSPACE_VIEWS = {
   overview: { label: "Przegląd i mapa", description: "Gdzie są inwestycje" },
   cases: { label: "Postępowania", description: "Wybór i decyzje" },
   deadlines: { label: "Terminy", description: "Oferty, pytania, wizje" },
+  plans: { label: "Planowane inwestycje", description: "Radar przyszłych zamówień" },
   scanner: { label: "Skaner i ustawienia", description: "Źródła i promień" },
   detail: { label: "Karta przetargu", description: "Wybrane postępowanie" },
 } as const;

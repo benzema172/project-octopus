@@ -12,7 +12,7 @@ const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"
 async function auth(req:Request){const url=new URL(req.url),origin=req.headers.get("origin");if(origin&&origin!==url.origin)return reply({error:"Niedozwolone źródło żądania."},403);const u=await getRequestUser(req);if(!u)return reply({error:"Brak aktywnej sesji."},401);const workspaceId=url.searchParams.get("workspaceId")??"";if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(workspaceId)||!await getWorkspaceRoleForUser(u,workspaceId)||!await hasDomainAccess({workspaceId,userId:u.id,domain:"investments",level:"read",projectId:null}))return reply({error:"Brak dostępu."},403);return workspaceId;}
 export async function GET(req:Request){try{
  const workspace=await auth(req);if(workspace instanceof Response)return workspace;
- const {data,error}=await createServiceSupabaseClient().from("tender_scan_runs").select("summary,finished_at").eq("workspace_id",workspace).like("run_key","daily:%").order("finished_at",{ascending:false,nullsFirst:false}).limit(5);
+ const {data,error}=await createServiceSupabaseClient().from("tender_scan_runs").select("summary,finished_at").eq("workspace_id",workspace).like("run_key","daily:%").order("finished_at",{ascending:false,nullsFirst:false}).limit(14);
  if(error)return reply({error:"Nie odczytano skanów BIP."},500);
  return reply({discovery:data?.find(r=>r.summary?.planDiscovery)?.summary.planDiscovery??null,catalog:planSources(),noticePlans:recentNoticePlanHints((data??[]).map(r=>r.summary)),citySeed:WAGROWIEC_CITY_PLAN});
  }catch{return reply({error:"Nie odczytano skanów BIP."},500);}}
