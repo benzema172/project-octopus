@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
+vi.mock("@/lib/tenders/market-portfolio", () => import("../lib/tenders/market-portfolio"));
 vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: mock.user }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: mock.access }));
@@ -429,4 +430,15 @@ describe("workspace-scoped buyer history",()=>{
   const r=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=buyer-history`));
   expect(r.status).toBe(403);expect(mock.service).not.toHaveBeenCalled();
  });
+});
+
+it("market portfolio reads separately scoped bounded event kinds and only workspace cases",async()=>{
+ const k=["hypothetical_price_frozen","market_opening_logged","market_award_logged"];
+ const reads=k.map((kind,i)=>{const q=query(null);q.limit.mockResolvedValueOnce({data:i===0?[{tender_id:tenderId,kind,detail:{gross:100,not_submitted:true}}]:[],error:null});return q;});
+ const cases=query(null); const inFn=vi.fn().mockReturnValue(cases);Object.assign(cases,{in:inFn});cases.limit.mockResolvedValueOnce({data:[{id:tenderId,title:"A"}],error:null});
+ mock.from.mockReturnValueOnce(reads[0]).mockReturnValueOnce(reads[1]).mockReturnValueOnce(reads[2]).mockReturnValueOnce(cases);
+ const response=await GET(new Request(`${url}?workspaceId=${workspaceId}&format=market-portfolio`));expect(response.status).toBe(200);
+ expect((await response.json()).portfolio.totals).toMatchObject({cases:1,benchmarks:1,unknownAward:1});
+ reads.forEach((q,i)=>{expect(q.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(q.eq).toHaveBeenCalledWith("kind",k[i]);expect(q.limit).toHaveBeenCalledWith(51);});
+ expect(cases.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(inFn).toHaveBeenCalledWith("id",[tenderId]);
 });
