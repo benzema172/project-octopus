@@ -75,3 +75,14 @@ export function qualifiersFromTerc(code:string):PlaceQualifiers{
  tercIndex??=JSON.parse(gunzipSync(Buffer.from(tercEncoded,"base64")).toString("utf8"));
  const hit=tercIndex?.[code];return hit?{province:hit[0],county:hit[1],commune:hit[2]}:{};
 }
+
+/** Deliberately only a boolean overlap hint for deferred review. A named
+ * locality omitted from the compact index may have an official county/commune
+ * which contains other registry points near the selected radius. This never
+ * returns those points as the missing locality's coordinates. */
+let canonicalRows:RegistryPlace[]|undefined;
+export function administrativeAreaMayOverlap(q:PlaceQualifiers,near:(row:RegistryPlace)=>boolean){
+ if(!q.county&&!q.commune&&!q.counties?.length)return false;
+ if(!canonicalRows){const uniq=new Map<string,RegistryPlace>();for(const rows of registry().values())for(const row of rows)uniq.set(row[1],row);canonicalRows=[...uniq.values()];}
+ return canonicalRows.some(row=>(!q.province||adminMatch(row[3],q.province))&&(!q.county||adminMatch(row[4],q.county))&&(!q.counties?.length||q.counties.some(c=>adminMatch(row[4],c)))&&(!q.commune||communeMatch(q.commune,row[5]))&&near(row));
+}

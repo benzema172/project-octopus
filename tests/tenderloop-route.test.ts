@@ -25,6 +25,7 @@ vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/tender-agenda", () => import("../lib/tenders/tender-agenda"));
 vi.mock("@/lib/tenders/tender-index", () => import("../lib/tenders/tender-index"));
+vi.mock("@/lib/tenders/regional-rotation", () => import("../lib/tenders/regional-rotation"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
@@ -313,6 +314,40 @@ describe("bounded deadline agenda GET",()=>{
     expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=agenda&days=91"))).status).toBe(400);
     mock.membership.mockResolvedValueOnce(null);
     expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=agenda"))).status).toBe(403);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("opt-in rotation settings",()=>{
+  const rotation={enabled:true,provinces:["PL30","PL04"],windows:["recent","d15-22"],cadence_days:2};
+  it("uses admin access and an enabled BZP profile before persisting rotation only",async()=>{
+    const settings=query({enabled:true,sources:["bzp"]});
+    const result={settings:rotation,effectiveEnabled:true};
+    const builder={upsert:vi.fn().mockResolvedValue({data:null,error:null})},events={insert:vi.fn().mockResolvedValue({data:null,error:null})};
+    mock.from.mockReturnValueOnce(settings).mockReturnValueOnce(builder).mockReturnValueOnce(events);
+    mock.rpc.mockResolvedValueOnce({data:result,error:null});
+    const response=await POST(post({action:"rotationSettings",rotation}));
+    expect(response.status).toBe(200);
+    expect(mock.access).toHaveBeenCalledWith({workspaceId,userId:actor.id,domain:"investments",level:"admin"});
+    expect(builder.upsert).toHaveBeenCalledWith({workspace_id:workspaceId,...rotation},{onConflict:"workspace_id"});
+    expect(mock.rpc).toHaveBeenCalledWith("read_tender_rotation",{p_workspace:workspaceId});
+    expect(await response.json()).toMatchObject({ok:true,rotation:result});
+  });
+  it("blocks unapproved, invalid, and source-disabled configuration",async()=>{
+    mock.access.mockResolvedValueOnce(false);
+    expect((await POST(post({action:"rotationSettings",rotation}))).status).toBe(403);
+    expect(mock.service).not.toHaveBeenCalled();
+    expect((await POST(post({action:"rotationSettings",rotation:{...rotation,cadence_days:0}}))).status).toBe(400);
+    mock.from.mockReturnValueOnce(query({enabled:true,sources:["ted"]}));
+    expect((await POST(post({action:"rotationSettings",rotation}))).status).toBe(400);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+  it("reads only authorized workspace rotation state",async()=>{
+    mock.rpc.mockResolvedValueOnce({data:{effectiveEnabled:false},error:null});
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=rotation"))).status).toBe(200);
+    expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("read_tender_rotation",{p_workspace:workspaceId});
+    mock.rpc.mockClear();mock.membership.mockResolvedValueOnce(null);
+    expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=rotation"))).status).toBe(403);
     expect(mock.rpc).not.toHaveBeenCalled();
   });
 });

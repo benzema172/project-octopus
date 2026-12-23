@@ -6,6 +6,26 @@ export const PHASES = {
   rejected:"Odrzucone", archived:"Zarchiwizowane",
 } as const;
 export type Phase=keyof typeof PHASES;
+/** Presentation only: an analysis is not proof of a submitted offer. */
+export const PHASE_PARTICIPATION:Record<Phase,string>={
+  new:"Do decyzji",observed:"Tylko obserwacja",formal:"Analiza · oferta niezłożona",
+  detailed:"Analiza · oferta niezłożona",priced:"Wycena · oferta niezłożona",
+  submitted:"Oferta złożona",rejected:"Odrzucone",archived:"Zarchiwizowane",
+};
+export const MAP_STAGE_GROUPS:{label:string;phases:Phase[]}[]=[
+  {label:"Do decyzji / obserwacja",phases:["new","observed"]},
+  {label:"Analiza i wycena · przed złożeniem",phases:["formal","detailed","priced"]},
+  {label:"Oferta złożona",phases:["submitted"]},
+  {label:"Odrzucone / archiwum",phases:["rejected","archived"]},
+];
+export function mapPhaseLabel(filter:string){
+  if(filter==="active")return "Aktywne (w tym nowe i obserwowane)";
+  if(filter==="participating")return "Analiza, wycena lub oferta złożona";
+  if(filter==="notParticipating")return "Bez aktywnego udziału";
+  if(filter==="all")return "Wszystkie etapy";
+  return PHASES[filter as Phase]??"Wybrany etap";
+}
+
 export type LocationBucket="inside"|"borderline"|"mixed"|"unknown"|"outside";
 export type LocationFilter=LocationBucket|"all"|"local"|"partial"|"multi";
 export const LOCATION_LABELS:Record<LocationFilter,string>={inside:"W promieniu",borderline:"Granica promienia",mixed:"W zasięgu i poza nim",unknown:"Nieustalone / niepełne miejsce",outside:"Poza promieniem",all:"Wszystkie miejsca",local:"Lokalne: w promieniu, graniczne i mieszane",partial:"Niepełny zestaw miejsc",multi:"Wiele miejsc robót"};
@@ -77,7 +97,8 @@ export function matchesPhase(status:Phase,filter:string){
 }
 /** Cluster in map-logical pixels so a 34px tap target remains separated on phones. */
 export function mapClusterDistance(viewportWidth:number){
-  return Math.max(27,Math.min(96,38*MAP_WIDTH/Math.max(1,viewportWidth)));
+  const desired=viewportWidth<600?46:38;
+  return Math.max(27,Math.min(110,desired*MAP_WIDTH/Math.max(1,viewportWidth)));
 }
 export function projectPin(latitude:number,longitude:number,lat:number,lon:number,zoom:number){
   const world=256*2**zoom;

@@ -35,3 +35,17 @@
 .siteInfo [data-site-range],.rangeLegend [data-site-range]{color:var(--range);font-weight:700}
 .pin[data-site-range=outside],.pin[data-site-range=borderline],.pin[data-site-range=mixed]{border-color:#fff;box-shadow:0 0 0 2px var(--range),0 3px 7px #0006}
 .pin[data-partial=true]{border-style:dashed}
+/* V12: compact paired controls, accessible tap targets, optional map gestures. */
+.scope{font-size:.77rem;line-height:1.4;margin:0;padding:7px 13px;color:#4f3d71;background:#f8f5fe;border-bottom:1px solid #e8e1f3}
+.controls{justify-content:space-between;align-items:center;gap:7px;padding:8px 10px}.controlGroup{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0}.controls button{min-height:40px;padding:7px 9px;font-weight:600;white-space:nowrap}.zoomGroup button{min-width:40px}.gestureToggle{flex:1}
+.viewport[data-gesture-mode=page]{touch-action:pan-y}.viewport[data-gesture-mode=map]{touch-action:none}
+.pin{min-height:36px;min-width:36px;font-size:13px}.pinInfo .participation{color:#5d506f;font-weight:650;font-size:.73rem}
+.gestureHint{font-size:.73rem;margin:0;padding:8px 12px;color:#5a5367;line-height:1.4;border-bottom:1px solid #eee9f2}
+.metrics{align-items:center;gap:6px 12px}.metrics b{color:#3f325b}
+.mapHelp{border-top:1px solid #e6dfed;background:#faf8fd}.mapHelp summary{cursor:pointer;padding:9px 12px;font-size:.78rem;color:#5a387b;font-weight:700}.mapHelp p{font-size:.73rem;line-height:1.4;color:#5a5367;margin:5px 12px 9px}.mapHelp .legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:5px 12px}.legendGroup{display:grid;gap:4px;min-width:0}.legendGroup b{font-size:.70rem;color:#51495c}.legendGroup>div{display:flex;flex-wrap:wrap;gap:5px 9px}.mapHelp .rangeLegend{margin-top:5px}
+.pinDetails{max-height:min(380px,65vh);scroll-margin-top:12px}.pinChoice{min-height:44px}.detailHeading button{min-height:40px}.mobileTooltip{margin:8px 12px;padding:10px;border:1px solid #c8b7e2;border-radius:10px;background:#fff;display:grid;gap:7px;font-size:.75rem}
+@media(max-width:600px){.controls{display:grid;justify-content:stretch;gap:6px}.controlGroup{width:100%;flex-wrap:wrap}.controlGroup>button{flex:1}.controls button,.zoomGroup button,.detailHeading button{min-height:44px;min-width:44px;font-size:.75rem}.zoomGroup button{font-size:1.2rem}.pin{min-height:42px;min-width:42px;height:42px}.basemapControl button{min-width:58px}.gestureToggle{flex:1}.mapHelp .legend{grid-template-columns:1fr}}
+.summaryHint{display:inline-block;margin-left:10px;font-size:.70rem;color:#6b6074;font-weight:450}
+@media(max-width:600px){.summaryHint{display:block;margin:4px 0 0 16px}}
+.fitShort{display:none}
+@media(max-width:600px){.fitLong{display:none}.fitShort{display:inline}.controlGroup:first-child{display:grid;grid-template-columns:max-content minmax(0,1fr) minmax(0,1fr)}.controlGroup:first-child>button{padding-inline:5px}}
