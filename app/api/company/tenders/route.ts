@@ -4,6 +4,7 @@ import { getRequestUser } from "@/lib/auth";
 import { hasDomainAccess, type AccessLevel } from "@/lib/authorization";
 import { getWorkspaceRoleForUser } from "@/lib/data/workspace";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
+import { buyerHistory, BUYER_HISTORY_LIMIT, BUYER_AWARD_LIMIT } from "@/lib/tenders/buyer-history";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
@@ -14,6 +15,7 @@ import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/ma
 import { isIndustry } from "@/lib/tenders/industries";
 import { isBzpProvince,BZP_PROVINCES,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,REGIONAL_WINDOWS } from "@/lib/tenders/bzp-regions";
 import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tenders/run-scan";
+import { parsePlannedValue,withPlannedValueTier,EMPTY_PLANNED_VALUE,PLANNED_VALUE_FIELDS,type PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier,type TenderValue } from "@/lib/tenders/value";
 
 import { parseIndexQuery,indexRpcArgs,indexCursor,TenderIndexInputError,type IndexCounts } from "@/lib/tenders/tender-index";
@@ -129,6 +131,21 @@ export async function GET(request:Request){
         const map=new Map(titles.map(x=>[x.id,x.title]));
         return reply({rates:rates.filter(x=>map.has(x.tenderId)).map(x=>({...x,tenderTitle:map.get(x.tenderId)})),limit:RATE_HISTORY_LIMIT});
       }
+      if(format==="buyer-history"){
+        const buyer=typeof tender.buyer==="string"?tender.buyer:"";
+        if(!buyer.trim())return reply({history:buyerHistory("",tenderId,[],[],0)});
+        // Never use a buyer argument from the client; the selected case, exact
+        // buyer name, and authenticated workspace are the only query scope.
+        const result=await db.from("tender_cases").select("id,title,buyer,status,source_url,offer_deadline,published_at",{count:"exact"})
+          .eq("workspace_id",workspaceId).eq("buyer",buyer).neq("id",tenderId)
+          .order("published_at",{ascending:false,nullsFirst:false}).order("id",{ascending:false}).limit(BUYER_HISTORY_LIMIT);
+        const rows=checked(result)??[];
+        const ids=rows.filter(row=>row.buyer===buyer&&row.id!==tenderId).map(row=>row.id);
+        const events=ids.length?checked(await db.from("tender_events").select("tender_id,detail,created_at")
+          .eq("workspace_id",workspaceId).eq("kind","market_award_logged").in("tender_id",ids)
+          .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(BUYER_AWARD_LIMIT+1))??[]:[];
+        return reply({history:buyerHistory(buyer,tenderId,rows,events,result.count??null)});
+      }
       if(format==="market-comparison"){
         const kinds=["hypothetical_price_frozen","market_opening_logged","market_award_logged"] as const;
         const records=await Promise.all(kinds.map(kind=>db.from("tender_events").select("id,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle()));
@@ -159,6 +176,21 @@ export async function GET(request:Request){
       ]);
       return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
     }
+    if(params.get("format")==="open_nexus_candidates"){
+      const limit=params.get("limit")??"25";
+      if(!/^\d{1,3}$/.test(limit)||Number(limit)<1||Number(limit)>100||params.getAll("limit").length>1)throw new InputError("Nieprawidłowy limit kandydatów CSV.");
+      return reply({preview:checked(await db.rpc("read_tender_open_nexus_candidates",{p_workspace:workspaceId,p_limit:Number(limit)}))});
+    }
+    if(params.get("format")==="open_nexus_coverage"){
+      const hours=params.get("hours")??"24";
+      if(!/^\d{1,2}$/.test(hours)||Number(hours)<1||Number(hours)>48||params.getAll("hours").length>1)throw new InputError("Nieprawidłowy okres pokrycia CSV.");
+      return reply({coverage:checked(await db.rpc("tender_open_nexus_coverage",{p_hours:Number(hours)}))});
+    }
+    if(params.get("format")==="deferred"){
+      const filter=params.get("filter")??"all",pageText=params.get("page")??"0";
+      if(!["all","due","waiting","manual","expired"].includes(filter)||!/^\d{1,2}$/.test(pageText)||Number(pageText)>15||params.getAll("filter").length>1||params.getAll("page").length>1)throw new InputError("Nieprawidłowy filtr kolejki.");
+      return reply({deferred:checked(await db.rpc("read_tender_deferred_review",{p_workspace:workspaceId,p_filter:filter,p_page:Number(pageText)}))});
+    }
     if(params.get("format")==="rotation"){
       return reply({rotation:checked(await db.rpc("read_tender_rotation",{p_workspace:workspaceId}))});
     }
@@ -182,7 +214,9 @@ export async function GET(request:Request){
       if(!raw||!Array.isArray(raw.tenders))throw new Error("Missing tender index result");
       const {tenders:rows,...counts}=raw;
       const hasMore=rows.length>q.limit,page=rows.slice(0,q.limit);
-      const tenders=page.map(row=>withTenderValueTier(row,thresholds));
+      const plannedRows=page.length?checked(await db.from("tender_cases").select("id,"+PLANNED_VALUE_FIELDS).eq("workspace_id",workspaceId).in("id",page.map(row=>row.id)))??[]:[];
+      const plans=new Map((plannedRows as unknown as Array<PlannedTenderValue&{id:string}>).map(row=>[row.id,row]));
+      const tenders=page.map(row=>withPlannedValueTier(withTenderValueTier({...row,...plans.get(row.id)},thresholds),thresholds));
       const runs=q.format==="index"&&!q.afterId?checked(await db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20))??[]:undefined;
       return reply({tenders,settings:{...profile,...thresholds},...(runs!==undefined?{runs}:{}),counts,
         index:{format:q.format,limit:q.limit,asOf:q.asOf,hasMore,truncated:q.format==="map"&&hasMore,nextCursor:q.format==="index"&&hasMore?indexCursor(q,page[page.length-1]):null,
@@ -194,7 +228,7 @@ export async function GET(request:Request){
       db.from("tender_scan_runs").select("id,status,summary,created_at,finished_at").eq("workspace_id",workspaceId).order("created_at",{ascending:false}).limit(20),
     ]);
     const profile=checked(settings)??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
-    return reply({tenders:(checked(cases)??[]).map(row=>({...withTenderValueTier(row,thresholds),...worksiteRanges(row.worksite_set,profile)})),settings:{...profile,...thresholds},runs:checked(runs)??[]});
+    return reply({tenders:(checked(cases)??[]).map(row=>({...withPlannedValueTier(withTenderValueTier(row,thresholds),thresholds),...worksiteRanges(row.worksite_set,profile)})),settings:{...profile,...thresholds},runs:checked(runs)??[]});
   }catch(e){return recover(e);}
 }
 export async function POST(request:Request){
@@ -271,16 +305,23 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="setPlannedValue"||action==="setPlannedTenderValue"){
+      const plan=b.plannedValue===null?null:parsePlannedValue(b.plannedValue,tender);
+      if(b.plannedValue!==null&&!plan)throw new InputError("Potwierdź jedną dokładną pozycję planu BZP, jego numer i wersję, zgodność pełnego zakresu i tytułu, kwotę netto oraz oficjalny PDF z dowodem.");
+      const updated=checked(await db.rpc("set_tender_planned_value",{p_workspace:workspaceId,p_tender:tenderId,p_actor:user.id,p_expected_updated_at:tender.updated_at,p_plan:plan?{...plan,case_title:tender.title}:null}));
+      if(!updated)throw new InputError("Karta uległa zmianie. Odśwież ją i potwierdź ponownie.",409);
+      return reply({ok:true,tender:updated,message:plan?"Zapisano orientacyjną wartość planowaną netto, nie budżet ani ofertę.":"Usunięto wartość planowaną."});
+    }
     if(action==="setTenderValue"){
       const value=b.value===null?null:parseTenderValue(b.value);
       if(b.value!==null&&!value)throw new InputError("Podaj potwierdzoną dodatnią wartość PLN, podstawę netto/brutto i źródło HTTPS z opisem dowodu. Budżet zamawiającego jest kwotą brutto.");
       if(value?.kind==="buyer_budget"&&(!tender.offer_deadline||!Number.isFinite(Date.parse(tender.offer_deadline))||Date.parse(tender.offer_deadline)>Date.now()))throw new InputError("Zapisuj budżet zamawiającego po potwierdzonym upływie terminu składania ofert.");
       const patch=value?{value_pln:value.amount_pln,value_basis:value.basis,value_kind:value.kind,value_source_url:value.source_url,value_evidence:value.evidence,value_recorded_at:new Date().toISOString()}:
-        {value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null};
+        {value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null,...EMPTY_PLANNED_VALUE};
       const previous=Object.fromEntries(Object.keys(patch).map(key=>[key,tender[key]??null]));
       const updated=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
       await insertEvent(db,workspaceId,tenderId,user.id,"tender_value_changed",{previous,current:patch});
@@ -392,6 +433,7 @@ export async function POST(request:Request){
     }
     if(action==="update"){
       const x=object(b.patch), patch=normalizePatch(x);
+      if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
       if(patch.formal_checklist&&existingChecklist.offer_record)patch.formal_checklist={...object(patch.formal_checklist),offer_record:existingChecklist.offer_record};

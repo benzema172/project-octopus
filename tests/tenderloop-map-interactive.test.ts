@@ -33,6 +33,7 @@ describe("interactive TenderLoop map",()=>{
   expect(valueInfo({value_pln:1000,value_tier:null}).tier).toBeNull();
   expect(valueInfo({value_pln:null,value_tier:"$$$"}).tier).toBeNull();
   const result=valueInfo({value_pln:"1230000",value_tier:"$$",value_basis:"gross"});expect(result.label).toBe("$$");expect(result.amount).toContain("brutto");
+  const plan=valueInfo({value_pln:null,planned_value_pln:180000,planned_value_tier:"$"});expect(plan.marker).toBe("~$");expect(plan.amount).toContain("nie budżet ani oferta");expect(valueInfo({value_pln:1200000,value_tier:"$$",value_basis:"net",planned_value_pln:180000,planned_value_tier:"$"}).marker).toBe("$$");expect(valueInfo({planned_value_pln:180000}).marker).toBeNull();
  });
  it("shows Warsaw dates, relative deadlines and no fake date",()=>{
    const now=Date.parse("2026-12-22T12:00:00Z");

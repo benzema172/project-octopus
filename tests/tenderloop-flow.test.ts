@@ -7,6 +7,7 @@ import { calculateEstimates } from "../lib/tenders/estimates";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
+vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: async () => ({ id: "30000000-0000-4000-8000-000000000001" }) }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: async () => "owner" }));
@@ -21,6 +22,7 @@ vi.mock("@/lib/tenders/policy", () => import("../lib/tenders/policy"));
 vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"));
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
+vi.mock("@/lib/tenders/planned-value", () => import("../lib/tenders/planned-value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
@@ -93,7 +95,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
       create function public.set_updated_at() returns trigger language plpgsql
         as $$ begin new.updated_at := now(); return new; end $$;
     `);
-    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql", "20261222220000_tenderloop_multiple_worksites.sql"]) {
+    for (const file of ["20261221200000_tenderloop.sql", "20261221203000_tenderloop_estimate_revisions.sql", "20261222090000_tenderloop_search_profile.sql", "20261222200000_tenderloop_market_comparison.sql", "20261222210000_tenderloop_value.sql", "20261222211500_tenderloop_geolocation_review.sql", "20261222213000_tenderloop_worksite_address.sql", "20261222220000_tenderloop_multiple_worksites.sql", "20261223004000_tenderloop_planned_value.sql"]) {
       await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"));
     }
     await db.query("insert into public.workspaces values ($1)", [workspaceId]);

@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/tenders/market-comparison", () => import("../lib/tenders/market-comparison"));
+vi.mock("@/lib/tenders/buyer-history", () => import("../lib/tenders/buyer-history"));
 vi.mock("@/lib/auth", () => ({ getRequestUser: mock.user }));
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: mock.access }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: mock.membership }));
@@ -27,6 +28,7 @@ vi.mock("@/lib/tenders/tender-agenda", () => import("../lib/tenders/tender-agend
 vi.mock("@/lib/tenders/tender-index", () => import("../lib/tenders/tender-index"));
 vi.mock("@/lib/tenders/regional-rotation", () => import("../lib/tenders/regional-rotation"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
+vi.mock("@/lib/tenders/planned-value", () => import("../lib/tenders/planned-value"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
@@ -230,11 +232,21 @@ describe("Tender size API",()=>{
   const thresholds={value_low_max_pln:500000,value_mid_max_pln:2000000};
   it("requires admin access for threshold changes and write access for a verified value",async()=>{
     mock.access.mockResolvedValue(false);
-    for(const [action,level] of [["valueThresholds","admin"],["setTenderValue","write"]]){
+    for(const [action,level] of [["valueThresholds","admin"],["setTenderValue","write"],["setPlannedValue","write"]]){
       expect((await POST(post({action,thresholds,value:null}))).status).toBe(403);
       expect(mock.access).toHaveBeenLastCalledWith({workspaceId,userId:actor.id,domain:"investments",level});
     }
     expect(mock.service).not.toHaveBeenCalled();
+  });
+  it("explicit unknown clears the existing planned fallback and preserves prior evidence in the audit",async()=>{
+    const row={id:tenderId,value_pln:500000,planned_value_pln:180000,planned_value_plan_ref:"2026/BZP 00001447/03/P",planned_value_position:"1.1.13",planned_value_evidence:"confirmed plan"};
+    const existing=query(row),updated={update:vi.fn(),eq:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{...row,value_pln:null,planned_value_pln:null},error:null})};
+    for(const f of [updated.update,updated.eq,updated.select])f.mockReturnValue(updated);
+    const audit={insert:vi.fn().mockResolvedValue({data:null,error:null})};
+    mock.from.mockReturnValueOnce(existing).mockReturnValueOnce(updated).mockReturnValueOnce(audit);
+    expect((await POST(post({action:"setTenderValue",value:null}))).status).toBe(200);
+    expect(updated.update).toHaveBeenCalledWith(expect.objectContaining({value_pln:null,planned_value_pln:null,planned_value_plan_ref:null,planned_value_position:null,planned_value_source_url:null,planned_value_evidence:null,planned_value_recorded_at:null}));
+    expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"tender_value_changed",detail:expect.objectContaining({previous:expect.objectContaining({planned_value_pln:180000,planned_value_evidence:"confirmed plan"}),current:expect.objectContaining({planned_value_pln:null})})}));
   });
   it("saves only the value thresholds in the authenticated workspace, preserving scanner settings",async()=>{
     const builder={upsert:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{...thresholds},error:null})};
@@ -276,9 +288,9 @@ describe("TenderLoop regional history API",()=>{
 describe("opt-in paginated TenderLoop index",()=>{
   it("authenticates read scope then returns bounded list, exact counts and opaque continuation",async()=>{
     const profile={workspace_id:workspaceId,radius_km:40,center_lat:52.808,center_lon:17.199};
-    const settings=query(profile),runs=query(null);
+    const settings=query(profile),runs=query(null),planned={select:vi.fn(),eq:vi.fn(),in:vi.fn().mockResolvedValue({data:[],error:null})};planned.select.mockReturnValue(planned);planned.eq.mockReturnValue(planned);
     runs.limit.mockResolvedValueOnce({data:[],error:null});
-    mock.from.mockReturnValueOnce(settings).mockReturnValueOnce(runs);
+    mock.from.mockReturnValueOnce(settings).mockReturnValueOnce(planned).mockReturnValueOnce(runs);
     mock.rpc.mockResolvedValueOnce({error:null,data:{tenders:[
       {id:tenderId,created_at:"2026-01-02T00:00:00+00:00",title:"A"},
       {id:eventId,created_at:"2026-01-01T00:00:00+00:00",title:"B"}],total:42,mapTotal:41,workspaceTotal:340,phaseCounts:{new:42},locationCounts:{inside:41,mixed:1,outside:298},worksiteSubsetCounts:{partial:0,multi:1},deadlineCounts:{open:42}}});
@@ -350,4 +362,70 @@ describe("opt-in rotation settings",()=>{
     expect((await GET(new Request(url+"?workspaceId="+workspaceId+"&format=rotation"))).status).toBe(403);
     expect(mock.rpc).not.toHaveBeenCalled();
   });
+});
+
+describe("TenderLoop deferred discovery read-only view",()=>{
+  it("only reads the authenticated workspace and rejects invalid pages",async()=>{
+    mock.rpc.mockResolvedValueOnce({data:{items:[],total:0,workspaceTotal:0},error:null});
+    const base=url+"?workspaceId="+workspaceId+"&format=deferred";
+    expect((await GET(new Request(base+"&filter=manual&page=2"))).status).toBe(200);
+    expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("read_tender_deferred_review",{p_workspace:workspaceId,p_filter:"manual",p_page:2});
+    mock.rpc.mockClear();
+    expect((await GET(new Request(base+"&page=99"))).status).toBe(400);
+    expect((await GET(new Request(base+"&filter=unknown"))).status).toBe(400);
+    mock.membership.mockResolvedValueOnce(null);
+    expect((await GET(new Request(base))).status).toBe(403);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe("TenderLoop Open Nexus coverage read-only",()=>{
+ it("requires membership and validates bounded hours, without exposing global configuration writes",async()=>{
+  const base=url+"?workspaceId="+workspaceId+"&format=open_nexus_coverage";
+  mock.rpc.mockResolvedValueOnce({data:{enabled:false,schedulerInstalled:false,windows:[]},error:null});
+  expect((await GET(new Request(base+"&hours=24"))).status).toBe(200);
+  expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("tender_open_nexus_coverage",{p_hours:24});mock.rpc.mockClear();
+  expect((await GET(new Request(base+"&hours=99"))).status).toBe(400);
+  mock.membership.mockResolvedValueOnce(null);expect((await GET(new Request(base))).status).toBe(403);expect(mock.rpc).not.toHaveBeenCalled();
+ });
+});
+
+describe("TenderLoop Open Nexus local candidate preview",()=>{
+ it("requires membership and only invokes the bounded workspace read RPC",async()=>{
+  const base=url+"?workspaceId="+workspaceId+"&format=open_nexus_candidates";
+  mock.rpc.mockResolvedValueOnce({data:{state:"ok",candidates:[],counts:{totalLocal:0}},error:null});
+  expect((await GET(new Request(base+"&limit=50"))).status).toBe(200);
+  expect(mock.rpc).toHaveBeenCalledExactlyOnceWith("read_tender_open_nexus_candidates",{p_workspace:workspaceId,p_limit:50});mock.rpc.mockClear();
+  expect((await GET(new Request(base+"&limit=101"))).status).toBe(400);
+  mock.membership.mockResolvedValueOnce(null);expect((await GET(new Request(base))).status).toBe(403);expect(mock.rpc).not.toHaveBeenCalled();
+ });
+});
+
+describe("workspace-scoped buyer history",()=>{
+ it("selects only the stored buyer in the authorized workspace, never request buyer",async()=>{
+  const stored=query({id:tenderId,buyer:"Gmina testowa"});
+  const other="00000000-0000-4000-8000-000000000051";
+  const history=Object.assign(query(null),{neq:vi.fn()});history.neq.mockReturnValue(history);
+  history.limit.mockResolvedValueOnce({data:[{id:other,title:"Inny przetarg",buyer:"Gmina testowa",status:"new",source_url:"https://example.com/public"}],count:1,error:null});
+  const events=Object.assign(query(null),{in:vi.fn()});events.in.mockReturnValue(events);
+  events.limit.mockResolvedValueOnce({data:[{tender_id:other,detail:{outcome:"selected",bidder:"Wykonawca testowy",gross:750000,sourceUrl:"https://example.com/award",publishedAt:"2026-12-19T10:00:00Z"}}],error:null});
+  mock.from.mockReturnValueOnce(stored).mockReturnValueOnce(history).mockReturnValueOnce(events);
+  const response=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=buyer-history&buyer=Obca+firma`));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({history:{buyer:"Gmina testowa",total:1,cases:[{id:other,award:{bidder:"Wykonawca testowy",gross:750000}}]}});
+  expect(stored.eq.mock.calls).toEqual([["workspace_id",workspaceId],["id",tenderId]]);
+  expect(history.eq.mock.calls).toEqual([["workspace_id",workspaceId],["buyer","Gmina testowa"]]);
+  expect(history.neq).toHaveBeenCalledWith("id",tenderId);expect(history.limit).toHaveBeenCalledWith(25);
+  expect(events.eq.mock.calls).toEqual([["workspace_id",workspaceId],["kind","market_award_logged"]]);expect(events.in).toHaveBeenCalledWith("tender_id",[other]);expect(events.limit).toHaveBeenCalledWith(101);
+ });
+ it("does not query any other buyer if the case has none",async()=>{
+  mock.from.mockReturnValueOnce(query({id:tenderId,buyer:null}));
+  const r=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=buyer-history&buyer=Obca`));
+  expect(r.status).toBe(200);expect(await r.json()).toMatchObject({history:{buyer:null,total:0,cases:[]}});expect(mock.from).toHaveBeenCalledTimes(1);
+ });
+ it("blocks unauthorized buyer history before opening database",async()=>{
+  mock.access.mockResolvedValue(false);
+  const r=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=buyer-history`));
+  expect(r.status).toBe(403);expect(mock.service).not.toHaveBeenCalled();
+ });
 });
