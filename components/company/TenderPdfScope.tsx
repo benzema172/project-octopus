@@ -1,0 +1,21 @@
+"use client";
+import {useState} from "react";
+import type {PdfScopePreview} from "../../lib/tenders/scope-pdf";
+import type {ImportedScopeRow} from "../../lib/tenders/scope-import";
+import base from "./TenderLoop.module.css";
+import s from "./TenderEstimate.module.css";
+export default function TenderPdfScope({workspaceId,tenderId,disabled,remaining,onConfirm}:{workspaceId:string;tenderId:string;disabled:boolean;remaining:number;onConfirm:(rows:ImportedScopeRow[],source:"boq"|"design")=>boolean}){
+ const [file,setFile]=useState<File|null>(null),[page,setPage]=useState("1"),[first,setFirst]=useState("2"),[last,setLast]=useState("2"),[cuts,setCuts]=useState("12,70,82,100"),[source,setSource]=useState<""|"boq"|"design">(""),[preview,setPreview]=useState<PdfScopePreview|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const blocked=busy||disabled;function reset(){setPreview(null);setError("");}
+ async function load(){if(!file||!source||blocked)return;reset();setBusy(true);try{
+  if(file.size>2*1024*1024||!file.name.toLowerCase().endsWith(".pdf"))throw Error("Wybierz PDF do 2 MB.");
+  const p=new URLSearchParams({workspaceId,tenderId,fileName:file.name,format:"pdf",page,first,last,cuts});const response=await fetch("/api/company/tenders/scope-preview?"+p,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:file,cache:"no-store"});const data=await response.json();if(!response.ok||!Array.isArray(data.rows))throw Error(data.error||"Nie udało się odczytać PDF.");setPreview(data);
+ }catch(e){setError(e instanceof Error?e.message:"Błąd importu.");}finally{setBusy(false);}}
+ return <details className={s.editor}><summary>Import obmiarów z tabeli PDF</summary><p className={base.muted}>PDF z warstwą tekstową, maks. 2 MB i 20 stron. Wybierz jedną stronę oraz wiersze tekstu od góry, bez nagłówków i sum. Kolejno: numer pozycji, opis, j.m., ilość. Podaj cztery granice kolumn w procentach szerokości strony (ostatnia odcina dalsze kolumny). Nie łączymy wierszy ani nie zgadujemy ilości. Jeżeli tabela jest łamana, obrócona lub skanowana, skorzystaj z XLSX/CSV.</p>
+ <div className={s.grid}><label className={base.field}>Plik PDF<input type="file" accept=".pdf" disabled={blocked} onChange={e=>{reset();setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={base.field}>Źródło<select value={source} disabled={blocked} onChange={e=>{reset();setSource(e.currentTarget.value as typeof source);}}><option value="">Wybierz źródło</option><option value="boq">Przedmiar</option><option value="design">Projekt</option></select></label>
+ {([[page,setPage,"Numer strony"],[first,setFirst,"Pierwszy wiersz tekstu"],[last,setLast,"Ostatni wiersz tekstu"],[cuts,setCuts,"Granice 4 kolumn (%)"]] as const).map(([v,set,label])=><label key={label} className={base.field}>{label}<input disabled={blocked} value={v} maxLength={label.includes("Granice")?48:4} onChange={e=>{reset();set(e.currentTarget.value);}}/></label>)}</div>
+ <button type="button" className={base.button} disabled={blocked||!source||!file} onClick={load}>{busy?"Odczytuję…":"Podgląd importu PDF"}</button>{error&&<p role="alert" className={base.alert}>{error}</p>}
+ {preview&&<><p>{preview.rows.length} pozycji — {preview.fileName}, strona {preview.page}/{preview.pageCount} ({preview.lineCount} wykrytych wierszy tekstu). Zweryfikuj każdą pozycję z oryginalnym PDF. Podgląd nie zmienia kosztorysu; ceny nie są odczytywane.</p><div className={s.wrap} role="region" aria-label="Podgląd obmiarów PDF" tabIndex={0}><table className={s.table}><thead><tr><th>Opis</th><th>J.m.</th><th>Ilość</th><th>Odwołanie</th></tr></thead><tbody>{preview.rows.map((r,i)=><tr key={i}><td>{r.label}</td><td>{r.unit}</td><td>{r.quantity.toLocaleString("pl-PL")}</td><td>{r.reference}</td></tr>)}</tbody></table></div>
+ {preview.rows.length>remaining&&<p role="alert">Brak miejsca w kosztorysie.</p>}<button type="button" className={base.primary} disabled={blocked||!source||!preview.rows.length||preview.rows.length>remaining} onClick={()=>{if(source&&onConfirm(preview.rows,source)){setPreview(null);setFile(null);}else setError("Nie dodano danych: zakres powtarza zapisaną pozycję lub nie mieści się w limicie.");}}>Potwierdź i dodaj zakres PDF bez cen</button></>}
+ </details>;
+}

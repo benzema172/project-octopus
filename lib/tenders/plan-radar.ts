@@ -13,7 +13,7 @@ function clean(s:string){return s.trim().replace(/\s+/gu," ")}
 // Each record cites the canonical exact plan version and PDF page; no fetches.
 export function importPlanRadar(input:{ref:string;planYear:number;publicationDate:string;rows:string;verified:boolean}):PlanRadarResult{
  const ref=clean(input.ref),m=ref.match(refRegex);
- if(!input.verified||!m||!Number.isInteger(input.planYear)||input.planYear<2020||input.planYear>2100||!dateValid(input.publicationDate)||input.publicationDate.slice(0,4)!==m[1])return {records:[],errors:["Sprawdź dokładny numer wersji BZP, rok planu, datę publikacji i potwierdź zgodność z oficjalnym PDF."]};
+ if(!input.verified||!m||!Number.isInteger(input.planYear)||input.planYear<2020||input.planYear>2100||!dateValid(input.publicationDate)||Number(input.publicationDate.slice(0,4))<Number(m[1]))return {records:[],errors:["Sprawdź dokładny numer wersji BZP, rok planu, datę publikacji i potwierdź zgodność z oficjalnym PDF."]};
  if(input.rows.length>60000)return {records:[],errors:["Limit tekstu: 60 000 znaków."]};
  const lines=input.rows.split(/\r?\n/).filter(x=>x.trim());
  if(lines.length>100)return {records:[],errors:["Limit: 100 pozycji w jednym imporcie."]};

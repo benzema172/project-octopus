@@ -11,8 +11,10 @@ import {reviewMissingCosts} from "@/lib/tenders/missing-cost-review";
 import TenderMissingCostReview,{estimateRowAnchor} from "./TenderMissingCostReview";
 import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderRateHistory from "./TenderRateHistory";
+import TenderPurchaseEvidence from "./TenderPurchaseEvidence";
 import TenderOfferSimulator from "./TenderOfferSimulator";
 import TenderWorkbookScope from "./TenderWorkbookScope";
+import TenderPdfScope from "./TenderPdfScope";
 import TenderEstimateCompletion from "./TenderEstimateCompletion";
 
 const V=[["boq","Według przedmiaru"],["design","Według projektu"],["full","Pełny zakres"]] as const;
@@ -121,6 +123,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:P
       <button type="button" className={base.button} disabled={!rows.length} onClick={csv}>Pobierz CSV do Excela</button>
       {(saved?.revision??0)>0&&<a className={base.button} href={`${endpoint}?${query}&format=xlsx`} download>Pobierz XLSX (zapisana wersja)</a>}</div><small>{dirty?"Niezapisane zmiany":saved?.revision?`Zapisana wersja: ${saved.revision}`:"Brak zapisanej wersji"}</small></div>
     {canWrite&&<TenderWorkbookScope key={tenderId} workspaceId={workspaceId} tenderId={tenderId} disabled={!!row||saving} remaining={750-draft.rows.length} onConfirm={(items,source)=>{if(row||saving||draft.rows.length+items.length>750||items.some(item=>draft.rows.some(old=>old.source===source&&old.reference===item.reference)))return false;setDraft({...draft,rows:[...draft.rows,...items.map(item=>({...item,id:crypto.randomUUID(),source,applies_to:[source],...emptyCosts}))]});setTab(source);setNotice("Dodano obmiary XLSX jako pozycje bez potwierdzonych cen.");return true;}}/>}
+    {canWrite&&<TenderPdfScope key={tenderId} workspaceId={workspaceId} tenderId={tenderId} disabled={!!row||saving} remaining={750-draft.rows.length} onConfirm={(items,source)=>{if(row||saving||draft.rows.length+items.length>750||items.some(item=>draft.rows.some(old=>old.source===source&&old.reference===item.reference)))return false;setDraft({...draft,rows:[...draft.rows,...items.map(item=>({...item,id:crypto.randomUUID(),source,applies_to:[source],...emptyCosts}))]});setTab(source);setNotice("Dodano obmiary PDF jako pozycje bez potwierdzonych cen.");return true;}}/>}
     {canWrite&&<details className={s.editor}><summary>Wklej zakres z CSV</summary>
       <p className={base.muted}>Wklej tekst CSV rozdzielany średnikami, z nagłówkiem <code>{scopeTemplateHeader}</code>. Import przenosi zakres jako niepełną wycenę; żadna cena nie jest zgadywana.</p>
       <label className={base.field}>Źródło importu<select disabled={!!row||saving} value={scopeSource} onChange={event=>{setScopeSource(event.target.value as typeof scopeSource);setPreview(null);}}><option value="">Wybierz źródło</option><option value="boq">Przedmiar</option><option value="design">Projekt</option></select></label>
@@ -136,6 +139,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:P
       <label className={base.field}>Ilość<input required type="number" min="0.000001" step="any" value={row.quantity} onChange={e=>{setAcceptCosts(false);setRow({...row,quantity:e.target.valueAsNumber});}}/></label></div>
       <fieldset><legend>Uwzględnij w wariantach</legend>{V.map(([key,label])=><label key={key}><input type="checkbox" disabled={row.source==="added"&&key!=="full"} checked={row.applies_to.includes(key)} onChange={e=>setRow({...row,applies_to:e.target.checked?[...row.applies_to,key]:row.applies_to.filter(x=>x!==key)})}/> {label} </label>)}</fieldset>
       {!row.applies_to.includes("full")&&<label className={base.field}>Dlaczego pozycja nie jest w pełnym zakresie? (np. zastąpiona pozycją P-12)<input value={row.full_scope_note??""} onChange={e=>setRow({...row,full_scope_note:e.target.value})}/></label>}
+      <TenderPurchaseEvidence key={"purchase|"+row.id+"|"+row.label+"|"+row.unit} workspaceId={workspaceId} tenderId={tenderId} label={row.label} unit={row.unit}/>
       <TenderRateHistory key={row.id+"|"+row.label+"|"+row.unit} workspaceId={workspaceId} tenderId={tenderId} label={row.label} unit={row.unit} onSelect={rate=>{setAcceptCosts(false);setRow({...row,material:rate.material,labor_hours:rate.labor_hours,equipment:rate.equipment,transport:rate.transport,disposal:rate.disposal,other:rate.other,pricing_state:"pending",price_reference:`Historia firmy: ${rate.tenderTitle??rate.tenderId}, rew. ${rate.revision}, ${new Date(rate.savedAt).toLocaleDateString("pl-PL")}; ${rate.source}`});}}/>
       <fieldset><legend>Koszty bezpośrednie na jednostkę pozycji</legend><div className={s.grid}>{COST.map(([k,label])=><label className={base.field} key={k}>{label}<input type="number" min="0" step="any" required value={row[k]} onChange={e=>{setAcceptCosts(false);setRow({...row,[k]:e.target.valueAsNumber});}}/></label>)}</div></fieldset>
       <p className={base.muted}>Robocizna = r-g × stawka. Sprzęt obejmuje także najem i pracę pomp, transport nie obejmuje opłaty za odbiór urobku; inne obejmuje udokumentowane pozostałe koszty. Nie licz tych samych usług dwukrotnie.</p>

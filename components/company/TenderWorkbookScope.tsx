@@ -24,7 +24,7 @@ export default function TenderWorkbookScope({workspaceId,tenderId,disabled,remai
   finally{setBusy(false);}
  }
  return <details className={s.editor}><summary>Import zakresu z pliku Excel (XLSX)</summary>
-  <p className={base.muted}>Wybierz dokładny arkusz i zakres wierszy danych (bez nagłówków i sum), a następnie przypisz cztery kolumny. Do 750 pozycji i 2 MB. Nie odczytujemy cen, formuł ani makr. ATH wymaga eksportu do XLSX lub CSV; PDF wymaga sprawdzonego obmiaru w tabeli.</p>
+  <p className={base.muted}>Wybierz dokładny arkusz i zakres wierszy danych (bez nagłówków i sum), a następnie przypisz cztery kolumny. Do 750 pozycji i 2 MB. Nie odczytujemy cen, formuł ani makr. ATH wymaga eksportu do XLSX lub CSV; PDF z warstwą tekstową można mapować osobno w imporcie PDF.</p>
   <div className={s.grid}>
    <label className={base.field}>Plik XLSX<input type="file" accept=".xlsx" disabled={blocked} onChange={e=>{changed();setFile(e.target.files?.[0]??null);}}/></label>
    <label className={base.field}>Źródło<select value={source} disabled={blocked} onChange={e=>{changed();setSource(e.target.value as typeof source);}}><option value="">Wybierz źródło</option><option value="boq">Przedmiar</option><option value="design">Projekt</option></select></label>

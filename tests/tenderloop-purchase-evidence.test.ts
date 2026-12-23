@@ -1,0 +1,30 @@
+import {beforeEach,expect,it,vi} from "vitest";
+import {purchaseEvidence} from "../lib/tenders/purchase-evidence";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),db:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));
+vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));
+vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:m.db}));
+vi.mock("@/lib/tenders/purchase-evidence",()=>import("../lib/tenders/purchase-evidence"));
+import {GET} from "../app/api/company/tenders/purchase-evidence/route";
+const item={id:"stock",name:"Rura PE100",unit:"m",item_type:"material",active:true};
+const obs={id:"o",stock_item_id:"stock",source_type:"invoice_line",source_id:"l",observed_at:"2026-01-02",quantity:"10",unit:"m",unit_price_net:"12.30",currency:"PLN",price_stage:"invoiced",canonical_purchase:true};
+const line={id:"l",invoice_id:"i",line_number:2,line_type:"material",description:"Rura PE100",quantity:10,unit:"m",unit_price:12.3,net_amount:123,stock_item_id:"stock"};
+const invoice={id:"i",invoice_number:"FV/1",direction:"purchase",issue_date:"2026-01-02",currency:"PLN",status:"received"};
+it("accepts only canonical exact whole matching invoice evidence",()=>{
+ expect(purchaseEvidence(item,item.name,item.unit,[obs],[line],[invoice])).toEqual([{id:"o",invoiceNumber:"FV/1",lineNumber:2,date:"2026-01-02",quantity:10,unit:"m",unitPriceNet:12.3,currency:"PLN",material:"Rura PE100"}]);
+ for(const x of [{...obs,canonical_purchase:false},{...obs,unit:"mb"},{...obs,currency:"EUR"},{...obs,quantity:0},{...obs,unit_price_net:13}])expect(purchaseEvidence(item,item.name,item.unit,[x],[line],[invoice])).toEqual([]);
+ for(const x of [{...line,description:"Rura PE100 SDR11"},{...line,net_amount:100},{...line,stock_item_id:"other"}])expect(purchaseEvidence(item,item.name,item.unit,[obs],[x],[invoice])).toEqual([]);
+ for(const x of [{...invoice,status:"draft"},{...invoice,direction:"sale"},{...invoice,issue_date:null}])expect(purchaseEvidence(item,item.name,item.unit,[obs],[line],[x])).toEqual([]);
+});
+const workspaceId="00000000-0000-4000-8000-000000000001",tenderId="00000000-0000-4000-8000-000000000002";
+const req=()=>new Request("https://test/api?"+new URLSearchParams({workspaceId,tenderId,label:item.name,unit:item.unit}));
+beforeEach(()=>{vi.clearAllMocks();m.user.mockResolvedValue({id:"user"});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);});
+it("denies missing session or finance access before any evidence reads",async()=>{m.user.mockResolvedValueOnce(null);expect((await GET(req())).status).toBe(401);m.access.mockImplementation(({domain})=>domain!=="finance");expect((await GET(req())).status).toBe(403);expect(m.db).not.toHaveBeenCalled();expect(m.access).toHaveBeenLastCalledWith({workspaceId,userId:"user",domain:"finance",level:"read",projectId:null});});
+it("all queries are workspace scoped; ambiguous exact stock labels are refused",async()=>{
+ const q=(data:unknown)=>{const a={select:vi.fn(),eq:vi.fn(),in:vi.fn(),order:vi.fn(),limit:vi.fn().mockResolvedValue({data,error:null}),maybeSingle:vi.fn().mockResolvedValue({data,error:null})};for(const f of [a.select,a.eq,a.in,a.order])f.mockReturnValue(a);return a;};
+ const tender=q({id:tenderId}),items=q([item]),o=q([obs]),l=q([line]),i=q([invoice]);const from=vi.fn().mockReturnValueOnce(tender).mockReturnValueOnce(items).mockReturnValueOnce(o).mockReturnValueOnce(l).mockReturnValueOnce(i);m.db.mockReturnValue({from});const result=await GET(req());expect(result.status).toBe(200);expect((await result.json()).samples).toHaveLength(1);
+ for(const a of [tender,items,o,l,i])expect(a.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+ expect(tender.eq).toHaveBeenCalledWith("id",tenderId);expect(o.eq).toHaveBeenCalledWith("canonical_purchase",true);
+ from.mockReset().mockReturnValueOnce(tender).mockReturnValueOnce(q([item,{...item,id:"another"}]));expect(await (await GET(req())).json()).toMatchObject({samples:[],reason:"ambiguous"});expect(from).toHaveBeenCalledTimes(2);
+});
