@@ -71,7 +71,7 @@ export function parseScopeWorkbook(file:Buffer,name:string,mapping:ScopeMapping)
 }
 export async function readScopeUpload(request:Request){
  const len=request.headers.get("content-length");if(len&&(!/^\d+$/.test(len)||Number(len)>MAX_SCOPE_XLSX_BYTES))fail("Plik przekracza 2 MB.");
- if(request.headers.get("content-type")!=="application/octet-stream"||!request.body)fail("Oczekiwano jednego pliku binarnego XLSX.");
+ if(request.headers.get("content-type")!=="application/octet-stream"||!request.body)fail("Oczekiwano jednego pliku binarnego XLSX lub PDF.");
  const r=request.body.getReader(),parts:Uint8Array[]=[];let total=0;
  try{while(true){const {done,value}=await r.read();if(done)break;total+=value.length;if(total>MAX_SCOPE_XLSX_BYTES){await r.cancel();fail("Plik przekracza 2 MB.");}parts.push(value);}}finally{r.releaseLock();}
  return Buffer.concat(parts,total);
