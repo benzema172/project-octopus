@@ -14,11 +14,15 @@ import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderMarketComparison from "./TenderMarketComparison";
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
+import TenderContractRisk from "./TenderContractRisk";
+import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderCompare from "./TenderCompare";
 import TenderBuyerHistory from "./TenderBuyerHistory";
 import TenderAgendaExport from "./TenderAgendaExport";
 import TenderFitScore from "./TenderFitScore";
 import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
+import TenderClarificationImpact from "./TenderClarificationImpact";
+import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
@@ -202,7 +206,9 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
 function DocumentRevisions({ detail, canWrite, busy, mutate }: { detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
+    <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
     <TenderDocumentDiff key={detail.tender.id} documents={detail.documents}/>
+    <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
@@ -315,7 +321,7 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
   </section>;
 }
 
-function ClarificationQueue({ detail, busy, canResolve, mutate }: {detail:Detail;busy:boolean;canResolve:boolean;mutate:Mutate}) {
+function ClarificationQueue({ workspaceId, detail, busy, canResolve, mutate }: {workspaceId:string;detail:Detail;busy:boolean;canResolve:boolean;mutate:Mutate}) {
   const events=detail.events??[];
   const resolutions=new Map(events.filter(event=>event.kind==="clarification_resolved").map(event=>[event.detail?.event_id,event]));
   const answers=events.filter(event=>event.kind==="clarification_logged");
@@ -339,14 +345,17 @@ function ClarificationQueue({ detail, busy, canResolve, mutate }: {detail:Detail
           {baseline!==undefined&&<small className={styles.muted}>Wersja przy rejestracji odpowiedzi: {baseline||"brak zapisanej wyceny"}.</small>}
           {sourceLink(answer.detail?.source_url,"Otwórz źródło odpowiedzi")}
           {resolved?<p className={styles.body}><strong>Decyzja:</strong> {resolved.detail?.resolution} · {resolved.detail?.estimate_revision ? "Powiązana wersja kosztorysu: "+resolved.detail.estimate_revision : "Bez zmiany wyceny"}</p>:
-            canResolve&&<form key={latest} className={styles.stack} onSubmit={async(event)=>{
+            canResolve?<form key={latest} className={styles.stack} onSubmit={async(event)=>{
               event.preventDefault();
               const data=new FormData(event.currentTarget);
               const choice=formString(data,"estimate_revision");
-              const resolution=formString(data,"resolution").trim();
-              if(!resolution||(choice!=="none"&&(!linkable||choice!==String(latest))))return;
+              const rawResolution=formString(data,"resolution").trim();
+              const resolution=appendImpactLinks(rawResolution,data.getAll("impactPosition"));
+              if(!resolution){window.alert("Skróć uzasadnienie lub zmniejsz liczbę wybranych pozycji do 3000 znaków.");return;}
+              if(!rawResolution||(choice!=="none"&&(!linkable||choice!==String(latest))))return;
               await mutate("resolveClarification",{tenderId:detail.tender.id,eventId:answer.id,resolution,affectsEstimate:choice!=="none",revision:choice==="none"?undefined:Number(choice)},"Zapisano decyzję o wpływie odpowiedzi.");
             }}>
+              <TenderClarificationImpact key={answer.id+":"+latest} workspaceId={workspaceId} tenderId={detail.tender.id} excerpt={answer.detail?.excerpt} latest={latest} canSelect/>
               <Field label="Decyzja i uzasadnienie"><textarea name="resolution" maxLength={3000} required placeholder="Co sprawdzono i co zmieniono?"/></Field>
               <Field label="Powiązanie z wyceną"><select defaultValue="" name="estimate_revision" required>
                 <option value="" disabled>Wybierz po sprawdzeniu odpowiedzi</option>
@@ -355,7 +364,7 @@ function ClarificationQueue({ detail, busy, canResolve, mutate }: {detail:Detail
               </select></Field>
               <small className={styles.muted}>{linkable?"Jeśli odpowiedź zmienia zakres lub kwoty, powiąż ją dopiero po sprawdzeniu rewizji.":"Aby powiązać zmianę kwot, zapisz nową wersję kosztorysu po rejestracji tej odpowiedzi."}</small>
               <button type="submit" className={styles.button} disabled={busy}>Zapisz decyzję</button>
-            </form>}
+            </form>:<TenderClarificationImpact key={answer.id+":"+latest} workspaceId={workspaceId} tenderId={detail.tender.id} excerpt={answer.detail?.excerpt} latest={latest} canSelect={false}/>}
         </div>
       </details>;
     })}
@@ -508,7 +517,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     </section>
     <section className={styles.panel} aria-label="Odpowiedzi zamawiającego">
       <h3>Odpowiedzi zamawiającego i wpływ na kosztorys</h3>
-      <ClarificationQueue key={tender.id} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
+      <ClarificationQueue key={tender.id} workspaceId={workspaceId} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
       {canWrite&&<details><summary>Dodaj odpowiedź zamawiającego</summary>
         <form className={styles.stack} onSubmit={async(e)=>{
           e.preventDefault();const form=e.currentTarget,d=new FormData(form);
