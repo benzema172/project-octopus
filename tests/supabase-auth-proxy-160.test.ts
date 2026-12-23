@@ -24,5 +24,6 @@ describe("Supabase SSR session proxy", () => {
   it("does not run the proxy for immutable Next assets and common image files", () => {
     expect(rootProxy).toContain("_next/static|_next/image|favicon.ico");
     expect(rootProxy).toContain("svg|png|jpg|jpeg|gif|webp");
+    expect(rootProxy).toContain("favicon.ico|tender-ocr-v7/|");
   });
 });

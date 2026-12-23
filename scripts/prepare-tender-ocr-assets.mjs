@@ -1,0 +1,26 @@
+import { mkdir, copyFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+const require = createRequire(import.meta.url);
+const root = path.dirname(require.resolve("tesseract.js/package.json"));
+const core = path.dirname(require.resolve("tesseract.js-core/package.json"));
+const data = lang => path.dirname(require.resolve("@tesseract.js-data/"+lang+"/package.json"));
+const output = path.join(process.cwd(),"public/tender-ocr-v7");
+await mkdir(output,{recursive:true});
+const files = [
+ ["tesseract.min.js",path.join(root,"dist/tesseract.min.js")],
+ ["worker.min.js",path.join(root,"dist/worker.min.js")],
+ ["tesseract-core-lstm.wasm.js",path.join(core,"tesseract-core-lstm.wasm.js")],
+ ["pol.traineddata.gz",path.join(data("pol"),"4.0.0_best_int/pol.traineddata.gz")],
+ ["eng.traineddata.gz",path.join(data("eng"),"4.0.0_best_int/eng.traineddata.gz")],
+ ["tesseract.LICENSE.txt",path.join(root,"LICENSE.md")],
+ ["tesseract-core.LICENSE.txt",path.join(core,"LICENSE")],
+ ["worker.min.js.LICENSE.txt",path.join(root,"dist/worker.min.js.LICENSE.txt")],
+ ["tesseract.min.js.LICENSE.txt",path.join(root,"dist/tesseract.min.js.LICENSE.txt")],
+ ["run.js",path.join(process.cwd(),"scripts/ocr/run.js")]
+];
+let total=0;
+for(const [,source] of files) total+=(await stat(source)).size;
+if(total>11*1024*1024) throw Error("Tender OCR: przekroczono budżet zasobów 11 MiB");
+for(const [name,source] of files) await copyFile(source,path.join(output,name));
+console.log("Tender OCR: zasoby lokalne",total,"B");

@@ -5,7 +5,7 @@ const eslintConfig = [
   ...nextCoreWebVitals,
   ...nextTypescript,
   {
-    ignores: [".next/**", "node_modules/**", "coverage/**"]
+    ignores: [".next/**", "node_modules/**", "coverage/**", "public/tender-ocr-v7/**"]
   },
   {
     // Dane rejestru i podkładu mapy są generowanymi, nieedytowalnymi literalami.
