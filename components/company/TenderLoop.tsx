@@ -12,6 +12,7 @@ import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
 import TenderFreeAi from "./TenderFreeAi";
 import TenderLocalAi from "./TenderLocalAi";
+import {mergeAiKeywordDraft} from "@/lib/tenders/ai-keywords";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderPlanRadar from "./TenderPlanRadar";
@@ -122,13 +123,14 @@ function Field({ label, children, full }: { label: string; children: ReactNode; 
 function Fact({ title, children }: { title: string; children: ReactNode }) { return <div><dt>{title}</dt><dd>{children || "Nie ustalono"}</dd></div>; }
 type Mutate = (action: string, extra?: Record<string, unknown>, message?: string) => Promise<boolean>;
 
-function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings; runs: Run[]; canWrite: boolean; busy: boolean; mutate: Mutate }) {
+function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { workspaceId:string;profile: Settings; runs: Run[]; canWrite: boolean; busy: boolean; mutate: Mutate }) {
   const profileKey = JSON.stringify(profile);
   const last = runs[0];
   const [radius,setRadius]=useState(Math.max(1,Math.min(MAX_RADIUS_KM,Math.round(profile.radius_km))));
   const [lat,setLat]=useState(String(profile.center_lat??"")), [lon,setLon]=useState(String(profile.center_lon??""));
   const [area,setArea]=useState(profile.area_label);
   const [mapOpen,setMapOpen]=useState(false);
+  const [keywordsDraft,setKeywordsDraft]=useState(profile.keywords.join("\n")),[keywordNotice,setKeywordNotice]=useState("");
   return <section className={styles.panel}>
     <div className={workspaceStyles.viewHead}><div><h2>Profil monitorowania</h2><p>{profile.enabled ? "Włączony" : "Wyłączony"} · {profile.area_label} + {profile.radius_km} km</p></div></div>
     <div className={styles.stack}>
@@ -150,13 +152,15 @@ function Profile({ profile, runs, canWrite, busy, mutate }: { profile: Settings;
           <div className={styles.grid}>{Object.entries(industryChoices).map(([id,label])=><label key={id} className={styles.check}><input name="industries" value={id} type="checkbox" defaultChecked={profile.industries.includes(id as Industry)} />{label}</label>)}</div>
           <small>Zaznacz wszystkie, które Cię interesują. Własne słowa kluczowe poszerzają wybór w pobranych robotach i usługach; nie zastępują weryfikacji zakresu.</small>
         </fieldset>
-        <Field label="Dodatkowe słowa kluczowe (osobne wiersze lub przecinki)" full><textarea name="keywords" defaultValue={profile.keywords.join("\n")} placeholder="np. konkretne roboty, urządzenia, technologie" /></Field>
+        <Field label="Dodatkowe słowa kluczowe (osobne wiersze lub przecinki)" full><textarea name="keywords" value={keywordsDraft} onChange={e=>{setKeywordsDraft(e.currentTarget.value);setKeywordNotice("");}} placeholder="np. konkretne roboty, urządzenia, technologie" /></Field>
+        {keywordNotice&&<p role="status" className={styles.notice+" "+styles.full}>{keywordNotice}</p>}
         <fieldset className={`${styles.full} ${styles.profileChoices}`}><legend>Oficjalne źródła</legend><div className={styles.grid}>
           <label className={styles.check}><input name="sources" value="bzp" type="checkbox" defaultChecked={profile.sources.includes("bzp")} />BZP / e-Zamówienia</label>
           <label className={styles.check}><input name="sources" value="ted" type="checkbox" defaultChecked={profile.sources.includes("ted")} />TED (UE)</label>
         </div><small>Nie jest to komplet wszystkich platform. Sprawdź wynik ostatniego skanu.</small></fieldset>
         <div className={`${styles.actions} ${styles.full}`}><button disabled={busy} className={styles.primary}>Zapisz profil</button></div>
       </form>}
+      {canWrite&&<TenderFreeAi key={`free-ai-${workspaceId}`} workspaceId={workspaceId} onUseKeywords={terms=>{const merged=mergeAiKeywordDraft(keywordsDraft,terms);setKeywordsDraft(merged.draft);setKeywordNotice(`Dodano ${merged.added.length}, pominięto ${merged.skipped} (powtórzenia lub limit). Sprawdź listę i kliknij Zapisz profil, jeśli chcesz zmienić zakres.`);}}/>}
       {!canWrite && <p className={styles.muted}>Źródła: {profile.sources.join(", ") || "nie skonfigurowano"} · Branże: {profile.industries.map(id=>industryChoices[id]).join(", ") || "tylko słowa kluczowe"}</p>}
       <div className={styles.stack}>
         <h3>Ostatnie skany</h3>
@@ -898,8 +902,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             </form>
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
-          <Profile key={JSON.stringify(profile)} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
-          {canSettings&&<TenderFreeAi key={`free-ai-${workspaceId}`} workspaceId={workspaceId}/>}
+          <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
