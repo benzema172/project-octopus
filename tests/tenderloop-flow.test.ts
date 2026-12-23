@@ -23,6 +23,7 @@ vi.mock("@/lib/tenders/offer-review", () => import("../lib/tenders/offer-review"
 vi.mock("@/lib/tenders/industries", () => import("../lib/tenders/industries"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/planned-value", () => import("../lib/tenders/planned-value"));
+vi.mock("@/lib/tenders/qualification-matrix", () => import("../lib/tenders/qualification-matrix"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
@@ -114,6 +115,15 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     }
     const created = await post("create", { tender: { title: "Syntetyczna sieć wodociągowa" } }, 201);
     tenderId = created.tender.id;
+    const matrixRows=Object.fromEntries(["references","permissions","insurance","personnel","wadium"].map(key=>[key,{requirement:"",source:"",companyEvidence:"",decision:"unknown"}]));
+    matrixRows.references={requirement:"Dwie roboty",source:"SWZ pkt 5.2",companyEvidence:"Dwa odnotowane protokoły",decision:"met"};
+    await post("saveQualificationMatrix",{rows:matrixRows,caseVersion:"stale"},409);
+    const validCase=await post("update",{patch:{formal_checklist:{fit_references:true}}},200);
+    const matrix=await post("saveQualificationMatrix",{rows:matrixRows,caseVersion:new Date(validCase.tender.updated_at).toISOString()},200);
+    expect(matrix.tender.formal_checklist).toMatchObject({fit_references:true,qualification_matrix:{rows:{references:matrixRows.references}}});
+    const edited=await post("update",{patch:{formal_checklist:{fit_references:true,scope:true}}},200);
+    expect(edited.tender.formal_checklist.qualification_matrix.rows.references).toEqual(matrixRows.references);
+
     const confirmedValue={amount_pln:500000,basis:"net",kind:"official_estimate",source_url:"https://example.test/notice",evidence:"Syntetyczny dokument: punkt 4",confirmed:true};
     await post("setTenderValue",{value:{...confirmedValue,confirmed:false}},400);
     await post("setTenderValue",{value:{...confirmedValue,kind:"buyer_budget",basis:"gross"}},400);

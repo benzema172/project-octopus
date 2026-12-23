@@ -16,6 +16,7 @@ import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
+import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
 import TenderCompare from "./TenderCompare";
 import TenderBuyerHistory from "./TenderBuyerHistory";
 import TenderAgendaExport from "./TenderAgendaExport";
@@ -23,6 +24,7 @@ import TenderFitScore from "./TenderFitScore";
 import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
 import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
+import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
 import { TenderValueSettings,TenderValueEditor } from "./TenderValue";
@@ -47,7 +49,7 @@ type Tender = {
 } & TenderValue & PlannedTenderValue & GeoReviewFields & WorksiteFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
 type Run = { id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
-type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null };
+type Question = { id: string; title?: string | null; body: string; evidence?: unknown; status: string; version: number; receipt?: unknown; created_at?: string | null; document_id?: string | null };
 type Revision = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version?: number | string | null; created_at?: string | null };
 type Index = { tenders: Tender[]; settings?: Partial<Settings> | null; runs?: Run[]; counts:IndexCounts; index:IndexPage };
 type ReadResult={key:string;workspaceId:string;data:Index};
@@ -276,11 +278,12 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
     {!phaseAllowsDrafting && <p className={styles.notice}>Propozycje i nowe szkice są dostępne po drugiej decyzji: „Bierz 2”.</p>}
     {canWrite && phaseAllowsDrafting && !detail.documents.some((doc) => doc.content_excerpt?.trim()) && <p className={styles.muted}>Aby wygenerować propozycje, dodaj najpierw wyciąg z dokumentu lub treść korekty.</p>}
     {!detail.questions.length && <p className={styles.muted}>Nie zapisano jeszcze pytań.</p>}
+    <TenderQuestionReview questions={detail.questions} documents={detail.documents}/>
     {detail.questions.map((question) => {
       const editable = ["draft", "proposed", "manual"].includes(question.status);
       const approved = question.status === "approved";
       const sent = ["sent", "recorded"].includes(question.status);
-      return <article key={`${question.id}:${question.version}`} className={`${styles.listItem} ${styles.stack}`}>
+      return <article id={questionAnchor(question)} key={`${question.id}:${question.version}`} className={`${styles.listItem} ${styles.stack}`}>
         <div className={styles.toolbar}>
           <h3>{question.title || "Pytanie bez tytułu"}</h3>
           <span className={styles.chip}>{approved ? "Zatwierdzone" : sent ? "Zapisano wysłanie" : editable ? "Szkic" : question.status} · wersja {question.version}</span>
@@ -502,6 +505,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,plannedValue},"Zapisano wartość planowaną.")}/>
       {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
+    <TenderQualificationMatrix key={`matrix-${tender.id}-${tender.updated_at??""}`} checklist={tender.formal_checklist} wadium={tender.wadium} canWrite={canWrite} busy={busy} pendingClarifications={detail.pendingClarifications?.length??0} onSave={rows=>mutate("saveQualificationMatrix",{tenderId:tender.id,caseVersion:tender.updated_at,rows},"Zapisano macierz kwalifikacji.")}/>
     <TenderBuyerHistory key={tender.id+":"+(tender.updated_at??"")} workspaceId={workspaceId} tenderId={tender.id} buyer={tender.buyer}/>
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
     </>}

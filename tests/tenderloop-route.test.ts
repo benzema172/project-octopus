@@ -29,6 +29,7 @@ vi.mock("@/lib/tenders/tender-index", () => import("../lib/tenders/tender-index"
 vi.mock("@/lib/tenders/regional-rotation", () => import("../lib/tenders/regional-rotation"));
 vi.mock("@/lib/tenders/value", () => import("../lib/tenders/value"));
 vi.mock("@/lib/tenders/planned-value", () => import("../lib/tenders/planned-value"));
+vi.mock("@/lib/tenders/qualification-matrix", () => import("../lib/tenders/qualification-matrix"));
 vi.mock("@/lib/tenders/bzp-regions", () => import("../lib/tenders/bzp-regions"));
 vi.mock("@/lib/tenders/estimate-workbook", () => import("../lib/tenders/estimate-workbook"));
 vi.mock("@/lib/tenders/questions", () => ({ draftTenderQuestions: vi.fn() }));
