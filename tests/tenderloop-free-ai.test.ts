@@ -45,3 +45,10 @@ describe("public-only free AI",()=>{
   }
  });
 });
+it("never displays a response echoing an inference key or flagged as BYOK",async()=>{
+ const key="sk-or-v1-"+"x".repeat(64);
+ for(const bad of [{model:id,usage:{cost:0},choices:[{message:{content:key}}]},{model:id,usage:{cost:0,is_byok:true},choices:[{message:{content:"x"}}]}]){
+  const mock=vi.fn().mockResolvedValueOnce(response({data:[model]})).mockResolvedValueOnce(response(bad));
+  await expect(runFreeAi(parseFreeAiInput(publicInput),key,mock)).rejects.toThrow();
+ }
+});

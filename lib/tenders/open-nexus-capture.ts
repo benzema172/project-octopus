@@ -1,5 +1,5 @@
 /** Single authorized transport from the read-only CSV adapter to the isolated
- * public cache. Not imported by the application, not scheduled. Explicitly
+ * public cache. Daily/optional hourly dispatch, always after a DB claim. Explicitly
  * typed RPC wrapper avoids any case mutation or workspace identifier.
  */
 import {fetchOpenNexusHourly,type OpenNexusNotice,type OpenNexusResult} from "./open-nexus-hourly";

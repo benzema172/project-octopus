@@ -1,0 +1,13 @@
+{
+  "name": "static-similarity-mrl-multilingual-int8-128",
+  "repository": "univo-models/static-similarity-mrl-multilingual-int8-128",
+  "revision": "ee7c2cb71e6948246b2bf45ef47083d215d69f2a",
+  "base": "sentence-transformers/static-similarity-mrl-multilingual-v1",
+  "baseRevision": "b68f4122911bcffcd6e1f695f2d99cd6788972d8",
+  "license": "Apache-2.0",
+  "files": [
+    {"name":"model.safetensors","size":13552600,"sha256":"73e3c5e5496b5ddf9070238139b701839d763a479ab8023ec25bc951f780b6fc"},
+    {"name":"tokenizer.json","size":1715270,"sha256":"88d69c30a2a4395cf169631e47f3c4fbb95d300650028d541ec531ed18eb0ff1"},
+    {"name":"LICENSE","size":11358,"sha256":"cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"}
+  ]
+}

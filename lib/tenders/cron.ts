@@ -1,4 +1,5 @@
 import "server-only";
+import {discoverOfficialPlans} from "./plan-discovery";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceSupabaseClient } from "@/lib/supabase/service";
@@ -50,11 +51,14 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
     // Public feed results can be fetched once, then filtered per workspace.
     let all: ReturnType<typeof fetchTenderFeeds> | undefined;
     const loadShared=()=>all??=fetchTenderFeeds({now,deferAddresses:true,sources:[...new Set(data.flatMap(s=>s.sources))],...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),geocodeRelevant:n=>data.some(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)),geocodePriority:n=>localityPriority(n,data.filter(s=>s.sources.includes(n.source)&&isTenderRelevant(n,s.keywords,s.industries)))});
+    let plans:ReturnType<typeof discoverOfficialPlans>|undefined;
+    const loadPlans=()=>plans??=discoverOfficialPlans();
     const results=[];
     for(const settings of data.slice(0,50)){
       try{
         const allowed=new Set(settings.sources);
         const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),now,
+          ...(!regional&&!options.repairWorkspace&&{loadPlanDiscovery:loadPlans}),
           loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});
       }catch{results.push({workspaceId:settings.workspace_id,status:"error"});}

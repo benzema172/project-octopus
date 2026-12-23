@@ -5,6 +5,7 @@ import {hasDomainAccess} from "@/lib/authorization";
 import {createServiceSupabaseClient} from "@/lib/supabase/service";
 import {parseScopeWorkbook,readScopeMapping,readScopeUpload} from "../../../../../lib/tenders/scope-workbook";
 import {parseScopePdf,readPdfScopeMapping} from "../../../../../lib/tenders/scope-pdf";
+import {parseScopeAth} from "../../../../../lib/tenders/scope-ath";
 export const runtime="nodejs";
 export const maxDuration=20;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,7 +26,8 @@ export async function POST(request:Request){
  try{
   if(p.getAll("fileName").length!==1)return reply({error:"Brak nazwy pliku."},400);
   if(p.get("format")==="pdf"){const mapping=readPdfScopeMapping(p),bytes=await readScopeUpload(request);return reply(await parseScopePdf(bytes,p.get("fileName")??"",mapping));}
+  if(p.get("format")==="ath")return reply(parseScopeAth(await readScopeUpload(request),p.get("fileName")??""));
   const mapping=readScopeMapping(p),bytes=await readScopeUpload(request);
   return reply(parseScopeWorkbook(bytes,p.get("fileName")??"",mapping));
- }catch(e){return reply({error:e instanceof Error?e.message.slice(0,2000):"Nie udało się odczytać XLSX."},400);}
+ }catch(e){return reply({error:e instanceof Error?e.message.slice(0,2000):"Nie udało się odczytać pliku."},400);}
 }

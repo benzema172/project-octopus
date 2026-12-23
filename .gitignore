@@ -19,3 +19,9 @@ supabase/.temp/
 
 # Local-only OCR assets generated from pinned dependencies
 /public/tender-ocr-v7/
+
+# Semantic weights, generated from fixed licensed artifacts
+/public/tender-semantic-v1/model.safetensors
+/public/tender-semantic-v1/tokenizer.json
+/public/tender-semantic-v1/LICENSE
+/public/tender-semantic-v1/*.tmp

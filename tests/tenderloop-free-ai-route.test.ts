@@ -1,10 +1,14 @@
 import {beforeEach,afterEach,expect,it,vi} from "vitest";
 import {GET,POST} from "../app/api/company/tenders/free-ai/route";
-const auth=vi.hoisted(()=>({user:vi.fn(),role:vi.fn(),access:vi.fn()}));
+const auth=vi.hoisted(()=>({user:vi.fn(),role:vi.fn(),access:vi.fn(),rpc:vi.fn()}));
 vi.mock("@/lib/auth",()=>({getRequestUser:auth.user}));
 vi.mock("@/lib/authorization",()=>({hasDomainAccess:auth.access}));
 vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:auth.role}));
 vi.mock("@/lib/tenders/free-ai",()=>import("../lib/tenders/free-ai"));
+vi.mock("@/lib/tenders/gemini-free",()=>import("../lib/tenders/gemini-free"));
+vi.mock("@/lib/tenders/openrouter-vault",()=>import("../lib/tenders/openrouter-vault"));
+vi.mock("server-only",()=>({}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({rpc:auth.rpc})}));
 const workspace="00000000-0000-4000-8000-000000000001";
 const path="https://test/api/company/tenders/free-ai?workspaceId="+workspace;
 const model={id:"a/b:free",name:"B",context_length:12000,pricing:{prompt:"0",completion:"0"},architecture:{input_modalities:["text"],output_modalities:["text"]}};
@@ -12,7 +16,7 @@ const input={publicOnly:true,model:model.id,task:"search",fragment:"Przebudowa u
 const post=(body:unknown)=>new Request(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
 const fetcher=vi.fn();
 beforeEach(()=>{
- vi.resetAllMocks();vi.stubEnv("TENDERLOOP_FREE_AI_ENABLED","true");vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_KEY","test-key");
+ vi.resetAllMocks();vi.stubEnv("TENDERLOOP_FREE_AI_ENABLED","true");vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_KEY","sk-or-v1-"+ "a".repeat(64));vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",workspace);auth.rpc.mockResolvedValue({data:{recorded:false,configured:false,secret:null},error:null});
  vi.stubGlobal("fetch",fetcher);auth.user.mockResolvedValue({id:"actor"});auth.role.mockResolvedValue("admin");auth.access.mockResolvedValue(true);
 });
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -42,8 +46,15 @@ it("rejects unconfirmed text or paid model before provider",async()=>{
  expect(fetcher).not.toHaveBeenCalled();
 });
 it("manual authenticated complete roundtrip and cooldown",async()=>{
- fetcher.mockResolvedValueOnce(new Response(JSON.stringify({data:[model]}))).mockResolvedValueOnce(new Response(JSON.stringify({data:[model]}))).mockResolvedValueOnce(new Response(JSON.stringify({model:model.id,usage:{cost:0},choices:[{message:{content:"podpowiedź"}}]})));
+ fetcher.mockResolvedValueOnce(new Response(JSON.stringify({data:[model]}))).mockResolvedValueOnce(new Response(JSON.stringify({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}}))).mockResolvedValueOnce(new Response(JSON.stringify({data:[model]}))).mockResolvedValueOnce(new Response(JSON.stringify({model:model.id,usage:{cost:0},choices:[{message:{content:"podpowiedź"}}]})));
  const catalog=await GET(new Request(path));expect(catalog.status).toBe(200);expect(await catalog.json()).toMatchObject({enabled:true,models:[{id:model.id}]});
  const result=await POST(post(input));expect(result.status).toBe(200);expect(await result.json()).toMatchObject({answer:"podpowiedź",costUsd:0});
- expect((await POST(post(input))).status).toBe(429);expect(fetcher).toHaveBeenCalledTimes(3);
+ expect((await POST(post(input))).status).toBe(429);expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it("Gemini remains independent of existing Gemini key or OpenRouter key and never calls provider when unconfigured",async()=>{
+ vi.stubEnv("TENDERLOOP_GEMINI_FREE_ENABLED","false");
+ vi.stubEnv("GEMINI_API_KEY","existing-app-key");
+ expect(await (await GET(new Request(path+"&provider=gemini&catalog=1"))).json()).toEqual({enabled:false,models:[]});
+ expect((await POST(new Request(path+"&provider=gemini",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,model:"gemini-3.5-flash-lite"})}))).status).toBe(503);
+ expect(fetcher).not.toHaveBeenCalled();
 });

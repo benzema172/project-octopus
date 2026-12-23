@@ -21,13 +21,15 @@ export function searchDocumentExcerpts(question:string,docs:readonly ChatDocumen
     // Only the stored extraction's explicit page markers; never infer a page from the offset.
     const nativePdf=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/.test(excerpt)&&/\.pdf$/i.test(d.title);
     const ocrHeader=excerpt.match(/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/);
-    let pageLabel=ocrHeader&&Number(ocrHeader[1])<=Number(ocrHeader[2])?Number(ocrHeader[1]):undefined;
+    const localPdfOcr=excerpt.match(/^\[Wyciąg OCR: strona ([1-9]\d{0,2})\/([1-9]\d{0,2}) \(z PDF\); SHA-256 PDF: [a-f0-9]{64}; PDFium i Tesseract lokalnie \(pol\+eng\);/);
+    const ocr=ocrHeader??localPdfOcr;
+    let pageLabel=ocr&&Number(ocr[1])<=Number(ocr[2])&&Number(ocr[2])<=200?Number(ocr[1]):undefined;
     if(nativePdf)pageLabel=undefined;
     // Split paragraphs into exact, contiguous chunks, retaining original character offsets.
     for(const match of excerpt.matchAll(/[^\r\n]+/gu)){
       const line=match[0];const marker=nativePdf?line.match(/^\[Strona ([1-9]|1\d|20)\]$/):null;
       if(marker){const next=Number(marker[1]);pageLabel=pageLabel===undefined||next>pageLabel?next:undefined;continue;}
-      if(match.index===0&&(nativePdf||ocrHeader))continue;
+      if(match.index===0&&(nativePdf||ocr))continue;
       for(let p=0;p<line.length;){
         let end=Math.min(p+MAX_QUOTE,line.length);if(end<line.length){const boundary=line.lastIndexOf(" ",end);if(boundary>p+MAX_QUOTE/2)end=boundary;}
         const chunk=line.slice(p,end),quote=chunk.trim(),offset=(match.index??0)+p+chunk.indexOf(quote);
