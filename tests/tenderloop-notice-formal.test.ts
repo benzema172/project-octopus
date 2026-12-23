@@ -9,6 +9,11 @@ describe("formal hints from official original BZP fields",()=>{
   expect(result?.qualifications[0].text).toContain("referencje");
   expect(readNoticeFormalEvidence(result)).toEqual(result);
  });
+ it("fails closed on truncated text/oversize numbered fields and zero-valued alternatives",()=>{
+  expect(extract(prefix+suffix.replace("6.5.)"," ".repeat(1)+"x".repeat(22000)+" 13 500 zł 6.5.)"))?.wadiumAmount).toBeNull();
+  expect(extract(prefix+suffix+"x".repeat(512*1024))).toBeNull();
+  expect(extract(prefix+suffix.replace("12 500,00 zł.","12 500,00 zł lub 0 zł."))?.wadiumAmount).toBeNull();
+ });
  it("does not compute a total for lots or when scope is unknown",()=>{
   for(const p of [prefix.replace("ofert częściowych: Nie","ofert częściowych: Tak"),prefix.replace("4.1.8.) Możliwe jest składanie ofert częściowych: Nie","")]){
    expect(extract(p+suffix)).toMatchObject({wadium:"yes",wadiumAmount:null});

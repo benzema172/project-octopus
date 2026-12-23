@@ -16,7 +16,9 @@ function blocks(text:string){
  const fields=new Map<string,string[]>(),markers=[...text.matchAll(FIELD)];
  for(let i=0;i<markers.length;i++){
   const m=markers[i],start=m.index!+m[0].length,end=markers[i+1]?.index??text.length;
-  const body=text.slice(start,Math.min(end,start+20000)).split(/\bSEKCJA\s+[IVX]+\b/i)[0].trim();
+  const body=text.slice(start,end).split(/\bSEKCJA\s+[IVX]+\b/i)[0].trim();
+  // Oversized sections cannot establish completeness or a single amount.
+  if(body.length>20000){fields.set(m[1],["", ""]);continue;}
   fields.set(m[1],[...(fields.get(m[1])??[]),body]);
  }
  return fields;
@@ -42,13 +44,14 @@ const quote=(field:NoticeExcerpt["field"],text:string,keyword:RegExp,max=360):No
  if(!excerpt||excerpt.length>max||privateCoordinates.test(excerpt))return null;
  return {field,text:excerpt,fragment:start>0||end<text.length};
 };
-const currency=/\b([1-9]\d{0,2}(?:[ .]\d{3}){1,4}|[1-9]\d{0,11})(?:,(\d{2}))?\s*(?:zł(?:otych)?|PLN)(?!\p{L})/giu;
+const currency=/\b([1-9]\d{0,2}(?:[ .]\d{3}){1,4}|[1-9]\d{0,11}|0)(?:,(\d{2}))?\s*(?:zł(?:otych)?|PLN)(?!\p{L})/giu;
 function money(match:RegExpMatchArray){
  const n=Number(match[1].replace(/[ .]/g,"")+"."+(match[2]??"00"));
  return Number.isFinite(n)&&n>0&&n<=100_000_000_000?n:null;
 }
 export function extractBzpFormalEvidence(normalizedText:string):NoticeFormalEvidence|null{
- const text=normalizedText.slice(0,512*1024).replace(/\s+/gu," ").trim(),f=blocks(text);
+ if(normalizedText.length>512*1024)return null;
+ const text=normalizedText.replace(/\s+/gu," ").trim(),f=blocks(text);
  const wadium=yesNo(f,"6.4",/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*/iu);
  const security=yesNo(f,"6.5",/^Zamawiający wymaga zabezpieczenia należytego wykonania umowy\s*[:.]?\s*/iu);
  const participation=yesNo(f,"5.3",/^Warunki udziału w postępowaniu\s*[:.]?\s*/iu);

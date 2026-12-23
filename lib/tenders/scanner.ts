@@ -163,7 +163,8 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   const is_update = kind === "NoticeUpdateNotice" || !external_id.endsWith("/01");
   const officialValue=is_update?null:bzpProcedureEstimate(raw);
   const text = noticeText(raw.htmlBody);
-  const formal=is_update?null:extractBzpFormalEvidence(noticeText(str(raw.htmlBody).slice(0,512*1024).replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,"")));
+  const rawHtml=str(raw.htmlBody);
+  const formal=is_update||rawHtml.length>512*1024?null:extractBzpFormalEvidence(noticeText(rawHtml.replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,"")));
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
   // match an earlier technical tender already captured by the workspace.
