@@ -1,0 +1,72 @@
+import {describe,it,expect} from "vitest";
+import {collectLocalDocumentPassages,rankLocalDocumentCitations,LOCAL_DOCUMENT_PASSAGE_LIMIT,LOCAL_DOCUMENT_QUOTE_LIMIT,LOCAL_DOCUMENT_RESULT_LIMIT} from "../lib/tenders/local-document-semantic";
+import type {ChatDocument} from "../lib/tenders/document-chat";
+const sha="a".repeat(64);
+const native=(body:string)=>`[Wyciąg z lokalnego pliku; SHA-256: ${sha}; odczyt natywny]\r\n${body}`;
+const pdfOcr=(page=42,total=100)=>`[Wyciąg OCR: strona ${page}/${total} (z PDF); SHA-256 PDF: ${sha}; PDFium i Tesseract lokalnie (pol+eng); pewność nieustalona]\nWadium 10 000 zł.`;
+const imageOcr=`[Wyciąg OCR: strona 42/100 (numer podany ręcznie); SHA-256 obrazu: ${sha}; Tesseract lokalnie (pol+eng); pewność nieustalona]\nWadium 20 000 zł.`;
+describe("on-device document retrieval",()=>{
+ it("selects newest exact-title versions, preserves uncertain versions, exact original contiguous quotes and offset, no unsafe link",()=>{
+   const docs=[{id:"old",title:"SWZ.pdf",version:1,content_excerpt:native("[Strona 1]\nStara wersja.")},
+    {id:"new",title:"SWZ.pdf",version:2,source_url:"https://example.test/notice",content_excerpt:native("[Strona 3]\r\nWarunki techniczne.\r\nWymagana polisa OC.\r\n[Strona 8]\r\nPrzedmiot zamówienia obejmuje remont.")},
+    {id:"unknown",title:"SWZ.pdf",version:null,source_url:"javascript:alert(1)",content_excerpt:"Wymagany odbiór techniczny."}];
+   const r=collectLocalDocumentPassages(docs);
+   expect(r.coverage).toMatchObject({records:3,currentRecords:2,readable:2,representedDocuments:2,truncated:0});
+   expect(r.passages.map(p=>p.documentId)).not.toContain("old");
+   for(const p of r.passages){const d=docs.find(d=>d.id===p.documentId)!;expect(d.content_excerpt.slice(p.offset,p.offset+p.quote.length)).toBe(p.quote);expect(p.quote.length).toBeLessThanOrEqual(LOCAL_DOCUMENT_QUOTE_LIMIT);}
+   const p=r.passages.find(p=>p.quote.includes("polisa"))!;
+   expect(p).toMatchObject({pageLabel:3,version:2,sourceUrl:"https://example.test/notice"});
+   expect(p.quote).toContain("\r\n");expect(p.quote).not.toContain("[Strona");
+   expect(r.passages.find(p=>p.quote.includes("remont"))?.pageLabel).toBe(8);expect(r.passages.find(p=>p.documentId==="unknown")?.sourceUrl).toBeNull();
+ });
+ it("only labels recorded native or PDF OCR page markers, not handwritten labels and not an invalid sequence",()=>{
+   const r=collectLocalDocumentPassages([
+     {id:"ocr",title:"OCR PDF",content_excerpt:pdfOcr()},
+     {id:"image",title:"OCR obraz",content_excerpt:imageOcr},
+     {id:"manual",title:"Notatka",content_excerpt:"[Strona 12]\nWadium 1000 zł."},
+     {id:"bad",title:"SWZ.pdf",content_excerpt:native("[Strona 4]\nPunkt A.\n[Strona 2]\nPunkt B.")},
+     {id:"invalid",title:"OCR PDF błędny",content_excerpt:pdfOcr(150,100)},
+     {id:"gemini",title:"Skan",content_excerpt:`[Wyciąg OCR strony 2/6; SHA-256 oryginału: ${sha}; Gemini]\nWadium 1200 zł.`},
+   ]);
+   expect(r.passages.find(p=>p.documentId==="ocr")?.pageLabel).toBe(42);
+   expect(r.passages.find(p=>p.documentId==="gemini")?.pageLabel).toBe(2);
+   for(const id of ["image","manual","bad","invalid"])expect(r.passages.filter(p=>p.documentId===id).every(p=>p.pageLabel===undefined)).toBe(true);
+   expect(r.passages.find(p=>p.documentId==="image")?.quote).toBe("Wadium 20 000 zł.");
+ });
+ it("limits both passage budget and visible document count without starving later files",()=>{
+   const docs:ChatDocument[]=Array.from({length:76},(_,i)=>({id:"d"+i,title:"doc"+i,content_excerpt:("Wymagania techniczne i urządzenia. Roboty ziemne i odwodnienie wykopów. ").repeat(400)}));
+   const r=collectLocalDocumentPassages(docs);
+   expect(r.passages).toHaveLength(LOCAL_DOCUMENT_PASSAGE_LIMIT);
+   expect(r.coverage).toMatchObject({records:75,currentRecords:75,readable:75,representedDocuments:75,truncated:75,documentLimitReached:true,passageLimitReached:true,selectedPassages:LOCAL_DOCUMENT_PASSAGE_LIMIT});
+   expect(new Set(r.passages.slice(0,75).map(p=>p.documentId)).size).toBe(75);
+   expect(r.passages.some(p=>p.documentId==="d75")).toBe(false);
+   expect(r.coverage.totalPassages).toBeGreaterThan(LOCAL_DOCUMENT_PASSAGE_LIMIT);
+ });
+ it("caps exact chunk length and handles surrogate pairs without guessing page numbers",()=>{
+  const text="A".repeat(399)+"😀"+"B".repeat(500);
+  const r=collectLocalDocumentPassages([{id:"a",title:"word",content_excerpt:text}]);
+  for(const p of r.passages){expect(p.quote.length).toBeLessThanOrEqual(LOCAL_DOCUMENT_QUOTE_LIMIT);expect(text.slice(p.offset,p.offset+p.quote.length)).toBe(p.quote);expect(p.quote).not.toMatch(/[\uD800-\uDBFF]$/);}
+  expect(r.passages.map(p=>p.quote).join("")).toBe(text);
+ });
+ it("cannot turn worker text into a new citation; scores must match original opaque passage id",()=>{
+   const docs=Array.from({length:15},(_,i)=>({id:"d"+i,title:"d"+i,content_excerpt:"Warunek "+i+" jest zapisany."}));
+   const r=collectLocalDocumentPassages(docs);
+   const rows=r.passages.map((p,i)=>({id:p.id,score:i/20,quote:"invented"}));
+   const ranked=rankLocalDocumentCitations(r,[...rows,{id:"forged",score:1},{id:r.passages[0].id,score:99},{id:r.passages[1].id,score:0.99}]);
+   expect(ranked.vectorCount).toBe(15);expect(ranked.citations).toHaveLength(LOCAL_DOCUMENT_RESULT_LIMIT);
+   expect(ranked.citations[0].documentId).toBe("d14");
+   for(const p of ranked.citations)expect(docs.find(d=>d.id===p.documentId)?.content_excerpt).toBe(p.quote);
+ });
+ it("repeated identical text on the same recorded page is shown once while vectors are counted",()=>{
+   const r=collectLocalDocumentPassages([{id:"d",title:"SWZ.pdf",content_excerpt:native("[Strona 2]\n"+("Identyczny warunek. ".repeat(20)+"\n").repeat(3)+"[Strona 3]\n"+"Identyczny warunek. ".repeat(20))}]);
+   const rows=r.passages.map(p=>({id:p.id,score:.5}));
+   const result=rankLocalDocumentCitations(r,rows);
+   expect(result.vectorCount).toBe(r.passages.length);
+   expect(result.distinctCount).toBeLessThan(result.vectorCount);
+   expect(new Set(result.citations.map(p=>p.pageLabel))).toEqual(new Set([2,3]));
+ });
+ it("empty extract has no findings, duplicate record ids not counted twice",()=>{
+   const d={id:"id",title:"p",content_excerpt:"   "};
+   expect(collectLocalDocumentPassages([d,d]).coverage).toMatchObject({duplicateRecords:1,readable:0,currentRecords:1,selectedPassages:0});
+ });
+});
