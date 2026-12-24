@@ -65,3 +65,11 @@ describe("TenderLoop regional deadline provenance",()=>{
     expect(regionalDeadlineEvidence([original,{...amendment,published_at:"2026-10-01T08:00:00Z"}]).size).toBe(0);
   });
 });
+it("rejects an exact prior notice with a contradictory procedure reference",()=>{
+ const wrong={...amendment,reference:"another-procedure"};
+ expect(regionalRevisionMatches(original,wrong)).toBe(false);
+ expect(regionalDeadlineEvidence([original,wrong]).size).toBe(0);
+ const fallback={...wrong,reference:"2026/BZP 00000001"};
+ expect(regionalRevisionMatches(original,fallback)).toBe(true);
+ expect(regionalRevisionMatches({...original,revision_key:amendment.external_id},{...amendment,prior_external_id:amendment.external_id})).toBe(true);
+});
