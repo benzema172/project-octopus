@@ -70,6 +70,7 @@ export function compareEstimateRevisions(previous:EstimateInput,current:Estimate
         for(const [key,label] of Object.entries(fieldLabels) as [keyof typeof fieldLabels,string][]){
           if(scalar(p[key])!==scalar(q[key]))changes.push(label);
         }
+        if(JSON.stringify(p.material_purchase_basis??null)!==JSON.stringify(q.material_purchase_basis??null))changes.push("Historyczna cena materiału i dostawa");
         if(JSON.stringify(p.equipment_plan??null)!==JSON.stringify(q.equipment_plan??null))changes.push("Kalkulacja sprzętu");
         if(JSON.stringify(p.transport_plan??null)!==JSON.stringify(q.transport_plan??null))changes.push("Kalkulacja transportu i odbioru");
         if(JSON.stringify(p.soil_balance??null)!==JSON.stringify(q.soil_balance??null))changes.push("Bilans mas ziemnych");

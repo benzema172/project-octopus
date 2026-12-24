@@ -215,11 +215,14 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const transport_plan={version:1,quantity:1,unit:"m",material:"Materiał testowy",volume:1,swell:1,density:1,billing:"included",capacity:null,payload:null,loadedKm:null,returnKm:null,rate:0,tollsPerTrip:0,loadingMode:"included",loadingCost:0,disposalMode:"not_needed",disposalRate:0,route:"Dostawa w koszcie materiału",source:"Fixture",disposalSource:"Brak urobku",reviewed:true};
     const soil_balance={version:1,quantity:1,unit:"m",bank:1,unsuitable:0,reuseBank:1,retainBank:0,reuseCompactedRatio:1,fillCompacted:1,importLooseFactor:1,exportSwell:1,exportRowId:null,exportMode:"none",importRowId:null,importBasis:"none",source:"Test",allocationNote:"Pełne wykorzystanie na miejscu",reviewed:true};
     const dewatering_plan={version:1,quantity:10,unit:"m",zone:"Test A",kind:"groundwater",options:[{method:"pump",label:"Test",suitability:"confirmed",technicalEvidence:"Test",source:"Koszty najmu ujęte osobno w syntetycznym teście",count:1,periodUnit:"day",periods:1,rate:0,installationHours:0,operationHours:10,removalHours:0,installationService:0,operatorService:0,removalService:0,energy:0,mobilization:0,monitoring:0,discharge:0,additional:0}],selected:0,reviewed:true};
-    const second = { ...first, revision: 1, rows: rows.map(row => row.id === "D1" ? { ...row, quantity: 15 } : row.id==="U1"?{...row,equipment_plan,transport_plan,soil_balance}:row.id==="P1"?{...row,dewatering_plan}:row) };
+    const material_purchase_basis={version:1,material:"Rurociąg 12 m",unit:"m",quantity:15,unitPriceNet:100,transport:0,date:"2026-01-02",delivery:"included",deliveryNote:"Syntetyczna dostawa zawarta w cenie",reviewed:true};
+    const second = { ...first, revision: 1, rows: rows.map(row => row.id === "D1" ? { ...row, quantity: 15,material_purchase_basis } : row.id==="U1"?{...row,equipment_plan,transport_plan,soil_balance}:row.id==="P1"?{...row,dewatering_plan}:row) };
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="P1"?{...row,labor_hours:2}:row)}},400);
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="U1"?{...row,soil_balance:{...soil_balance,reuseBank:2}}:row)}},400);
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="U1"?{...row,disposal:1}:row)}},400);
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="U1"?{...row,equipment:201}:row)}},400);
+    await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="D1"?{...row,material:101}:row)}},400);
+    await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="D1"?{...row,material_purchase_basis:{...material_purchase_basis,invoiceNumber:"PRIVATE"}}:row)}},400);
     expect((await post("saveEstimate", { estimate: second }, 201)).revision).toBe(2);
     await post("resolveClarification", { eventId, resolution: "Zmieniono obmiar", affectsEstimate: true, revision: 2 }, 200);
     await post("resolveClarification", { eventId, resolution: "Powtórzenie", affectsEstimate: true, revision: 2 }, 409);
@@ -228,6 +231,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     await post("update", { patch: { status: "priced" } }, 200);
     const cost = await (await get("estimate")).json();
     expect(cost.estimates.revision).toBe(2);
+    expect(cost.estimates.rows.find((row:{id:string})=>row.id==="D1").material_purchase_basis).toEqual(material_purchase_basis);
     expect(cost.estimates.rows.find((row:{id:string})=>row.id==="U1").equipment_plan).toEqual(equipment_plan);
     expect(cost.estimates.rows.find((row:{id:string})=>row.id==="U1").transport_plan).toEqual(transport_plan);
     expect(cost.estimates.rows.find((row:{id:string})=>row.id==="U1").soil_balance).toEqual(soil_balance);
