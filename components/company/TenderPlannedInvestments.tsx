@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
+import {readForecastResponse,type ForecastResponse} from "./tender-forecast-response";
 import type {ForecastRow} from "@/lib/tenders/plan-forecast-view";
 import {INDUSTRY_CATALOG,type TenderIndustry} from "@/lib/tenders/industries";
 import {forecastPeriod,planPeriodElapsed} from "@/lib/tenders/plan-forecast-period";
@@ -8,16 +9,16 @@ import s from "./TenderRotationSettings.module.css";
 import p from "./TenderPlannedInvestments.module.css";
 import TenderPlanRadar from "./TenderPlanRadar";
 type Profile={center_lat:number|null;center_lon:number|null;radius_km:number;area_label:string;industries:TenderIndustry[]};
-type Forecast={initial?:boolean;rows:ForecastRow[];latest:{checkedAt:string;plans:{ref:string;publisher:string;count:number;warnings:string[]}[];unavailable:{ref:string;sourceId:string}[];deferred:number}|null;historyRuns:number};
+
 const money=(n:number|null)=>n===null?"Nieustalona":n.toLocaleString("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:2});
 const fold=(x:string)=>x.toLocaleLowerCase("pl").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
 const statusLabels={added:"Dodana",changed:"Zmieniona",withdrawn:"Wycofana",none:"Bez zmian",unknown:"Status nieustalony"};
 const locLabels={inside:"W promieniu",borderline:"Graniczna",outside:"Poza promieniem",unknown:"Do weryfikacji"};
 export default function TenderPlannedInvestments({workspaceId,canWrite,profile}:{workspaceId:string;canWrite:boolean;profile:Profile}){
- const [data,setData]=useState<Forecast|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[reload,setReload]=useState(0);
+ const [data,setData]=useState<ForecastResponse|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[reload,setReload]=useState(0);
  const [branch,setBranch]=useState("profile"),[location,setLocation]=useState("local"),[query,setQuery]=useState(""),[year,setYear]=useState("all"),[status,setStatus]=useState("active"),[sort,setSort]=useState("period"),[limit,setLimit]=useState(30);
- useEffect(()=>{const controller=new AbortController();fetch("/api/company/tenders/plan-forecast?workspaceId="+encodeURIComponent(workspaceId),{signal:controller.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(body.error??"Błąd odczytu");if(!controller.signal.aborted)setData(body);}).catch(e=>{if(!controller.signal.aborted)setError(e.message??"Błąd odczytu");}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[workspaceId,reload]);
- const refresh=()=>{setLoading(true);setError("");setReload(n=>n+1);};
+ useEffect(()=>{const controller=new AbortController();fetch("/api/company/tenders/plan-forecast?workspaceId="+encodeURIComponent(workspaceId),{signal:controller.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(body.error??"Błąd odczytu");const forecast=readForecastResponse(body);if(!controller.signal.aborted)setData(forecast);}).catch(e=>{if(!controller.signal.aborted){setError(e.message??"Błąd odczytu");setData(null);}}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[workspaceId,reload]);
+ const refresh=()=>{setLoading(true);setError("");setData(null);setReload(n=>n+1);};
  const decorated=(data?.rows??[]).map(r=>{const km=r.location&&profile.center_lat!==null&&profile.center_lon!==null?distanceKm(profile.center_lat,profile.center_lon,r.location.lat,r.location.lon):null;return {...r,elapsed:planPeriodElapsed(r,new Date()),km,loc:tenderScanDistance(km,profile.radius_km,r.location?.accuracy??null) as keyof typeof locLabels};});
  const years=[...new Set(decorated.map(r=>r.planYear))].sort((a,b)=>b-a);
  const filtered=decorated.filter(r=>{

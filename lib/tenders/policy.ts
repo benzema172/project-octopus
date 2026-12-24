@@ -20,6 +20,11 @@ const transitions: Record<TenderStatus, TenderStatus[]> = {
 export function canTransitionTender(from: TenderStatus, to: TenderStatus) {
   return from === to || (transitions[from]?.includes(to) ?? false);
 }
+export function hasRecordedTenderOffer(checklist:unknown){
+  if(!checklist||typeof checklist!=="object"||Array.isArray(checklist))return false;
+  const record=(checklist as Record<string,unknown>).offer_record;
+  return !!record&&typeof record==="object"&&!Array.isArray(record);
+}
 export function questionDraftingAvailable(status: TenderStatus) {
   return status === "detailed" || status === "priced";
 }

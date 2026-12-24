@@ -14,7 +14,7 @@ import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions } from "@/lib/tenders/questions";
 import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
 import {capWagrowiecScope} from "@/lib/tenders/wagrowiec-source-scope";
-import { canTransitionTender, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
+import { canTransitionTender, hasRecordedTenderOffer, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
 import { parseOfferReview } from "@/lib/tenders/offer-review";
 import {marketObservationRevision,marketObservationId,matchesOpeningCase} from "../../../../lib/tenders/market-observation";
 import { makeHypotheticalPrice, money, type MarketOffer } from "@/lib/tenders/market-comparison";
@@ -519,6 +519,10 @@ export async function POST(request:Request){
       return reply({ok:true,message:"Zatwierdzono rozstrzygnięcie."});
     }
     if(action==="update"){
+      // Latest browser forms carry the exact snapshot version they edited.
+      // Retain compatibility for earlier callers, but never silently overwrite
+      // changes when the client has sent a stale version.
+      if(b.caseVersion!==undefined&&b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Odśwież przed zapisem.",409);
       const x=object(b.patch), patch=normalizePatch(x);
       if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
@@ -526,6 +530,7 @@ export async function POST(request:Request){
       if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{})};}
       if("status" in x){
         const next=x.status as TenderStatus;
+        if(tender.status==="archived"&&next!=="archived"&&hasRecordedTenderOffer(tender.formal_checklist))throw new InputError("Archiwum zawiera potwierdzenie złożonej oferty. Zachowaj historię; nie można ponownie uruchomić analizy tej sprawy.",409);
         if(!tenderStatuses.includes(next)||!canTransitionTender(tender.status as TenderStatus,next))throw new InputError("Niedozwolone przejście. Krańcowe decyzje wykonuj w kolejności z karty przetargu.",409);
         if((next==="priced"&&tender.status!=="priced")||(next==="submitted"&&tender.status!=="submitted")){
           const latest=checked(await db.from("tender_estimate_revisions").select("snapshot,revision").eq("workspace_id",workspaceId)
