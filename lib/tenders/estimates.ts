@@ -1,3 +1,4 @@
+import {transportPlanMatches,describeTransportPlan,type TransportPlan} from "./transport-plan";
 import {equipmentPlanMatches,describeEquipmentPlan,type EquipmentPlan} from "./equipment-plan";
 import {reviewScope,validScopeDecisions,type ScopeDecisions} from "./scope-review";
 export const ESTIMATE_VARIANTS = ["boq", "design", "full"] as const;
@@ -19,6 +20,8 @@ export interface EstimateRow {
   /** Optional confirmed whole-row equipment calculation backing equipment/j.m. */
   equipment_plan?: EquipmentPlan;
   transport: number;
+  /** Optional confirmed whole-row haul and disposal calculation. */
+  transport_plan?: TransportPlan;
   disposal: number;
   other: number;
   note?: string | null;
@@ -136,6 +139,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
         absent(value[key]) ? "missing_value" : "invalid_value");
     }
     if(value.equipment_plan!==undefined&&!equipmentPlanMatches(value.equipment_plan,value.quantity,value.unit,value.equipment))detail("equipment_plan","Kalkulacja sprzętu niezgodna z obmiarem, stawką lub potwierdzeniem. Przelicz albo usuń plan i zweryfikuj cenę ręcznie.");
+    if(value.transport_plan!==undefined&&!transportPlanMatches(value.transport_plan,value.quantity,value.unit,value.transport,value.disposal))detail("transport_plan","Kalkulacja transportu lub odbioru niezgodna z obmiarem, stawką lub potwierdzeniem. Przelicz albo odłącz plan.");
     if (rowId) {
       const first = ids.get(rowId);
       if (first) {
@@ -239,9 +243,9 @@ export function exportEstimateCsv(input: unknown, variant: EstimateVariant): str
     ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "M/j.m.", "r-g/j.m.", "S/j.m.", "Transport/j.m.", "Utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
     ...result.rows.map(({ row, unitCost, lineCost }) => [
       row.id, row.label, row.reference, row.unit, row.quantity, row.source, row.material, row.labor_hours,
-      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
+      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
     ]),
-    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
+    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
     [],
     ["Podsumowanie poprawnie wycenionych pozycji", result.pricedSubtotal],
     ["Koszt bezpośredni", result.directCost], ["Podstawa narzutu", result.overheadBase], ["Narzut", result.overheadAmount],

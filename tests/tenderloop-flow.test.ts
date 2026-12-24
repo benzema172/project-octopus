@@ -212,7 +212,9 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     await post("resolveClarification", { eventId, resolution: "Brak jawnej decyzji" }, 400);
     await post("update", { patch: { status: "priced" } }, 409);
     const equipment_plan={version:1,quantity:1,unit:"m",groups:[{label:"Pompa testowa",count:2,periodUnit:"day",periods:5,rate:20,operatorMode:"elsewhere",operatorCost:0,fuelMode:"included",fuelCost:0,source:"Syntetyczna stawka; operator w robociźnie"}],mobilization:0,mobilizationNote:"W stawce testowej",reviewed:true};
-    const second = { ...first, revision: 1, rows: rows.map(row => row.id === "D1" ? { ...row, quantity: 15 } : row.id==="U1"?{...row,equipment_plan}:row) };
+    const transport_plan={version:1,quantity:1,unit:"m",material:"Materiał testowy",volume:1,swell:1,density:1,billing:"included",capacity:null,payload:null,loadedKm:null,returnKm:null,rate:0,tollsPerTrip:0,loadingMode:"included",loadingCost:0,disposalMode:"not_needed",disposalRate:0,route:"Dostawa w koszcie materiału",source:"Fixture",disposalSource:"Brak urobku",reviewed:true};
+    const second = { ...first, revision: 1, rows: rows.map(row => row.id === "D1" ? { ...row, quantity: 15 } : row.id==="U1"?{...row,equipment_plan,transport_plan}:row) };
+    await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="U1"?{...row,disposal:1}:row)}},400);
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="U1"?{...row,equipment:201}:row)}},400);
     expect((await post("saveEstimate", { estimate: second }, 201)).revision).toBe(2);
     await post("resolveClarification", { eventId, resolution: "Zmieniono obmiar", affectsEstimate: true, revision: 2 }, 200);
@@ -223,6 +225,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const cost = await (await get("estimate")).json();
     expect(cost.estimates.revision).toBe(2);
     expect(cost.estimates.rows.find((row:{id:string})=>row.id==="U1").equipment_plan).toEqual(equipment_plan);
+    expect(cost.estimates.rows.find((row:{id:string})=>row.id==="U1").transport_plan).toEqual(transport_plan);
     expect(cost.previousEstimate.revision).toBe(1);
     expect(calculateEstimates(cost.estimates).variants.full.directCost).toBe(2280);
     expect(calculateEstimates(cost.previousEstimate).variants.full.directCost).toBe(1890);
