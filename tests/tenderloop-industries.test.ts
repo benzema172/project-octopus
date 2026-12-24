@@ -145,17 +145,16 @@ describe("TenderLoop scan entrypoint", () => {
     };
     const current = query({ id: "borderline-case" });
     const addEvent = query();
-    const updateCase = query({ id: tracked.id });
-    const changeEvent = query();
+    const rpc=vi.fn().mockResolvedValue({data:{state:"applied",old_deadline:tracked.offer_deadline,new_deadline:"2027-01-03T08:00:00Z"},error:null});
     const apply: Array<ReturnType<typeof query>> = [
-      query({ id: "run" }), query([tracked]), query([]), current, addEvent, query([]), query(), query(), updateCase, changeEvent, query(),
+      query({ id: "run" }), query([tracked]), query([]), current, addEvent, query(),
     ];
     const from = vi.fn().mockImplementation(() => {
       const expected = apply.shift();
       if (!expected) throw new Error("Unexpected DB call");
       return expected;
     });
-    createDb.mockReturnValue({ from });
+    createDb.mockReturnValue({ from,rpc });
     const info = await runTenderScan({reprocessExisting:false,
       workspaceId: "workspace", now: new Date("2026-12-22T09:00:00Z"), mode: "manual",
       settings: { ...settings, industries: [...settings.industries] },
@@ -181,19 +180,18 @@ describe("TenderLoop scan entrypoint", () => {
     expect(addEvent.insert).toHaveBeenCalledWith(expect.objectContaining({
       kind: "source_added", detail: expect.objectContaining({ location_state: "borderline", location_verified: false,original_formal_evidence:expect.objectContaining({wadiumAmount:10000}) }),
     }));
-    expect(updateCase.update).toHaveBeenCalledWith(expect.objectContaining({ revision_key: "V2" }));
-    expect(changeEvent.insert).toHaveBeenCalledWith(expect.objectContaining({ kind: "source_change", tender_id: tracked.id }));
+    expect(rpc).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_revision:"V2",p_tender_id:tracked.id,p_expected_revision:"V1"}));
     expect(apply).toHaveLength(0);
   });
   it("regional backfill keeps only verified future deadlines and applies linked extension",async()=>{
     const original={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:null,status:"new",offer_deadline:"2026-12-21T09:00:00Z",published_at:"2026-12-10T09:00:00Z"};
-    const claim=vi.fn().mockResolvedValue({data:{state:"claimed",id:"run",run_key:"regional:PL30:d15-22:2026-12-22"},error:null}),insert=query({...original,offer_deadline:"2027-01-03T10:00:00.000Z"}),update=query({id:"case"}),audit=query(),done=query();
-    const calls=[query([]),query([]),query([]),insert,query(),query([]),query(),update,audit,done];
+    const claim=vi.fn().mockResolvedValueOnce({data:{state:"claimed",id:"run",run_key:"regional:PL30:d15-22:2026-12-22"},error:null}).mockResolvedValueOnce({data:{state:"applied",old_deadline:"2027-01-03T10:00:00Z",new_deadline:"2027-01-03T10:00:00Z"},error:null}),insert=query({...original,offer_deadline:"2027-01-03T10:00:00.000Z"}),done=query();
+    const calls=[query([]),query([]),query([]),insert,query(),done];
     createDb.mockReturnValue({rpc:claim,from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",title:"Budowa garażu",buyer:"",reference:"R",source_url:"https://example.test/tender",published_at:original.published_at};
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",regionalWindow:"d15-22",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
     expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",window:"d15-22",created:1,filtered:2,updated:1}});
-    expect(claim).toHaveBeenCalledWith("claim_tender_regional_scan",expect.objectContaining({p_province:"PL30",p_window:"d15-22",p_day:"2026-12-22"}));expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(update.update).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
+    expect(claim).toHaveBeenCalledWith("claim_tender_regional_scan",expect.objectContaining({p_province:"PL30",p_window:"d15-22",p_day:"2026-12-22"}));expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(claim).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_declared_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
   });
   it("does not load provider data for a duplicate or cooldown regional claim",async()=>{
     const loadFeeds=vi.fn(),from=vi.fn();
@@ -217,20 +215,19 @@ describe("TenderLoop scan entrypoint", () => {
   });
   it("Wysoka: equivalent offset deadline is not a false change; guarded write retains actual instant",async()=>{
     const prior={id:"wysoka",source:"bzp",external_id:"WYSOKA",reference:"ZP.271.26.2026",revision_key:"V1",status:"formal",offer_deadline:"2026-12-29T10:00:00+01:00",published_at:"2026-12-17T09:00:00Z"};
-    const write=query({id:prior.id}),audit=query(),done=query(),calls=[query({id:"run"}),query([prior]),query([prior]),query([]),query({detail:{published_at:"2026-12-19T10:00:00Z"}}),write,audit,done];
-    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const rpc=vi.fn().mockResolvedValue({data:{state:"applied",old_deadline:prior.offer_deadline,new_deadline:"2026-12-29T09:00:00Z"},error:null}),done=query(),calls=[query({id:"run"}),query([prior]),query([prior]),done];
+    createDb.mockReturnValue({rpc,from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:prior.reference,buyer:"Gmina Wysoka",title:"Zmiana ogłoszenia Wysoka",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:prior.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",offer_deadline:"2026-12-29T09:00:00Z"};
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});
     expect(result.summary).toMatchObject({updated:1,revisionConflicts:0});
-    expect(write.eq).toHaveBeenCalledWith("offer_deadline","2026-12-29T10:00:00+01:00");expect(write.eq).toHaveBeenCalledWith("revision_key","V1");
-    const detail=audit.insert.mock.calls[0][0].detail;expect(detail.old_deadline).toBe(detail.new_deadline);expect(calls).toHaveLength(0);
+    expect(rpc).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_expected_deadline:"2026-12-29T10:00:00+01:00",p_expected_revision:"V1"}));expect(result.summary).toMatchObject({highlights:{items:[{deadline:"2026-12-29T09:00:00.000Z"}]}});expect(calls).toHaveLength(0);
   });
   it("Łekno: earlier amendment and manual confirmation cannot roll back the buyer deadline",async()=>{
     const base={id:"lekno",source:"bzp",external_id:"LEKNO",reference:"RI.271.18.2026.FZ",revision_key:"V3",status:"detailed",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
     const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina Wągrowiec",title:"Zmiana Łekno",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-18T09:00:00Z",offer_deadline:"2026-12-22T08:00:00Z"};
-    const run=async(history:unknown,manual?:unknown)=>{const done=query(),calls=[query({id:"run"}),query([base]),query([base]),query([]),query(history),...(manual?[query(manual)]:[]),done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation "+table);return q;});createDb.mockReturnValue({from});const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);return result;};
-    expect((await run({detail:{published_at:"2026-12-21T09:00:00Z"}})).summary).toMatchObject({updated:0,duplicate:1});
-    expect(await run(null,{created_at:"2026-12-21T15:00:00Z"})).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1}});
+    const run=async(state:"duplicate"|"conflict")=>{const done=query(),calls=[query({id:"run"}),query([base]),query([base]),done];const rpc=vi.fn().mockResolvedValue({data:{state},error:null});const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation "+table);return q;});createDb.mockReturnValue({rpc,from});const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);return result;};
+    expect((await run("duplicate")).summary).toMatchObject({updated:0,duplicate:1});
+    expect(await run("conflict")).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1}});
   });
   it("same publication instant with contradictory deadlines and cross-linked references never writes a case",async()=>{
     const a={id:"a",source:"bzp",external_id:"A",reference:"REF-A",revision_key:null,status:"formal",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
@@ -245,9 +242,9 @@ describe("TenderLoop scan entrypoint", () => {
   it("a concurrent case change yields partial status without a misleading source-change event",async()=>{
     const base={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:"V1",status:"formal",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
     const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",offer_deadline:"2027-01-06T08:00:00Z"};
-    const staleWrite=query(null),done=query(),calls=[query({id:"run"}),query([base]),query([base]),query([]),query({detail:{published_at:"2026-12-21T09:00:00Z"}}),query(null),staleWrite,done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected query "+table);return q;});createDb.mockReturnValue({from});
+    const rpc=vi.fn().mockResolvedValue({data:{state:"conflict"},error:null}),done=query(),calls=[query({id:"run"}),query([base]),query([base]),done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected query "+table);return q;});createDb.mockReturnValue({from,rpc});
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});
-    expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1,highlights:{total:0}}});expect(staleWrite.eq).toHaveBeenCalledWith("revision_key","V1");expect(staleWrite.eq).toHaveBeenCalledWith("offer_deadline",base.offer_deadline);expect(calls).toHaveLength(0);
+    expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1,highlights:{total:0}}});expect(rpc).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_expected_revision:"V1",p_expected_deadline:base.offer_deadline}));expect(calls).toHaveLength(0);
   });
 
 });
