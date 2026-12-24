@@ -7,7 +7,7 @@ const a="10000000-0000-4000-8000-000000000001",b="10000000-0000-4000-8000-000000
 const profile={center_lat:52.808,center_lon:17.199,radius_km:40};
 const now=new Date("2026-12-22T22:00:00Z");
 const future="2027-01-20T10:00:00Z";
-const notice=(id=1):TenderFeedNotice=>({source:"bzp",external_id:"2026/BZP "+String(id).padStart(8,"0")+"/01",source_url:"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/10000000-0000-4000-8000-000000000011",title:"Remont obiektu w Wysokiej",reference:"R"+id,buyer:"Zamawiający",published_at:"2026-12-22T10:00:00Z",offer_deadline:future,location_review_status:"ambiguous",location_review_source:"opis przedmiotu zamówienia",locality_query:"Wysoka",work_location:"Wysoka",location_review_reason:"Nazwa wieloznaczna"});
+const notice=(id=1):TenderFeedNotice=>({source:"bzp",external_id:"2026/BZP "+String(id).padStart(8,"0")+"/01",source_url:"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/10000000-0000-4000-8000-000000000011",title:"Remont obiektu w Wysokiej",reference:"ocds-148610-10000000-0000-4000-8000-"+String(id).padStart(12,"0"),buyer:"Zamawiający",published_at:"2026-12-22T10:00:00Z",offer_deadline:future,location_review_status:"ambiguous",location_review_source:"opis przedmiotu zamówienia",locality_query:"Wysoka",work_location:"Wysoka",location_review_reason:"Nazwa wieloznaczna"});
 describe("plausible deferred worksites",()=>{
  test("admits only actual source clues with a near candidate, not a buyer region or an outside qualifier",()=>{
   expect(plausibleDeferredWorksite(notice(),profile)).toBe(true);
@@ -26,7 +26,7 @@ test("private durable queue caps admissions, claims ten once, retains latest dea
  try{
   await db.exec(`create role anon nologin;create role authenticated nologin;create role service_role nologin bypassrls;
    create table public.workspaces(id uuid primary key);create function public.set_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;`);
-  for(const file of ["20261221200000_tenderloop.sql","20261222224500_tenderloop_deferred_discovery.sql"])await db.exec(await readFile(new URL("../supabase/migrations/"+file,import.meta.url),"utf8"));
+  for(const file of ["20261221200000_tenderloop.sql","20261222224500_tenderloop_deferred_discovery.sql","20261224103000_tenderloop_atomic_source_revision.sql"])await db.exec(await readFile(new URL("../supabase/migrations/"+file,import.meta.url),"utf8"));
   await db.query("insert into public.workspaces values($1),($2)",[a,b]);await db.exec("set role service_role");
   const entry=(id:number)=>deferredSnapshot(notice(id),future,now,profile)!;
   const store=async(workspace:string,entries:unknown[],done:unknown[]=[],time=now.toISOString())=>(await db.query<{r:{queued:number;admitted:number;overflow:number;exhausted:number}}>("select public.store_tender_deferred_discovery($1,$2,$3,$4) r",[workspace,time,JSON.stringify(entries),JSON.stringify(done)])).rows[0].r;
@@ -40,6 +40,19 @@ test("private durable queue caps admissions, claims ten once, retains latest dea
   const amendments=(await db.query<{r:{known:Array<{external_id:string;offer_deadline:string;revision_conflict:boolean}>}}>("select public.claim_tender_deferred_discovery($1,$2,$3) r",[a,"2026-12-22T23:00:00Z",JSON.stringify(amendment)])).rows[0].r;
   const amended=amendments.known.find(x=>x.external_id===notice(4).external_id)!;
   expect(new Date(amended.offer_deadline).toISOString()).toBe("2027-01-19T10:00:00.000Z");expect(amended.revision_conflict).toBe(false);
+
+  // Exact prior identifier is not enough when the reference points elsewhere.
+  const cross=deferredAmendments([{...notice(5),reference:notice(6).reference,external_id:"2026/BZP 00000005/02",prior_external_id:notice(5).external_id,is_update:true,published_at:"2026-12-22T23:10:00Z",offer_deadline:"2027-01-19T10:00:00Z"}]);
+  const refused=(await db.query<{r:{known:Array<{external_id:string;revision_id:string|null}>}}>("select public.claim_tender_deferred_discovery($1,$2,$3) r",[a,"2026-12-22T23:10:00Z",JSON.stringify(cross)])).rows[0].r;
+  expect(refused.known.find(x=>x.external_id===notice(5).external_id)?.revision_id).toBeNull();
+  expect(refused.known.find(x=>x.external_id===notice(6).external_id)?.revision_id).toBeNull();
+  // Same publication instant across storage batches conflicts, even if the
+  // timestamp spelling is equivalent and arrival order differs.
+  const same={...entry(7),revision_published_at:"2026-12-22T23:15:00Z",revision_id:"2026/BZP 00000007/02"};
+  await store(a,[same]);await store(a,[{...same,revision_id:"2026/BZP 00000007/03",revision_published_at:"2026-12-23T00:15:00+01:00",offer_deadline:"2027-01-21T10:00:00Z"}]);
+  expect((await db.query<{revision_conflict:boolean}>("select revision_conflict from public.tender_deferred_discovery where workspace_id=$1 and external_id=$2",[a,entry(7).external_id])).rows[0].revision_conflict).toBe(true);
+  await store(a,[{...same,revision_published_at:"2026-12-22T23:16:00Z",revision_id:"2026/BZP 00000007/04"}]);
+  expect((await db.query<{revision_conflict:boolean}>("select revision_conflict from public.tender_deferred_discovery where workspace_id=$1 and external_id=$2",[a,entry(7).external_id])).rows[0].revision_conflict).toBe(false);
 
   const due="2026-12-23T00:00:00Z";
   const claimed=await claim(a,due);expect(claimed).toHaveLength(10);expect(claimed.every(x=>x.attempts===1)).toBe(true);
