@@ -26,7 +26,7 @@ test("private durable queue caps admissions, claims ten once, retains latest dea
  try{
   await db.exec(`create role anon nologin;create role authenticated nologin;create role service_role nologin bypassrls;
    create table public.workspaces(id uuid primary key);create function public.set_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;`);
-  for(const file of ["20261221200000_tenderloop.sql","20261222224500_tenderloop_deferred_discovery.sql","20261224103000_tenderloop_atomic_source_revision.sql"])await db.exec(await readFile(new URL("../supabase/migrations/"+file,import.meta.url),"utf8"));
+  for(const file of ["20261221200000_tenderloop.sql","20261222224500_tenderloop_deferred_discovery.sql","20261224103000_tenderloop_atomic_source_revision.sql","20261224153000_tenderloop_bzp_deadline_chain.sql"])await db.exec(await readFile(new URL("../supabase/migrations/"+file,import.meta.url),"utf8"));
   await db.query("insert into public.workspaces values($1),($2)",[a,b]);await db.exec("set role service_role");
   const entry=(id:number)=>deferredSnapshot(notice(id),future,now,profile)!;
   const store=async(workspace:string,entries:unknown[],done:unknown[]=[],time=now.toISOString())=>(await db.query<{r:{queued:number;admitted:number;overflow:number;exhausted:number}}>("select public.store_tender_deferred_discovery($1,$2,$3,$4) r",[workspace,time,JSON.stringify(entries),JSON.stringify(done)])).rows[0].r;
@@ -35,14 +35,14 @@ test("private durable queue caps admissions, claims ten once, retains latest dea
   expect(await store(a,[entry(1),entry(401)])).toMatchObject({queued:400,admitted:0,overflow:1});
   expect(await store(b,[entry(1)])).toMatchObject({queued:1,admitted:1});
   expect(await claim(a,now.toISOString())).toHaveLength(0);
-  const amendment=deferredAmendments([{...notice(4),external_id:"2026/BZP 00000004/02",prior_external_id:notice(4).external_id,is_update:true,published_at:"2026-12-22T23:00:00Z",offer_deadline:"2027-01-19T10:00:00Z"}]);
+  const amendment=deferredAmendments([{...notice(4),external_id:"2026/BZP 00000004/02",prior_external_id:notice(4).external_id,is_update:true,published_at:"2026-12-22T23:00:00Z",previous_offer_deadline:future,offer_deadline:"2027-01-19T10:00:00Z"}]);
   expect(amendment).toHaveLength(1);
   const amendments=(await db.query<{r:{known:Array<{external_id:string;offer_deadline:string;revision_conflict:boolean}>}}>("select public.claim_tender_deferred_discovery($1,$2,$3) r",[a,"2026-12-22T23:00:00Z",JSON.stringify(amendment)])).rows[0].r;
   const amended=amendments.known.find(x=>x.external_id===notice(4).external_id)!;
   expect(new Date(amended.offer_deadline).toISOString()).toBe("2027-01-19T10:00:00.000Z");expect(amended.revision_conflict).toBe(false);
 
   // Exact prior identifier is not enough when the reference points elsewhere.
-  const cross=deferredAmendments([{...notice(5),reference:notice(6).reference,external_id:"2026/BZP 00000005/02",prior_external_id:notice(5).external_id,is_update:true,published_at:"2026-12-22T23:10:00Z",offer_deadline:"2027-01-19T10:00:00Z"}]);
+  const cross=deferredAmendments([{...notice(5),reference:notice(6).reference,external_id:"2026/BZP 00000005/02",prior_external_id:notice(5).external_id,is_update:true,published_at:"2026-12-22T23:10:00Z",previous_offer_deadline:future,offer_deadline:"2027-01-19T10:00:00Z"}]);
   const refused=(await db.query<{r:{known:Array<{external_id:string;revision_id:string|null}>}}>("select public.claim_tender_deferred_discovery($1,$2,$3) r",[a,"2026-12-22T23:10:00Z",JSON.stringify(cross)])).rows[0].r;
   expect(refused.known.find(x=>x.external_id===notice(5).external_id)?.revision_id).toBeNull();
   expect(refused.known.find(x=>x.external_id===notice(6).external_id)?.revision_id).toBeNull();
@@ -70,5 +70,31 @@ test("private durable queue caps admissions, claims ten once, retains latest dea
   await db.exec("reset role;set role authenticated");
   await expect(db.query("select * from public.tender_deferred_discovery")).rejects.toThrow();
   await expect(db.query("select public.claim_tender_deferred_discovery($1,$2)",[a,due])).rejects.toThrow();
+ }finally{await db.close();}
+},30000);
+test("BZP deferred revisions cannot replace a current API deadline with a disconnected historical amendment",async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec("create role anon nologin;create role authenticated nologin;create role service_role nologin bypassrls;create table public.workspaces(id uuid primary key);create function public.set_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;");
+  for(const file of ["20261221200000_tenderloop.sql","20261222224500_tenderloop_deferred_discovery.sql","20261224103000_tenderloop_atomic_source_revision.sql","20261224153000_tenderloop_bzp_deadline_chain.sql"])await db.exec(await readFile(new URL("../supabase/migrations/"+file,import.meta.url),"utf8"));
+  await db.query("insert into public.workspaces values($1),($2)",[a,b]);await db.exec("set role service_role");
+  const original=notice(42),entry=deferredSnapshot(original,future,now,profile)!;
+  await db.query("select public.store_tender_deferred_discovery($1,$2,$3,'[]'::jsonb)",[a,now.toISOString(),JSON.stringify([entry])]);
+  await db.query("select public.store_tender_deferred_discovery($1,$2,$3,'[]'::jsonb)",[b,now.toISOString(),JSON.stringify([entry])]);
+  const amend=(id:number,published:string,before:string,after:string)=>({...original,is_update:true,external_id:"2026/BZP "+String(id).padStart(8,"0")+"/01",prior_external_id:original.external_id,published_at:published,previous_offer_deadline:before,offer_deadline:after});
+  const old=amend(43,"2026-12-22T23:00:00Z","2027-01-02T10:00:00Z","2027-01-10T10:00:00Z");
+  const confirm=amend(44,"2026-12-23T00:00:00Z",old.offer_deadline!,future);
+  const claim=async(rows:Parameters<typeof deferredAmendments>[0])=>(await db.query<{r:{claims:unknown[];known:Array<{offer_deadline:string;revision_conflict:boolean;revision_id:string|null}>}}>("select public.claim_tender_deferred_discovery($1,$2,$3) r",[a,"2026-12-23T03:00:00Z",JSON.stringify(deferredAmendments(rows))])).rows[0].r;
+  let result=await claim([old]);expect(result.claims).toEqual([]);expect(result.known[0]).toMatchObject({revision_conflict:true,revision_id:null});expect(new Date(result.known[0].offer_deadline).toISOString()).toBe(new Date(future).toISOString());
+  // An old storage batch cannot clear a newer unresolved conflict.
+  await db.query("select public.store_tender_deferred_discovery($1,$2,$3,'[]'::jsonb)",[a,now.toISOString(),JSON.stringify([{...entry,offer_deadline:old.offer_deadline,revision_published_at:"2026-12-22T22:30:00Z",revision_id:old.external_id}])]);
+  result=await claim([]);expect(result.known[0]).toMatchObject({revision_conflict:true,revision_id:null});
+  result=await claim([confirm]);expect(result.known[0]).toMatchObject({revision_conflict:false,revision_id:confirm.external_id});expect(new Date(result.known[0].offer_deadline).toISOString()).toBe(new Date(future).toISOString());
+  result=await claim([old]);expect(result.known[0]).toMatchObject({revision_conflict:false,revision_id:confirm.external_id});
+  const malformed={...amend(45,"2026-12-23T01:00:00Z",future,future),offer_deadline:undefined,deadline_evidence_invalid:true};
+  result=await claim([malformed]);expect(result.known[0]).toMatchObject({revision_conflict:true,revision_id:confirm.external_id});
+  expect((await db.query<{revision_conflict:boolean}>("select revision_conflict from public.tender_deferred_discovery where workspace_id=$1",[b])).rows[0].revision_conflict).toBe(false);
+  await db.exec("reset role;set role authenticated");
+  await expect(db.query("select public.claim_tender_deferred_discovery($1,$2)",[a,now.toISOString()])).rejects.toThrow();
  }finally{await db.close();}
 },30000);

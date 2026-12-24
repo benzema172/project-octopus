@@ -169,7 +169,7 @@ describe("TenderLoop scan entrypoint", () => {
             source_url: "https://example.test/3", latitude: 53.01, longitude: 17, location_accuracy_km: 2 },
           { source: "bzp", reference: "", buyer: "", external_id: "MOD", prior_external_id: "P", title: "Zmiana warunków postępowania",
             source_url: "https://example.test/4", is_update: true, revision_key: "V2", latitude: 55, longitude: 17,
-            published_at: "2026-12-22T08:30:00Z", offer_deadline: "2027-01-03T08:00:00Z" },
+            published_at: "2026-12-22T08:30:00Z", previous_offer_deadline:tracked.offer_deadline, offer_deadline: "2027-01-03T08:00:00Z" },
         ],
       },
     });
@@ -189,7 +189,7 @@ describe("TenderLoop scan entrypoint", () => {
     const calls=[query([]),query([]),query([]),insert,query(),done];
     createDb.mockReturnValue({rpc:claim,from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const n={source:"bzp",title:"Budowa garażu",buyer:"",reference:"R",source_url:"https://example.test/tender",published_at:original.published_at};
-    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",regionalWindow:"d15-22",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",offer_deadline:"2027-01-03T10:00:00Z"}]}});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"regional",regionalProvince:"PL30",regionalWindow:"d15-22",now:new Date("2026-12-22T21:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:4}],notices:[{...n,external_id:"N",reference:"N"},{...n,external_id:"expired",reference:"X",offer_deadline:"2026-12-21T09:00:00Z"},{...n,external_id:"P",offer_deadline:original.offer_deadline!,latitude:52.808,longitude:17.199,location_accuracy_km:2},{...n,external_id:"U",is_update:true,prior_external_id:"P",revision_key:"U",published_at:"2026-12-19T10:00:00Z",previous_offer_deadline:original.offer_deadline,offer_deadline:"2027-01-03T10:00:00Z"}]}});
     expect(result).toMatchObject({status:"ok",summary:{mode:"regional",province:"PL30",window:"d15-22",created:1,filtered:2,updated:1}});
     expect(claim).toHaveBeenCalledWith("claim_tender_regional_scan",expect.objectContaining({p_province:"PL30",p_window:"d15-22",p_day:"2026-12-22"}));expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({offer_deadline:"2027-01-03T10:00:00.000Z"}));expect(claim).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_declared_deadline:"2027-01-03T10:00:00.000Z"}));expect(calls).toHaveLength(0);
   });
@@ -224,7 +224,7 @@ describe("TenderLoop scan entrypoint", () => {
   });
   it("Łekno: earlier amendment and manual confirmation cannot roll back the buyer deadline",async()=>{
     const base={id:"lekno",source:"bzp",external_id:"LEKNO",reference:"RI.271.18.2026.FZ",revision_key:"V3",status:"detailed",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
-    const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina Wągrowiec",title:"Zmiana Łekno",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-18T09:00:00Z",offer_deadline:"2026-12-22T08:00:00Z"};
+    const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina Wągrowiec",title:"Zmiana Łekno",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-18T09:00:00Z",previous_offer_deadline:base.offer_deadline,offer_deadline:"2026-12-22T08:00:00Z"};
     const run=async(state:"duplicate"|"conflict")=>{const done=query(),calls=[query({id:"run"}),query([base]),query([base]),done];const rpc=vi.fn().mockResolvedValue({data:{state},error:null});const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation "+table);return q;});createDb.mockReturnValue({rpc,from});const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);return result;};
     expect((await run("duplicate")).summary).toMatchObject({updated:0,duplicate:1});
     expect(await run("conflict")).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1}});
@@ -241,10 +241,19 @@ describe("TenderLoop scan entrypoint", () => {
 
   it("a concurrent case change yields partial status without a misleading source-change event",async()=>{
     const base={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:"V1",status:"formal",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
-    const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",offer_deadline:"2027-01-06T08:00:00Z"};
+    const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",previous_offer_deadline:base.offer_deadline,offer_deadline:"2027-01-06T08:00:00Z"};
     const rpc=vi.fn().mockResolvedValue({data:{state:"conflict"},error:null}),done=query(),calls=[query({id:"run"}),query([base]),query([base]),done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected query "+table);return q;});createDb.mockReturnValue({from,rpc});
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});
     expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1,highlights:{total:0}}});expect(rpc).toHaveBeenCalledWith("apply_tender_source_revision",expect.objectContaining({p_expected_revision:"V1",p_expected_deadline:base.offer_deadline}));expect(calls).toHaveLength(0);
+  });
+
+  it("does not call the atomic writer for a disconnected historical BZP deadline",async()=>{
+    const base={id:"wysoka",source:"bzp",external_id:"2026/BZP 00562767/01",reference:"ocds-148610-example",revision_key:null,status:"formal",offer_deadline:"2026-12-29T09:00:00Z",published_at:"2026-11-26T13:39:12Z"};
+    const n={source:"bzp",external_id:"2026/BZP 00584801/01",revision_key:"2026/BZP 00584801/01",reference:base.reference,buyer:"Gmina Wysoka",title:"Zmiana Wysoka",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-08T13:08:01Z",previous_offer_deadline:"2026-12-11T09:00:00Z",offer_deadline:"2026-12-18T09:00:00Z"};
+    const rpc=vi.fn(),calls=[query({id:"run"}),query([base]),query([base]),query()];
+    createDb.mockReturnValue({rpc,from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});
+    expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1,highlights:{total:0}}});expect(rpc).not.toHaveBeenCalled();expect(calls).toHaveLength(0);
   });
 
 });

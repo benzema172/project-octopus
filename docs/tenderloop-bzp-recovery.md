@@ -16,3 +16,7 @@ Confirmed individual official API responses, 24 December 2026:
 - Łekno, RI.271.18.2026.FZ, BZP 00582494/01 (7 December), amendment 00611217/01 (21 December): 22 December 09:00 → 5 January 2027 09:00 Warsaw. Current original API deadline agrees. The ordered explicit municipality/county/province/locality worksite field is now understood, matching Łekno (SIMC 0531909), approximate range 7.87 km ±5 km from the configured center.
  
 Neither case is admitted automatically. Review the saved register and queue, and use an authenticated, explicitly confirmed recovery flow before any write.
+ 
+## V65 scanner and queue deadline integrity
+ 
+The original BZP JSON date is treated as the current provider snapshot; the original body section 8.1 is separate historical evidence. Amendments with explicit before/after fields are parsed in Warsaw time, and malformed, duplicate or API-only revision dates require review. For new regional discoveries the verified current snapshot is not replaced by a disconnected historical amendment. A matching after-value can establish the revision anchor; a connected before-value may extend **or shorten** the deadline. The same guard protects already tracked cases (using the existing atomic compare-and-set writer) and the deferred queue (database lock, durable conflict watermark). Conflicts result in partial scan coverage and retain the prior deadline rather than a guessed update. TED stays unchanged. No additional provider fetch is made by this change.

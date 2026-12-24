@@ -5,7 +5,7 @@ import {regionalDeadlineEvidence,regionalRevisionMatches,type RegionalDeadlineNo
 const now=new Date("2026-12-22T21:15:00Z"),day=86400000;
 const all=Object.keys(REGIONAL_WINDOWS) as RegionalWindow[];
 const original:RegionalDeadlineNotice={source:"bzp",external_id:"2026/BZP 00000001/01",reference:"ocds-X",published_at:"2026-11-20T08:00:00Z",offer_deadline:"2026-12-20T08:00:00Z"};
-const amendment:RegionalDeadlineNotice={source:"bzp",external_id:"2026/BZP 00000002/01",reference:"ocds-X",is_update:true,prior_external_id:original.external_id,published_at:"2026-12-05T08:00:00Z",offer_deadline:"2027-01-03T08:00:00Z",revision_key:"2026/BZP 00000002/01"};
+const amendment:RegionalDeadlineNotice={source:"bzp",external_id:"2026/BZP 00000002/01",reference:"ocds-X",is_update:true,prior_external_id:original.external_id,published_at:"2026-12-05T08:00:00Z",previous_offer_deadline:original.offer_deadline,offer_deadline:"2027-01-03T08:00:00Z",revision_key:"2026/BZP 00000002/01"};
 describe("TenderLoop bounded regional backfill",()=>{
   it("keeps recent and covers 60 rolling days with adjacent, non-overextended slices",()=>{
     const ranges=all.map(key=>regionalWindowRange(key,now));
@@ -48,7 +48,7 @@ describe("TenderLoop bounded regional backfill",()=>{
 });
 describe("TenderLoop regional deadline provenance",()=>{
   it("uses latest explicitly linked deadline and not an older foreign amendment",()=>{
-    const later={...amendment,external_id:"2026/BZP 00000003/01",revision_key:"2026/BZP 00000003/01",published_at:"2026-12-07T08:00:00Z",offer_deadline:"2027-01-05T08:00:00Z"};
+    const later={...amendment,external_id:"2026/BZP 00000003/01",revision_key:"2026/BZP 00000003/01",published_at:"2026-12-07T08:00:00Z",previous_offer_deadline:amendment.offer_deadline,offer_deadline:"2027-01-05T08:00:00Z"};
     const unrelated={...later,external_id:"2026/BZP 00000004/01",prior_external_id:"2026/BZP 00000888/01",published_at:"2026-12-09T08:00:00Z",offer_deadline:"2028-01-01T08:00:00Z"};
     expect(regionalDeadlineEvidence([original,amendment,later,unrelated]).get(`bzp:${original.external_id}`)).toMatchObject({due:"2027-01-05T08:00:00.000Z",revision:later.revision_key});
     expect(regionalRevisionMatches(original,unrelated)).toBe(false);
@@ -72,4 +72,21 @@ it("rejects an exact prior notice with a contradictory procedure reference",()=>
  const fallback={...wrong,reference:"2026/BZP 00000001"};
  expect(regionalRevisionMatches(original,fallback)).toBe(true);
  expect(regionalRevisionMatches({...original,revision_key:amendment.external_id},{...amendment,prior_external_id:amendment.external_id})).toBe(true);
+});
+
+it("retains the actual BZP provider snapshot when a historical slice omits the latest amendment",()=>{
+ const base={...original,offer_deadline:"2026-12-29T09:00:00Z",historical_offer_deadline:"2026-12-11T09:00:00Z"};
+ const first={...amendment,published_at:"2026-12-08T13:08:01Z",previous_offer_deadline:base.historical_offer_deadline,offer_deadline:"2026-12-18T09:00:00Z"};
+ const last={...first,external_id:"2026/BZP 00000003/01",revision_key:"2026/BZP 00000003/01",published_at:"2026-12-17T10:16:15Z",previous_offer_deadline:first.offer_deadline,offer_deadline:base.offer_deadline};
+ const k="bzp:"+base.external_id;
+ expect(regionalDeadlineEvidence([base,first]).get(k)).toMatchObject({due:base.offer_deadline,ambiguous:true});
+ expect(regionalDeadlineEvidence([base,first,last]).get(k)).toMatchObject({due:"2026-12-29T09:00:00.000Z",revision:last.revision_key});
+ expect(regionalDeadlineEvidence([base,last]).get(k)).toMatchObject({due:"2026-12-29T09:00:00.000Z",revision:last.revision_key});
+ expect(regionalDeadlineEvidence([{...base,deadline_basis_published_at:last.published_at},first]).size).toBe(0);
+ expect(regionalDeadlineEvidence([base,first,{...last,offer_deadline:undefined,deadline_evidence_invalid:true}]).get(k)?.ambiguous).toBe(true);
+});
+
+it("accepts a verified before-value even when a genuine newer amendment shortens the deadline",()=>{
+ const shorter={...amendment,previous_offer_deadline:original.offer_deadline,offer_deadline:"2026-12-19T08:00:00Z"};
+ expect(regionalDeadlineEvidence([original,shorter]).get("bzp:"+original.external_id)).toMatchObject({due:"2026-12-19T08:00:00.000Z"});
 });

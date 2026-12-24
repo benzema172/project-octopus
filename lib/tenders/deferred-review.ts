@@ -63,17 +63,21 @@ export function deferredSnapshot(n:TenderFeedNotice,due:string|null,now:Date,set
   // buyer contact data, internal IDs, or a guessed latitude/longitude.
   const formal=n.source==="bzp"&&!revision?readNoticeFormalEvidence(n.official_formal_evidence):null;
   const plan=n.source==="bzp"?readNoticePlanReference(n.official_plan_reference):null;
-  const snapshot:TenderFeedNotice={source:n.source,external_id:n.external_id,source_url:n.source_url,reference:n.reference.slice(0,200),title:n.title.slice(0,350),buyer:n.buyer.slice(0,250),published_at:n.published_at,offer_deadline:due,
+  const snapshot:TenderFeedNotice={source:n.source,external_id:n.external_id,source_url:n.source_url,reference:n.reference.slice(0,200),title:n.title.slice(0,350),buyer:n.buyer.slice(0,250),published_at:n.published_at,offer_deadline:due,...(n.historical_offer_deadline&&{historical_offer_deadline:n.historical_offer_deadline}),
     cpv:n.cpv?.slice(0,40),procedure_url:n.procedure_url,work_location:n.work_location?.slice(0,250),locality_query:n.locality_query?.slice(0,220),address_query:validAddressQuery(n.address_query)?n.address_query:undefined,worksite_set:n.worksite_set,
     location_review_status:n.location_review_status,location_review_source:n.location_review_source?.slice(0,350),location_review_reason:n.location_review_reason?.slice(0,600),location_review_candidates:n.location_review_candidates,official_value_pln:n.official_value_pln,...(formal&&{official_formal_evidence:formal}),...(plan&&{official_plan_reference:plan})};
   return {source:n.source,external_id:n.external_id,offer_deadline:due,notice:snapshot,revision_published_at:revision?new Date(revision.published).toISOString():null,revision_id:revision?.revision??null};
 }
 export function deferredKey(n:Pick<TenderFeedNotice,"source"|"external_id">){return n.source+":"+n.external_id;}
-export type DeferredAmendment={source:string;external_id:string;prior_external_id:string|null;reference:string|null;published_at:string;offer_deadline:string;revision_id:string};
+export type DeferredAmendment={source:string;external_id:string;prior_external_id:string|null;reference:string|null;published_at:string;offer_deadline:string|null;previous_deadline:string|null;deadline_invalid:boolean;revision_id:string};
 export function deferredAmendments(notices:readonly TenderFeedNotice[]):DeferredAmendment[]{
   const out:DeferredAmendment[]=[];
   for(const n of notices){
-    if(!n.is_update||!n.published_at||!n.offer_deadline||!Number.isFinite(Date.parse(n.published_at))||!Number.isFinite(Date.parse(n.offer_deadline)))continue;
+    if(!n.is_update||!n.published_at||!Number.isFinite(Date.parse(n.published_at)))continue;
+    const invalid=n.source==="bzp"&&n.deadline_evidence_invalid===true;
+    const due=n.offer_deadline&&Number.isFinite(Date.parse(n.offer_deadline))?new Date(n.offer_deadline).toISOString():null;
+    if(!due&&!invalid)continue;
+    const previous=n.previous_offer_deadline&&Number.isFinite(Date.parse(n.previous_offer_deadline))?new Date(n.previous_offer_deadline).toISOString():null;
     // A real source URL and formal revision ID, not arbitrary title matching.
     const normalized=n.source==="bzp"?{...n,external_id:n.external_id.replace(/\/\d{2}$/,"/01"),source_url:n.source_url.replace(/%2F\d{2}$/i,"%2F01")}:n;
     if(!officialDeferredId(normalized)||n.source==="bzp"&&!/^\d{4}\/BZP \d{8}\/\d{2}$/.test(n.external_id))continue;
@@ -82,7 +86,7 @@ export function deferredAmendments(notices:readonly TenderFeedNotice[]):Deferred
     const prior=n.prior_external_id&&validPrior.test(n.prior_external_id)?n.prior_external_id:null;
     const reference=validRef.test(n.reference)?n.reference:null;
     if(!prior&&!reference)continue;
-    out.push({source:n.source,external_id:n.external_id,prior_external_id:prior,reference,published_at:new Date(n.published_at).toISOString(),offer_deadline:new Date(n.offer_deadline).toISOString(),revision_id:n.external_id});
+    out.push({source:n.source,external_id:n.external_id,prior_external_id:prior,reference,published_at:new Date(n.published_at).toISOString(),offer_deadline:due,previous_deadline:previous,deadline_invalid:invalid,revision_id:n.external_id});
   }
   // Existing feeds are bounded; prefer latest updates if a malformed provider
   // ever exceeds our hard JSON/RPC limit.
