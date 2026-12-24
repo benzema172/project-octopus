@@ -66,7 +66,7 @@ import { MAX_RADIUS_KM,distanceKm } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
 import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, mapPhaseLabel, type WorksiteFields} from "./tender-loop-view";
-import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
+import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,currentQueryData,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
 import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,type AgendaFilters,type AgendaKind,type AgendaPeriod,type AgendaRow,type AgendaCounts,type AgendaPage} from "./tender-agenda-view";
 type Tender = {
   id: string; title: string; external_id?: string | null; reference?: string | null; buyer?: string | null; work_location?: string | null;
@@ -806,9 +806,11 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
   // Never claim page/map-derived subset counts are global. The server now supplies exact subset facets.
   const subsetFallback=countsData&&!countsData.worksiteSubsetCounts;
   const visible=subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")?tenderRows.filter(tender=>matchesLocation(tender,effectiveProfile,locationFilter)):tenderRows;
-  const mapTenders=mapData?.tenders??[];
+  // Only display points for the current confirmed query. A failed or pending
+  // request must never leave clickable pins from an older scope under new filters.
+  const mapTenders=currentQueryData(mapResult,workspaceId,mapKey,rawPending)?.tenders;
   const partialCount=countsData?.worksiteSubsetCounts?.partial,multiCount=countsData?.worksiteSubsetCounts?.multi;
-  const unknownBreakdown=geoReviewCounts(mapReady?mapTenders.filter(tender=>tenderMapSites(tender).length===0):[]);
+  const unknownBreakdown=geoReviewCounts(mapReady?(mapTenders??[]).filter(tender=>tenderMapSites(tender).length===0):[]);
   const currentIndexError=!rawPending&&indexError?.key===indexKey?indexError.message:null;
   const currentMapError=!rawPending&&mapError?.key===mapKey?mapError.message:null;
   const pendingIndex=!indexReady&&!currentIndexError;

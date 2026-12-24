@@ -90,7 +90,7 @@ export async function fetchOpenNexusHourly(input:{enabled:boolean;now:Date;previ
  const unknown=openNexusCoverage(input.now,null,input.previousWindowStart);if(!input.enabled)return blank(unknown,"disabled");
  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),12000);
  try{
-  const response=await (input.fetchImpl??fetch)(OPEN_NEXUS_CSV_URL,{method:"GET",redirect:"error",cache:"no-store",headers:{Accept:"text/csv"},signal:controller.signal});
+  const response=await (input.fetchImpl??fetch)(OPEN_NEXUS_CSV_URL,{method:"GET",redirect:"error",cache:"no-store",headers:{Accept:"text/csv","Cache-Control":"no-cache, max-age=0"},signal:controller.signal});
   if(!response.ok||!/^text\/csv(?:;|$)/i.test(response.headers.get("content-type")??"")||!response.body)return blank(unknown,"error","CSV niedostępny lub nieoczekiwany typ odpowiedzi");
   const headerSize=Number(response.headers.get("content-length"));if(headerSize>OPEN_NEXUS_MAX_BYTES){await response.body.cancel();return blank(unknown,"error","Limit rozmiaru CSV");}
   const reader=response.body.getReader(),chunks:Uint8Array[]=[];let bytes=0;
