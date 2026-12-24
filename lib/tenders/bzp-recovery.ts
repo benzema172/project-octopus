@@ -13,12 +13,12 @@ const ocid=/^ocds-148610-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const MAX_BYTES=2_000_000;
 const day="(\\d{4}-\\d{2}-\\d{2})";
 const time="(\\d{2}:\\d{2}(?::\\d{2})?)";
-type Kind="ContractNotice"|"NoticeUpdateNotice";
+export type BzpRecoveryKind="ContractNotice"|"NoticeUpdateNotice";
 export type BzpRecoveryInput={number:string;body:Buffer};
 function fail(message:string):never{throw Error(message);}
 function exactly<T>(matches:T[],label:string):T{if(matches.length!==1)fail("Niepotwierdzone jednoznaczne pole: "+label);return matches[0];}
 function date(day:string,time:string){return warsawTime(day,time)??fail("Nieprawidłowa data lokalna.");}
-function read(input:BzpRecoveryInput,kind:Kind){
+export function readExactBzpResponse(input:BzpRecoveryInput,kind:BzpRecoveryKind){
  if(!number.test(input.number)||!input.body.length||input.body.length>MAX_BYTES)fail("Nieprawidłowy numer lub rozmiar BZP.");
  let data:unknown;try{data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(input.body));}catch{fail("Nieprawidłowy JSON BZP.");}
  if(!Array.isArray(data)||data.length!==1||!data[0]||typeof data[0]!=="object"||Array.isArray(data[0]))fail("Oczekiwano dokładnie jednego rekordu.");
@@ -27,7 +27,7 @@ function read(input:BzpRecoveryInput,kind:Kind){
  const text=noticeText(raw.htmlBody);
  if(!text)fail("Brak widocznej treści ogłoszenia.");
  const heading=exactly([...text.matchAll(/Ogłoszenie nr (\d{4}\/BZP \d{8}) z dnia (\d{4}-\d{2}-\d{2})/gi)],"nagłówek ogłoszenia");
- if(heading[1]+"/01"!==input.number||heading[2]!==n.published_at!.slice(0,10)&&heading[2]!==new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(n.published_at!)))fail("Sprzeczny nagłówek ogłoszenia.");
+ if(heading[1]+"/01"!==input.number||heading[2]!==new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(n.published_at!)))fail("Sprzeczny nagłówek ogłoszenia.");
  if(kind==="ContractNotice"){
   const ref=exactly([...text.matchAll(/Identyfikator postępowania:\s*(ocds-148610-[a-f0-9-]{36})(?=\s|$)/gi)],"identyfikator oryginału");
   if(ref[1]!==n.reference)fail("Sprzeczna tożsamość w treści.");
@@ -38,21 +38,26 @@ function read(input:BzpRecoveryInput,kind:Kind){
 }
 export function reviewBzpRecovery(original:BzpRecoveryInput,changes:readonly BzpRecoveryInput[],now=new Date()){
  if(changes.length>4||new Set([original.number,...changes.map(c=>c.number)]).size!==changes.length+1)fail("Maksymalnie cztery odrębne zmiany.");
- const o=read(original,"ContractNotice"),base=o.n;
+ const o=readExactBzpResponse(original,"ContractNotice"),base=o.n;
  if(base.is_update)fail("Wymagany oryginał BZP.");
  const historical=exactly([...o.text.matchAll(new RegExp("8\\.1\\.\\)?\\s*Termin składania ofert:\\s*"+day+"\\s+"+time+"(?=\\s|$)","gi"))],"historyczny termin 8.1");
  const originalDeadline=date(historical[1],historical[2]);
  if(Date.parse(base.published_at!)>=Date.parse(originalDeadline)||Date.parse(base.published_at!)>now.valueOf())fail("Nieprawidłowa chronologia oryginału.");
  const revisions=changes.map(input=>{
-  const c=read(input,"NoticeUpdateNotice"),n=c.n;
+  const c=readExactBzpResponse(input,"NoticeUpdateNotice"),n=c.n;
   if(n.reference!==base.reference||n.prior_external_id!==base.external_id||n.buyer!==base.buyer||n.title!==base.title)fail("Zmiana nie wskazuje dokładnie oryginału i tej samej procedury.");
   const pairs=[...c.text.matchAll(new RegExp("Termin składania ofert\\s+Przed zmianą:\\s*"+day+"\\s+"+time+"\\s+Po zmianie:\\s*"+day+"\\s+"+time+"(?=\\s|$)","gi"))];
   // A non-deadline amendment belongs to the reviewed history, but cannot
   // create a deadline. An apparent unparsed deadline change fails closed.
   if(pairs.length>1||(!pairs.length&&/Termin składania ofert\s+Przed zmianą/i.test(c.text)))fail("Sprzeczny lub nieczytelny termin zmiany.");
   const pair=pairs[0],before=pair?date(pair[1],pair[2]):null,after=pair?date(pair[3],pair[4]):null;
-  if(pair&&n.offer_deadline!==after||!pair&&n.offer_deadline)fail("Niespójny termin zmiany.");
-  return {id:n.external_id,prior:n.prior_external_id,sourceUrl:n.source_url,publishedAt:n.published_at!,before,after,sha256:c.sha256};
+  if(n.deadline_evidence_invalid||pair&&n.offer_deadline!==after||!pair&&n.offer_deadline)fail("Niespójny termin zmiany.");
+  const sections=[...c.text.matchAll(/Identyfikator sekcji zmienianego ogłoszenia:\s*SEKCJA\s+(I{1,3}|IV|V(?:I{0,3})?)(?=\s|$)/gi)].map(m=>m[1].toUpperCase());
+  // A change to buyer/basic/scope sections or an unrecognized section cannot
+  // prove that the original worksite remains current for automatic admission.
+  // The offline deadline report can still show the linked chronology.
+  const scopeReviewRequired=!sections.length||sections.length!==[...c.text.matchAll(/Identyfikator sekcji zmienianego ogłoszenia:/gi)].length||sections.some(s=>["I","II","III","IV"].includes(s))||/Miejsce realizacji zamówienia|Krótki opis przedmiotu zamówienia|Lokalizacja inwestycji/i.test(c.text);
+  return {id:n.external_id,prior:n.prior_external_id,sourceUrl:n.source_url,publishedAt:n.published_at!,before,after,sha256:c.sha256,scopeReviewRequired};
  }).sort((a,b)=>Date.parse(a.publishedAt)-Date.parse(b.publishedAt));
  let effective=originalDeadline,lastPub=Date.parse(base.published_at!);
  for(const r of revisions){

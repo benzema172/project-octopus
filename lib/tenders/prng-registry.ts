@@ -73,7 +73,12 @@ let tercIndex:Record<string,[string,string,string]>|undefined;
 export function qualifiersFromTerc(code:string):PlaceQualifiers{
  if(!/^\d{7}$/.test(code))return {};
  tercIndex??=JSON.parse(gunzipSync(Buffer.from(tercEncoded,"base64")).toString("utf8"));
- const hit=tercIndex?.[code];return hit?{province:hit[0],county:hit[1],commune:hit[2]}:{};
+ // TERC 4 and 5 are respectively the town and rural part of an exact
+ // urban-rural municipality (type 3). The compact PRNG index contains the
+ // parent commune, not its subcodes. This supplies administrative qualifiers
+ // only, never a locality coordinate or proof the parcel exists.
+ // https://bdl.stat.gov.pl/BDL/metadane/teryt/rodzaj
+ const hit=tercIndex?.[code]??(/[45]$/.test(code)?tercIndex?.[code.slice(0,6)+"3"]:undefined);return hit?{province:hit[0],county:hit[1],commune:hit[2]}:{};
 }
 
 /** Deliberately only a boolean overlap hint for deferred review. A named
