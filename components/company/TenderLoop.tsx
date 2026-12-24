@@ -32,6 +32,7 @@ import type {ForecastRow} from "@/lib/tenders/plan-forecast-view";
 import TenderMarketComparison from "./TenderMarketComparison";
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
+import TenderTechnicalContradictions from "./TenderTechnicalContradictions";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
@@ -252,6 +253,7 @@ function DocumentRevisions({ workspaceId, detail, canWrite, busy, mutate }: { wo
     {canWrite&&<TenderLocalOcr key={"localocr:"+detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR lokalny.")}/>}
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
     <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
+    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
