@@ -34,3 +34,7 @@ describe("Evening brief",()=>{
   expect(industryHints("Dostawa energii elektrycznej")).toEqual([]);
  });
 });
+it("uses safe diagnostic labels instead of leaked raw provider errors; duplicate source rows are unconfirmed",()=>{
+ const report=scanBrief({summary:{sources:[{source:"bzp",status:"error",count:0,message:"HTTP 429 https://example.test?token=SECRET"},{source:"ted",status:"ok",count:10},{source:"ted",status:"partial",count:9}]}});
+ expect(report.sources[0].message).toContain("HTTP 429");expect(JSON.stringify(report.sources)).not.toContain("SECRET");expect(report.sources[1]).toMatchObject({status:"unknown",count:null});
+});
