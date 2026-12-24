@@ -97,7 +97,7 @@ const arr = (v: unknown): string[] => Array.isArray(v) ? v.map(str).filter(Boole
 const uniq = (v: string[]) => Array.from(new Set(v));
 const cpvCodes = (...values: unknown[]): string[] =>
   uniq(values.flatMap(arr).flatMap((value) => value.match(/(?<!\d)\d{8}(?:-\d)?(?!\d)/g) ?? []));
-const safeISO = (value: unknown) => {
+export const safeISO = (value: unknown) => {
   const date = str(value);
   // Never interpret zone-less values in the server's local time zone.
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(date)) return undefined;
@@ -124,7 +124,7 @@ export function localityPriority(notice:TenderFeedNotice,centers:readonly Search
 }
 
 /** For textual BZP fields contained in the documented feed payload only. */
-function noticeText(value: unknown): string {
+export function noticeText(value: unknown): string {
   return visibleBzpHtml(value)
     .replace(/<[^<>]{0,1000}>/g, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
@@ -135,7 +135,7 @@ function noticeText(value: unknown): string {
     .replace(/\s+/gu, " ");
 }
 
-function warsawTime(day: string, time: string) {
+export function warsawTime(day: string, time: string) {
   const civil = `${day}T${time.length === 5 ? time + ":00" : time}`;
   const utc = safeISO(civil + "Z");
   if (!utc || utc.slice(0, 19) !== civil) return undefined;
@@ -167,7 +167,7 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
   return base;
 }
 
-function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | undefined {
+export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | undefined {
   const external_id = str(raw.noticeNumber);
   const title = str(raw.orderObject);
   const tenderId = str(raw.tenderId);

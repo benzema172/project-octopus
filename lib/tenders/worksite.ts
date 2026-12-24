@@ -34,6 +34,16 @@ function mergeQualifiers(base:PlaceQualifiers,extra:PlaceQualifiers):PlaceQualif
 function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={}):Mention[]|null {
  const s=clean(value);if(!s)return [];
  const f=foldPlace(s);
+ // Official BZP scope forms can put the administrative hierarchy before a
+ // specifically labelled locality. This is not a municipality-wide contract.
+ // Require all four labels and a single canonical locality, not buyer fields.
+ if(source==="miejsce wskazane w ogłoszeniu"){
+  const structured=/^gmina\s+([\p{L}][\p{L} .–-]{0,80}?)\s+powiat\s+([\p{L}][\p{L}–-]{0,60})\s+województwo\s+([\p{L}][\p{L}–-]{0,60})\s+miejscowość\s*[:–-]\s*([\p{L}][\p{L} .–-]{0,80}?)(?=\s+(?:ul\.|ulica\b|działk\w*\b)|\s*$)/iu.exec(s);
+  if(structured&&registryHasAlias(structured[4])){
+   const [,commune,county,province,alias]=structured;
+   return [{alias,label:alias,source,q:mergeQualifiers(nuts,{commune,county,province})}];
+  }
+ }
  if(/^\s*(?:na terenie\s+)?(?:powiat|gmin|woj(?:ewodztw[oaie])?\b|obszar|teren)/u.test(f))return null;
  // A comma or semicolon is a list delimiter unless it introduces an
  // administrative qualifier/address; do not make a single pin for a list.
