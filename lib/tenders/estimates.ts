@@ -1,3 +1,4 @@
+import {dewateringPlanMatches,describeDewateringPlan,duplicateDewateringRows,type DewateringPlan} from "./dewatering-plan";
 import {soilBalanceMatches,describeSoilBalance,reviewSoilLinks,type SoilBalance} from "./soil-balance";
 import {transportPlanMatches,describeTransportPlan,type TransportPlan} from "./transport-plan";
 import {equipmentPlanMatches,describeEquipmentPlan,type EquipmentPlan} from "./equipment-plan";
@@ -20,6 +21,8 @@ export interface EstimateRow {
   equipment: number;
   /** Optional confirmed whole-row equipment calculation backing equipment/j.m. */
   equipment_plan?: EquipmentPlan;
+  /** Optional selected and confirmed temporary dewatering package. */
+  dewatering_plan?: DewateringPlan;
   transport: number;
   /** Optional confirmed whole-row haul and disposal calculation. */
   transport_plan?: TransportPlan;
@@ -144,6 +147,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
     if(value.equipment_plan!==undefined&&!equipmentPlanMatches(value.equipment_plan,value.quantity,value.unit,value.equipment))detail("equipment_plan","Kalkulacja sprzętu niezgodna z obmiarem, stawką lub potwierdzeniem. Przelicz albo usuń plan i zweryfikuj cenę ręcznie.");
     if(value.transport_plan!==undefined&&!transportPlanMatches(value.transport_plan,value.quantity,value.unit,value.transport,value.disposal))detail("transport_plan","Kalkulacja transportu lub odbioru niezgodna z obmiarem, stawką lub potwierdzeniem. Przelicz albo odłącz plan.");
     if(value.soil_balance!==undefined&&!soilBalanceMatches(value.soil_balance,value.quantity,value.unit))detail("soil_balance","Bilans mas niezgodny z obmiarem, proporcjami lub potwierdzeniem.");
+    if(value.dewatering_plan!==undefined&&(value.equipment_plan!==undefined||!dewateringPlanMatches(value.dewatering_plan,value.quantity,value.unit,value.equipment,value.labor_hours,value.other)))detail("dewatering_plan","Kalkulacja odwodnienia niezgodna z pozycją lub dubluje kalkulator sprzętu. Przelicz albo odłącz plan.");
     if (rowId) {
       const first = ids.get(rowId);
       if (first) {
@@ -195,6 +199,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
       rows.push({ row, unitCost, lineCost: line / 100 });
       cents += line;
     }
+    for(const i of duplicateDewateringRows([...valid,...pending],variant))report("pending_scope_check","dewatering_plan","Dwie metody lub pakiety tego samego rodzaju dla tej samej strefy. Rozdziel zakres albo wybierz jeden.",{variant,rowId:i.rowId,relatedRowId:i.prior});
     for(const i of reviewSoilLinks([...valid,...pending],new Set(rows.map(line=>line.row.id)),variant))report("pending_scope_check","soil_balance",i.message,{variant,rowId:i.rowId});
     if(variant==="full"&&cfg.scope_checks!==undefined&&validScopeDecisions(cfg.scope_checks)){
       for(const check of reviewScope([...valid,...pending],rows,cfg.scope_checks)){
@@ -248,9 +253,9 @@ export function exportEstimateCsv(input: unknown, variant: EstimateVariant): str
     ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "M/j.m.", "r-g/j.m.", "S/j.m.", "Transport/j.m.", "Utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
     ...result.rows.map(({ row, unitCost, lineCost }) => [
       row.id, row.label, row.reference, row.unit, row.quantity, row.source, row.material, row.labor_hours,
-      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
+      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
     ]),
-    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
+    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
     [],
     ["Podsumowanie poprawnie wycenionych pozycji", result.pricedSubtotal],
     ["Koszt bezpośredni", result.directCost], ["Podstawa narzutu", result.overheadBase], ["Narzut", result.overheadAmount],
