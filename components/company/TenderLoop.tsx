@@ -24,6 +24,7 @@ import {mergeAiKeywordDraft} from "@/lib/tenders/ai-keywords";
 import TenderOpenNexusCoverage from "./TenderOpenNexusCoverage";
 import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderLocalBipCoverage from "./TenderLocalBipCoverage";
+import TenderPersonalProfiles from "./TenderPersonalProfiles";
 import TenderPlannedInvestments from "./TenderPlannedInvestments";
 import {readForecastResponse} from "./tender-forecast-response";
 import {planPeriodElapsed} from "@/lib/tenders/plan-forecast-period";
@@ -907,6 +908,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
         </>}
         {view==="cases"&&<>
+          <TenderPersonalProfiles key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
           <div className={styles.overviewStats} aria-label="Podsumowanie etapów postępowań">
             {Object.entries(PHASES).map(([phase,label])=><button type="button" className={styles.stageStat} data-phase={phase} key={phase} aria-pressed={filter===phase} onClick={()=>changePhase(filter===phase?"active":phase)}><small>{label}</small><strong>{counts?counts[phase as Phase]??0:"…"}</strong></button>)}
           </div>
