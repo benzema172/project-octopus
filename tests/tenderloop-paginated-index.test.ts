@@ -106,3 +106,13 @@ test("index pages find old local cases beyond national cap, classify deadlines a
   for(const role of ["anon","authenticated"]){await db.exec("reset role;set role "+role);await expect(read(new URLSearchParams("format=index"))).rejects.toMatchObject({code:"42501"});}
  }finally{await db.close();}
 },20000);
+
+import {currentQueryData} from "../components/company/tender-paged-index";
+test("does not display stale selectable map pins while filtering, after an error, or when switching workspace",()=>{
+ const result={key:"local:60",workspaceId:"A",data:{tenders:[{id:"old"}]}};
+ expect(currentQueryData(result,"A","local:60",false)).toEqual(result.data);
+ expect(currentQueryData(result,"A","local:60",true)).toBeUndefined();
+ expect(currentQueryData(result,"A","unknown:60",false)).toBeUndefined();
+ expect(currentQueryData(result,"B","local:60",false)).toBeUndefined();
+ expect(currentQueryData(null,"A","local:60",false)).toBeUndefined();
+});

@@ -167,7 +167,7 @@ export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,s
   return <section className={styles.card} aria-label="Mapa promienia wyszukiwania">
     <div className={styles.header}><div><small>{tenders?"MAPA POSTĘPOWAŃ":"OBSZAR WYSZUKIWANIA"}</small><strong>{area||"Wybrany środek"}</strong></div>{!onRadiusChange&&<b className={styles.radiusPill}>{radius} km</b>}</div>
     {scopeLabel&&<p className={styles.scope}><b>Widok:</b> {scopeLabel}</p>}
-    {updating&&<p className={styles.offlineNote} role="status">Aktualizuję punkty dla wybranego obszaru. Dotychczasowe pinezki mogą dotyczyć poprzednich filtrów.</p>}
+    {updating&&<p className={styles.offlineNote} role="status">Aktualizuję punkty dla wybranego obszaru. Pinezki pojawią się po potwierdzeniu nowych filtrów.</p>}
     {dataset?.truncated&&<p className={styles.offlineNote}>Mapa pokazuje {tenders?.length??0} z {dataset.mappable} postępowań z punktami. Zawęź filtry, aby zobaczyć pozostałe.</p>}
     <div className={styles.mapFrame} data-radius-editable={!!onRadiusChange}>
     <div className={styles.controls}>

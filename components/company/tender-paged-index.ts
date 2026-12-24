@@ -27,3 +27,8 @@ export function exactLocationCount(counts:IndexCounts|undefined,location:Locatio
 export function assertPaginated<T>(data:{tenders?:T[];counts?:IndexCounts;index?:IndexPage}|null|undefined,format:"index"|"map"){
  if(!data||!Array.isArray(data.tenders)||data.index?.format!==format||!data.counts||!Number.isFinite(data.counts.total)||!Number.isFinite(data.counts.workspaceTotal)||!Number.isFinite(data.counts.mapTotal)||!data.counts.phaseCounts||!data.counts.locationCounts||!data.counts.deadlineCounts)throw new Error("Serwer nie zwrócił paginowanego indeksu TenderLoop. Odśwież po aktualizacji aplikacji.");
 }
+
+/** A map response is displayable only for its confirmed, current query. */
+export function currentQueryData<T>(result:{key:string;workspaceId:string;data:T}|null,workspaceId:string,key:string,pending:boolean):T|undefined{
+ return !pending&&result?.key===key&&result.workspaceId===workspaceId?result.data:undefined;
+}
