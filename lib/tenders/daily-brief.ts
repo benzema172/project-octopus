@@ -1,3 +1,4 @@
+import {sourceDiagnostics} from "./source-diagnostics";
 import {classifyTenderIndustries, INDUSTRY_CATALOG} from "./industries";
 import {readNoticeFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
 import {readNoticePlanReference,readNoticePlanHints,type NoticePlanReference} from "./notice-plan-references";
@@ -42,9 +43,12 @@ export function scanBrief(run:ScanBriefRun){
     if(!id||!title||!source||!sourceUrl||!(v.kind==="new"||v.kind==="change"))return [];
     return [{id,title,source,sourceUrl,kind:v.kind,location,workLocation:str(v.workLocation,250),deadline:date(v.deadline),previousDeadline:date(v.previousDeadline),changeSourceUrl:https(v.changeSourceUrl),...(readNoticeFormalEvidence(v.formal)&&{formal:readNoticeFormalEvidence(v.formal)!}),...(readNoticePlanReference(v.plan)&&{plan:readNoticePlanReference(v.plan)!}),industries:Array.isArray(v.industries)?v.industries.slice(0,8).flatMap(i=>str(i,120)??[]):[]}];
   }):[];
-  const sources=Array.isArray(summary.sources)?summary.sources.slice(0,8).flatMap(raw=>{
-    const v=record(raw),source=str(v.source,32);return source?[{source,status:str(v.status,24)??"unknown",count:count(v.count),message:str(v.message,500)}]:[];
-  }):[];
+  const sourceRows=Array.isArray(summary.sources)?summary.sources.slice(0,8).map(record):[];
+  const sources=["bzp","ted"].flatMap(source=>{
+    const matches=sourceRows.filter(v=>v.source===source);if(!matches.length)return [];
+    const v=matches[0],status=matches.length===1&&typeof v.status==="string"&&["ok","partial","error"].includes(v.status)?v.status:"unknown";
+    return [{source,status,count:matches.length===1?count(v.count):null,message:matches.length>1?"Sprzeczne wpisy o stanie źródła; wynik niepotwierdzony.":sourceDiagnostics(v.message,status).join(" ")||null}];
+  });
   const plans=Array.isArray(plan.results)?plan.results.slice(0,40).flatMap(raw=>{
     const v=record(raw),label=str(v.label,100);return label?[{label,status:str(v.status,24),indexStatus:str(v.indexStatus,24),references:count(v.references)}]:[];
   }):[];
