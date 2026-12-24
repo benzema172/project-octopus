@@ -13,3 +13,32 @@ test("one bounded read per approved official index; no link-out follow",async()=
 test("weekly generic BIP plan indexes accept exact visible official versions and reject guessed or hidden refs",async()=>{const {localPlanIndexSources,localPlanIndexCandidates,localPlanYearPages}=await import("../lib/tenders/local-bip-plan-index");const sources=localPlanIndexSources(scope);expect(sources.length).toBe(35);const s=sources[0];const url=new URL('/plan-postepowan-2027',s.url).href;const html=`<a href="/files/2026_bzp_00008120_03_p.pdf">Plan</a><a href="${url}">Plan postępowań na rok 2027</a><a href="https://evil.example/plan-2027">Plan postępowań 2027</a><script><a href="/2026_bzp_99999999_02_p.pdf">Plan</a></script>`;expect(localPlanIndexCandidates(html,s,s.url,2026)).toMatchObject([{ref:"2026/BZP 00008120/03/P",sourceId:s.id}]);expect(localPlanYearPages(html,s,2026)).toEqual([url]);});
 
 test("canonical BZP query references decode spaces and contradictory version evidence is rejected",async()=>{const {localPlanIndexSources,localPlanIndexCandidates}=await import("../lib/tenders/local-bip-plan-index");const s=localPlanIndexSources(scope)[0];const link="https://ezamowienia.gov.pl/mo-board/api/v1/Board/GetTenderPlanFile?bzpNoticeNumber=2026%2FBZP+00008120%2F03%2FP";expect(localPlanIndexCandidates(`<a href="${link}">Plan</a>`,s,s.url,2026)).toMatchObject([{ref:"2026/BZP 00008120/03/P"}]);expect(localPlanIndexCandidates(`<a href="${link}">2026/BZP 00008120/04/P</a>`,s,s.url,2026)).toEqual([]);});
+
+test("BIP filters clear administrative links, awards and expired explicit deadlines but keeps uncertain genuine works",()=>{
+ const s={id:"x",name:"Gmina",procurementUrl:"https://bip.example.org/zamowienia"};
+ const titles=["Decyzje o ustaleniu warunków zabudowy i zagospodarowania terenu","Gminny Program Rewitalizacji","Dotacja celowa na dofinansowanie budowy przydomowej oczyszczalni ścieków","Zgłoszenie budowy / zgłoszenie wykonywania robót budowlanych","Budowa przydomowych oczyszczalni ścieków. OGŁOSZENIE O ZAMIARZE ZAWARCIA UMOWY","Modernizacja budynku w Łeknie, termin składania ofert: 07.12.2026","Remont budynku w Łeknie, termin składania ofert: 05.01.2027","Budowa obiektu w Łeknie, ogłoszenie nr 2023/10","Modernizacja budynku w Łeknie - termin składania ofert: 31.02.2027","Modernizacja szkoły w Łeknie, termin składania ofert: 24.12.2026","Wykonanie dokumentacji projektowo-kosztorysowej sali w Łopuchowie - Nowy termin składania propozycji cenowych: 7 grudnia 2026 r. do godz. 12:00"];
+ const out=parseLocalBipIndex(titles.map((t,i)=>'<a href="/article/'+i+'">'+t+'</a>').join(""),s,scope,new Date("2026-12-24T19:00Z"));
+ expect(out.excludedNonProcurement).toBe(4);expect(out.excludedClosed).toBe(3); expect(out.leads).toHaveLength(4);
+ expect(out.leads.find(l=>l.url.endsWith("/6"))).toMatchObject({deadlineDate:"2027-01-05",deadlineEvidence:"termin składania ofert: 05.01.2027"});
+ expect(out.leads.find(l=>l.url.endsWith("/7"))?.deadlineDate).toBeUndefined();
+ expect(out.leads.find(l=>l.url.endsWith("/8"))?.deadlineDate).toBeUndefined();
+ expect(out.leads.find(l=>l.url.endsWith("/9"))?.deadlineDate).toBe("2026-12-24");
+});
+
+test("BIP row evidence is single-link, explicit, non-hidden, and isolated from adjacent rows",()=>{
+ const s={id:"x",name:"Gmina",procurementUrl:"https://bip.example.org/zamowienia"};
+ const row=(id:string,title:string,evidence:string)=>'<tr><td><a href="/article/'+id+'">'+title+'</a></td><td>'+evidence+'</td></tr>';
+ const title="Remont budynku w Łeknie";
+ const html='<table>'+row("expired",title,"Termin składania ofert: 23.12.2026")+row("future",title,"Termin składania ofert: 5 stycznia 2027")+row("closed",title,"Status: Unieważnione")+row("publication",title,"Data publikacji: 01.01.2020")+row("conflict",title+" termin składania ofert: 05.01.2027","Termin składania ofert: 21.12.2026")+row("hidden",title,'<span hidden>Termin składania ofert: 23.12.2026</span>')+row("multi",title,'<a href="/files/a.pdf">Załącznik</a> Termin składania ofert: 23.12.2026')+'</table>';
+ const out=parseLocalBipIndex(html,s,scope,new Date("2026-12-24T19:00Z"));
+ expect(out.excludedClosed).toBe(2);expect(out.leads).toHaveLength(5);
+ expect(out.leads.find(l=>l.url.endsWith("/future"))).toMatchObject({deadlineDate:"2027-01-05",deadlineSource:"row"});
+ for(const name of ["publication","conflict","hidden","multi"])expect(out.leads.find(l=>l.url.endsWith("/"+name))?.deadlineDate).toBeUndefined();
+});
+
+test("BIP limited index prioritizes explicit viable deadline before date-unknown leads without following cards",()=>{
+ const s={id:"x",name:"Gmina",procurementUrl:"https://bip.example.org/zamowienia"};
+ const raw=Array.from({length:15},(_,i)=>'<a href="/article/'+i+'">Remont budynku w Łeknie '+i+'</a>').join("")+'<a href="/future">Budowa budynku w Łeknie termin składania ofert: 05.01.2027</a><script><a href="/hidden">Remont budynku w Łeknie termin składania ofert: 05.01.2027</a>';
+ const out=parseLocalBipIndex(raw,s,scope,new Date("2026-12-24T19:00Z"));
+ expect(out.limited).toBe(true);expect(out.leads).toHaveLength(12);expect(out.leads[0].url.endsWith("/future")).toBe(true);expect(out.leads.some(l=>l.url.endsWith("/hidden"))).toBe(false);
+});
