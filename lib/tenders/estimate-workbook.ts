@@ -1,3 +1,4 @@
+import {describeEquipmentPlan} from "./equipment-plan";
 import { CFB, utils, write } from "xlsx";
 import { calculateEstimates, ESTIMATE_VARIANTS, type EstimateRow, type EstimateInput } from "./estimates";
 import { compareEstimateRevisions, estimateBreakdown, costLabels } from "./estimate-review";
@@ -151,9 +152,9 @@ export function exportEstimateWorkbook(input: unknown, previous?: EstimateInput 
         "Sprzęt/j.m.", "Transport/j.m.", "Urobek: odbiór i utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
       ...r.rows.map(({row, unitCost, lineCost}) => [
         row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], row.material, row.labor_hours,
-        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, row.note, "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
+        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
       ]),
-      ...r.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], null, null, null, null, null, null, null, null, row.note, "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
+      ...r.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
       [], ["Suma poprawnych pozycji", r.pricedSubtotal], ["Koszt bezpośredni", r.directCost],
       ["Narzut", r.overheadAmount], ["Zysk", r.profitAmount], ["Netto", r.total], [],
       ["Walidacja", "Pole", "Pozycja", "Uwagi"],

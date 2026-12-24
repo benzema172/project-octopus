@@ -70,6 +70,7 @@ export function compareEstimateRevisions(previous:EstimateInput,current:Estimate
         for(const [key,label] of Object.entries(fieldLabels) as [keyof typeof fieldLabels,string][]){
           if(scalar(p[key])!==scalar(q[key]))changes.push(label);
         }
+        if(JSON.stringify(p.equipment_plan??null)!==JSON.stringify(q.equipment_plan??null))changes.push("Kalkulacja sprzętu");
         if([...p.applies_to].sort().join(",")!==[...q.applies_to].sort().join(","))changes.push("Przypisanie wariantów");
         if(previous.labor_rate!==current.labor_rate&&(p.labor_hours>0||q.labor_hours>0))changes.push("Stawka robocizny");
         if(beforeCost!==afterCost&&!changes.length)changes.push("Wartość pozycji");
