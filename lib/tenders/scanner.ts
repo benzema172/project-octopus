@@ -226,16 +226,18 @@ const TED_FIELDS = [
 ];
 const TZ_DATE = /^(\d{4}-\d{2}-\d{2})(?:[+-]\d{2}:\d{2}|Z)?$/;
 const TED_NUMBER = /^\d{1,9}-\d{4}$/;
+function canonicalTedNumber(value:string){return TED_NUMBER.test(value)&&!/^0+-/.test(value)?value.replace(/^0+(?=\d)/,""):"";}
 function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
-  const external_id = str(raw["publication-number"]);
+  const external_id = canonicalTedNumber(str(raw["publication-number"]));
   const title = localized(raw["title-proc"]);
   const pub = TZ_DATE.exec(str(raw["publication-date"]));
   const procedure = str(raw["procedure-identifier"]);
-  const prior = str(raw["change-notice-version-identifier"]);
+  const rawPrior = str(raw["change-notice-version-identifier"]);
+  const prior = canonicalTedNumber(rawPrior);
   if (!TED_NUMBER.test(external_id) || !title || !pub) return undefined;
   const published_at=warsawTime(pub[1], "00:00");
   if(!published_at)return undefined;
-  const is_update = Boolean(prior) || str(raw["form-type"]) === "change";
+  const is_update = Boolean(rawPrior) || str(raw["form-type"]) === "change";
   const officialValue=is_update?null:tedProcedureEstimate(raw);
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
   // Scope matching belongs to the individual workspace, not a shared feed.
@@ -396,7 +398,7 @@ async function readTed(from: Date, now: Date, fetchImpl: typeof fetch, localScop
           typeof value.timedOut !== "boolean") throw new Error("nieoczekiwany format odpowiedzi");
       if(total!==undefined&&total!==value.totalNoticeCount)throw new Error("zmieniła się liczba wyników TED pomiędzy stronami");
       total=value.totalNoticeCount;
-      const ids=value.notices.map(row=>str(record(row)?.["publication-number"])).filter(id=>TED_NUMBER.test(id));
+      const ids=value.notices.map(row=>canonicalTedNumber(str(record(row)?.["publication-number"]))).filter(Boolean);
       if(new Set(ids).size!==ids.length||ids.some(id=>seenIds.has(id)))throw new Error("powtórzone ogłoszenia TED pomiędzy wynikami");
       ids.forEach(id=>seenIds.add(id));
       state.pages++;

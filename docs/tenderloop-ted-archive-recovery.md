@@ -62,3 +62,19 @@ to nie pełne pokrycie. Nie obsługuje dotychczasowego formatu TED sprzed eForms
 Pakiet obejmuje całą UE, ale raport kandydatów ogranicza się do powyższego zakresu.
 Nie służy do automatycznego wgrywania dużych plików na Vercel. Nie zwiększaj
 częstotliwości skanowania BZP/TED/BIP ani Open Nexus.
+
+## Dokładny zapis jednej odzyskanej publikacji w aplikacji (V63)
+
+W zakładce **Skanowanie źródeł → Odzyskaj pojedyncze ogłoszenie TED z
+archiwum** operator uprawniony do zapisu podaje numer oryginalnego ogłoszenia
+i opcjonalnie numer **jednej, bezpośrednio powiązanej zmiany**. Serwer odczytuje
+wyłącznie oficjalne XML tych numerów (bez Search API, bez przekierowań, do 2 MB
+na plik i 10 s na pobranie), weryfikuje tożsamość, datę, UUID, miejsca wykonania,
+branżę, jednoznaczne terminy i zapisany lokalny promień maks. 60 km.
+Przy wyraźnej akceptacji ponownie weryfikuje te dwa pliki i ich skróty oraz
+wersję profilu. Zmiana treści wymaga nowego podglądu. Istniejący rekord lub
+kolejka weryfikacji nie są nadpisywane; zapis oryginału i zdarzenia źródłowe
+stanowią jedną transakcję. Numer z zerami i bez nich nie tworzy duplikatu.
+Nie jest to przeszukanie pełnego łańcucha zmian; zmiana wskazująca inną
+zmianę, wiele miejsc, brak terminu, graniczna lokalizacja lub inny profil
+wymagają ręcznego uzgodnienia. Nie składa oferty i nie zmienia statusu udziału.
