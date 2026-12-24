@@ -1,4 +1,5 @@
 import {positivePln,type TenderValue} from "./value";
+import {visibleBzpHtml} from "./bzp-visible-html";
 /** Official BZP ContractNotice, section IV/4.1.5 only.
  * Pzp art.28 defines statutory estimated order value net of VAT:
  * https://ekomentarzpzp.uzp.gov.pl/prawo-zamowien-publicznych/art-28
@@ -8,7 +9,7 @@ const original=/^\d{4}\/BZP \d{8}\/01$/;
 const flat=(s:string)=>s.replace(/<[^<>]{0,1000}>/g," ").replace(/&(?:nbsp|#160|#8239);/gi," ").replace(/\s+/gu," ").trim();
 export function bzpProcedureEstimate(raw:Record<string,unknown>):number|null{
   if(raw.noticeType!=="ContractNotice"||typeof raw.noticeNumber!=="string"||!original.test(raw.noticeNumber)||typeof raw.htmlBody!=="string"||raw.htmlBody.length>512*1024)return null;
-  const html=raw.htmlBody.replace(/<(?:style|script)\b[^>]*>[\s\S]*?<\/(?:style|script)>/gi,"");
+  const html=visibleBzpHtml(raw.htmlBody);
   // Actual official htmlBody has a section heading followed by labeled h3
   // fields. Restrict to the general, not lot/description part of section IV.
   const sections=[...html.matchAll(/<h2\b[^>]*>\s*SEKCJA IV\s*[–—-]\s*PRZEDMIOT ZAMÓWIENIA\s*<\/h2>/giu)];

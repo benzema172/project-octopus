@@ -23,6 +23,12 @@ test("no plan, lot, money in free text or conflicting/malformed/foreign currency
  expect(bzpValuePatch(example.expected,example.noticeNumber,"https://evil.example/notice",now)).toBeNull();
  expect(bzpValuePatch(example.expected,example.noticeNumber,"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/2026%2FBZP%2000000001%2F01",now)).toBeNull();
 });
+test("ignores hidden value sections across all official BZP extractors",()=>{
+ for(const [start,end] of [["<!--","-->"],["<template>","</template>"],["<noscript>","</noscript>"],["<script>",""],["<style>",""]]){
+  expect(bzpProcedureEstimate({...example,htmlBody:start+example.htmlBody+end})).toBeNull();
+ }
+ expect(bzpProcedureEstimate({...example,htmlBody:"<!--"+example.htmlBody+"-->"+example.htmlBody})).toBe(example.expected);
+});
 test("fresh BZP source wired into scan, and source-keyed enrichment preserves explicit user clearing",async()=>{
  const raw={...example,orderObject:"Roboty budowlane",publicationDate:"2026-12-22T08:00:00Z",organizationName:"Zamawiający",cpvCode:"45000000-7"};
  const feed=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(u:URL)=>Response.json(u.searchParams.get("OrderType")==="Works"?[raw]:[])) as unknown as typeof fetch});

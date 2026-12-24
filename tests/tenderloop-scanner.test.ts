@@ -19,6 +19,36 @@ const bzpRow = (overrides = {}) => ({
 const typed = (stub: ReturnType<typeof vi.fn>) => stub as unknown as typeof fetch;
 
 describe("TenderLoop official scanner", () => {
+  it("never derives worksites or amendment deadlines from hidden or truncated HTML",async()=>{
+    const source="<script>Miejsce realizacji zamówienia: Wągrowiec.</script><!-- Miejsce realizacji zamówienia: Gołańcz. --><template>Miejsce realizacji zamówienia: Oborniki.</template>";
+    const update=bzpRow({noticeType:"NoticeUpdateNotice",noticeNumber:"2025/BZP 00512348/01",orderObject:"Zmiana ogłoszenia",submittingOffersDate:null,htmlBody:"<script>Numer zmienianego ogłoszenia w BZP: 2025/BZP 00512345/01 Termin składania ofert Przed zmianą: 2025-12-12 09:00 Po zmianie: 2025-12-19 12:00</script>"});
+    const stub=vi.fn(async(input:URL)=>Response.json(input.searchParams.get("NoticeType")==="NoticeUpdateNotice"?[update]:input.searchParams.get("OrderType")==="Works"?[
+      bzpRow({orderObject:"Budowa garażu",htmlBody:source}),
+      bzpRow({noticeNumber:"2025/BZP 00512346/01",orderObject:"Budowa garażu",htmlBody:"<script>Miejsce realizacji zamówienia: Wągrowiec."}),
+      bzpRow({noticeNumber:"2025/BZP 00512347/01",orderObject:"Budowa garażu",htmlBody:"Miejsce realizacji zamówienia: Wągrowiec."+"x".repeat(512*1024)}),
+    ]:[]));
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(stub)});
+    expect(result.notices).toHaveLength(4);
+    for(const n of result.notices){expect(n.latitude).toBeUndefined();expect(n.work_location).toBeUndefined();}
+    expect(result.notices.at(-1)).toMatchObject({is_update:true});
+    expect(result.notices.at(-1)?.prior_external_id).toBeUndefined();expect(result.notices.at(-1)?.offer_deadline).toBeUndefined();
+  });
+  it("rejects impossible civil dates rather than silently shifting a deadline or publication",async()=>{
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[
+      bzpRow({submittingOffersDate:"2025-02-30T09:00:00+01:00"}),
+      bzpRow({noticeNumber:"2025/BZP 00512346/01",publicationDate:"2025-02-30T09:00:00Z"}),
+      bzpRow({noticeNumber:"2025/BZP 00512347/01",submittingOffersDate:"2025-12-04T24:00:00Z"}),
+    ]:input.searchParams.get("NoticeType")==="NoticeUpdateNotice"?[bzpRow({noticeType:"NoticeUpdateNotice",noticeNumber:"2025/BZP 00512348/01",htmlBody:"Termin składania ofert Przed zmianą: 2025-12-12 09:00 Po zmianie: 2025-02-30 12:00",submittingOffersDate:"2025-12-19T10:00:00Z"})]:[])))});
+    expect(result.notices).toHaveLength(3);expect(result.notices.every(n=>n.offer_deadline===undefined)).toBe(true);expect(result.sources[0].status).toBe("partial");
+    const ted=await fetchTenderFeeds({now,sources:["ted"],fetchImpl:typed(vi.fn(async()=>Response.json({timedOut:false,totalNoticeCount:1,notices:[{"publication-number":"793015-2025","title-proc":{"pol":"Budowa"},"publication-date":"2025-02-30+01:00"}]})))});
+    expect(ted.notices).toEqual([]);expect(ted.sources[0].status).toBe("partial");
+  });
+  it("quarantines contradictory exact-ID copies instead of letting the later response overwrite dates or worksite",async()=>{
+    const other="2025/BZP 00512346/01";
+    const rows=[bzpRow(),bzpRow({submittingOffersDate:"2025-12-13T08:00:00Z"}),bzpRow(),bzpRow({noticeNumber:other}),bzpRow({noticeNumber:other})];
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?rows:[])))});
+    expect(result.notices.map(n=>n.external_id)).toEqual([other]);expect(result.sources[0]).toMatchObject({status:"partial",message:expect.stringContaining("sprzeczne kopie ogłoszeń (1)")});
+  });
   it("reads official numbered BZP fields from original feed HTML only, never from amended body or ignored script",async()=>{
     const html="<p>4.1.8.) Możliwe jest składanie ofert częściowych: Nie</p><p>6.4.) Zamawiający wymaga wadium: Tak</p><p>6.4.1) Informacje dotyczące wadium: Zamawiający wymaga wniesienia wadium w wysokości: 12&nbsp;000,00 zł.</p><p>6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Nie</p><script>6.4.) Zamawiający wymaga wadium: Nie</script>";
     const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({htmlBody:html}),bzpRow({noticeNumber:"2025/BZP 00512345/02",htmlBody:html})]:[])))});
