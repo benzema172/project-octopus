@@ -9,6 +9,7 @@ import { distanceKm } from "./policy";
 import type {LocalSourceScope} from "./wagrowiec-source-scope";
 import { tedProcedureEstimate } from "./ted-value";
 import { bzpProcedureEstimate } from "./bzp-value";
+import {visibleBzpHtml} from "./bzp-visible-html";
 import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
 import {extractNoticePlanReference,type NoticePlanReference} from "./notice-plan-references";
 import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
@@ -100,6 +101,10 @@ const safeISO = (value: unknown) => {
   const date = str(value);
   // Never interpret zone-less values in the server's local time zone.
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(date)) return undefined;
+  // Date.parse silently normalizes e.g. 30 February and 24:00. An invalid
+  // civil date is not evidence of a submission deadline or publication.
+  const civil=date.slice(0,19),civilMs=Date.parse(civil+"Z");
+  if(!Number.isFinite(civilMs)||new Date(civilMs).toISOString().slice(0,19)!==civil)return undefined;
   const ms = Date.parse(date);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 };
@@ -120,7 +125,7 @@ export function localityPriority(notice:TenderFeedNotice,centers:readonly Search
 
 /** For textual BZP fields contained in the documented feed payload only. */
 function noticeText(value: unknown): string {
-  return str(value).slice(0, 512 * 1024)
+  return visibleBzpHtml(value)
     .replace(/<[^<>]{0,1000}>/g, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&#(x[0-9a-f]{1,6}|\d{1,7});/gi, (_all, encoded: string) => {
@@ -172,8 +177,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
   const is_update = kind === "NoticeUpdateNotice" || !external_id.endsWith("/01");
   const officialValue=is_update?null:bzpProcedureEstimate(raw);
   const text = noticeText(raw.htmlBody);
-  const rawHtml=str(raw.htmlBody);
-  const originalText=is_update||rawHtml.length>512*1024?null:noticeText(rawHtml.replace(/<!--[\s\S]*?-->|<(?:script|style|template|noscript)\b[^>]*>[\s\S]*?<\/(?:script|style|template|noscript)>/gi,""));
+  const originalText=is_update?null:text;
   const formal=originalText?extractBzpFormalEvidence(originalText):null;
   const plan=originalText?extractNoticePlanReference(originalText):null;
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
@@ -201,7 +205,7 @@ function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | null | un
     ...(prior_external_id && { prior_external_id }),
     ...(is_update && { is_update, revision_key: external_id }),
     published_at,
-    offer_deadline: (changedDeadline && warsawTime(changedDeadline[1], changedDeadline[2])) || safeISO(raw.submittingOffersDate),
+    offer_deadline: changedDeadline ? warsawTime(changedDeadline[1], changedDeadline[2]) : safeISO(raw.submittingOffersDate),
     cpv,
     ...(/^(?:PL)?\d{2}$/.test(str(raw.organizationProvince))&&{region_hint:str(raw.organizationProvince).replace(/^([0-9]{2})$/,"PL$1")}),
     ...geo,
@@ -229,6 +233,8 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   const procedure = str(raw["procedure-identifier"]);
   const prior = str(raw["change-notice-version-identifier"]);
   if (!TED_NUMBER.test(external_id) || !title || !pub) return undefined;
+  const published_at=warsawTime(pub[1], "00:00");
+  if(!published_at)return undefined;
   const is_update = Boolean(prior) || str(raw["form-type"]) === "change";
   const officialValue=is_update?null:tedProcedureEstimate(raw);
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
@@ -252,7 +258,7 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
     title,
     buyer: localized(raw["buyer-name"]),
     source_url: `https://ted.europa.eu/pl/notice/-/detail/${external_id}`,
-    published_at: safeISO(raw["publication-date"]) ?? warsawTime(pub[1], "00:00"),
+    published_at,
     offer_deadline,
     cpv,
     ...(is_update && { is_update, revision_key: external_id }),
@@ -419,9 +425,14 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
     const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional,regional?undefined:options.localScope) : readTed(from, now, fetchImpl,options.localScope));
     const dedupe = new Map<string,TenderFeedNotice>();
-    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>();
+    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>(),conflictingIdentity=new Set<string>();
+    // Exact repeated snapshots are normal across an overlapping source slice.
+    // Divergent core data with the same official ID is not a newer revision.
+    // Never choose whichever copy arrived last for dates, procedure or worksite.
+    const core=(n:TenderFeedNotice)=>JSON.stringify([n.reference,n.title,n.buyer,n.source_url,n.procedure_url,n.published_at,n.offer_deadline,n.is_update,n.prior_external_id,n.revision_key,n.work_location,n.latitude,n.longitude,n.location_accuracy_km,n.locality_query,n.address_query,n.worksite_set,[...(n.cpv??[])].sort()]);
     for(const row of state.notices){
       const prior=dedupe.get(row.external_id);
+      if(prior&&core(prior)!==core(row))conflictingIdentity.add(row.external_id);
       if(prior&&prior.official_value_pln!==row.official_value_pln)conflictingValues.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_formal_evidence??null)!==JSON.stringify(row.official_formal_evidence??null))conflictingFormal.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_plan_reference??null)!==JSON.stringify(row.official_plan_reference??null))conflictingPlan.add(row.external_id);
@@ -430,6 +441,9 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     for(const id of conflictingValues){const n=dedupe.get(id);if(n)delete n.official_value_pln;}
     for(const id of conflictingFormal){const n=dedupe.get(id);if(n)delete n.official_formal_evidence;}
     for(const id of conflictingPlan){const n=dedupe.get(id);if(n)delete n.official_plan_reference;}
+    for(const id of conflictingIdentity)dedupe.delete(id);
+    if(conflictingIdentity.size)state.failures.push(`sprzeczne kopie ogłoszeń (${conflictingIdentity.size}); pominięto niepewne dane`);
+    if(conflictingValues.size||conflictingFormal.size||conflictingPlan.size)state.failures.push("sprzeczne dane wartości, warunków lub planu; pominięto niepewne pola");
     const rows = [...dedupe.values()];
     return {
       rows,

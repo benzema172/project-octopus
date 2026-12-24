@@ -74,6 +74,16 @@ describe("TenderLoop scan entrypoint", () => {
     return q;
   }
 
+  it("does not write a case or amendment when the exact BZP ID has contradictory snapshots",async()=>{
+    const now=new Date("2026-12-22T09:00:00Z"),row={noticeType:"ContractNotice",noticeNumber:"2026/BZP 00512345/01",orderObject:"Budowa garażu w Gołańczy",organizationName:"Gmina Test",publicationDate:"2026-12-22T08:00:00Z",submittingOffersDate:"2027-01-05T08:00:00Z",cpvCode:"45210000-2"};
+    const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Works"?[row,{...row,submittingOffersDate:"2027-01-06T08:00:00Z"}]:[])) as unknown as typeof fetch});
+    expect(feeds.notices).toEqual([]);expect(feeds.sources[0].status).toBe("partial");
+    const claim=query({id:"run"}),done=query();const calls=[claim,done];
+    const from=vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected case mutation");return q;});createDb.mockReturnValue({from});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:defaults,feeds});
+    expect(result).toMatchObject({status:"partial",summary:{created:0,updated:0,sources:[{source:"bzp",status:"partial",count:0}]}});
+    expect(from.mock.calls).toEqual([["tender_scan_runs"],["tender_scan_runs"]]);expect(done.update).toHaveBeenCalledWith(expect.objectContaining({status:"partial"}));expect(calls).toHaveLength(0);
+  });
   it("scans the same official Poznań design notice outside 30km and inside 60km only with design selected", async()=>{
     const now=new Date("2026-12-22T09:00:00Z");
     const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Services"?[{
