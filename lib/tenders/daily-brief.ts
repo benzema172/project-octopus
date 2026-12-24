@@ -12,7 +12,7 @@ export const HIGHLIGHT_LIMIT=12;
 const record=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const count=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
 const str=(v:unknown,max=350)=>typeof v==="string"&&v.trim()?v.trim().slice(0,max):null;
-const date=(v:unknown)=>typeof v==="string"&&Number.isFinite(Date.parse(v))?v:null;
+const date=(v:unknown)=>typeof v==="string"&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
 const https=(v:unknown)=>{if(typeof v!=="string")return null;try{const u=new URL(v);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}};
 const locOrder={inside:0,borderline:1,mixed:2,unknown:3};
 const due=(d:string|null)=>d?Date.parse(d):Infinity;
@@ -57,7 +57,7 @@ export function scanBrief(run:ScanBriefRun){
     status:run.status??"unknown",statusLabel:statuses[run.status??""]??"Stan nieustalony",
     at:date(run.finished_at)??date(run.started_at)??date(run.created_at),created:count(summary.created),updated:count(summary.updated),
     inside:count(summary.confirmedInside),borderline:count(summary.borderline),unknown:count(summary.unknown),mixed:count(summary.multiMixed),
-    geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),budgetDeferred:count(review.budgetDeferred),failed:count(summary.failed),
+    geoUpdated:count(summary.geolocationUpdated),geoBlocked:geo.blocked===true,queue:count(queue.queued),queueOverflow:count(queue.overflow),queueFailed:count(queue.failed),reviewFailed:count(review.failed),budgetDeferred:count(review.budgetDeferred),failed:count(summary.failed),revisionConflicts:count(summary.revisionConflicts),
     scope:{area:str(scope.area,100),radius:count(scope.radius),sources:Array.isArray(scope.sources)?scope.sources.filter((s):s is string=>s==="bzp"||s==="ted"):[]},
     localScope:local.label==="Wągrowiec"?{provinces:Array.isArray(local.provinces)?local.provinces.filter(x=>typeof x==="string"&&/^PL\d{2}$/.test(x)):[],nuts:Array.isArray(local.nuts)?local.nuts.filter(x=>typeof x==="string"&&/^PL\d{3}$/.test(x)):[],counties:Array.isArray(local.countyCodes)?local.countyCodes.length:0}:null,
     sources,plans,noticePlans:readNoticePlanHints(summary.noticePlanHints),csv:{state:str(csv.state,30),status:str(csv.status,30),accepted:count(csv.accepted)},highlights:{total:count(high.total),items}};
