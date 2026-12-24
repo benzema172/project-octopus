@@ -36,6 +36,7 @@ import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
 import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderOfficialNotice from "./TenderOfficialNotice";
+import TenderTedRecovery from "./TenderTedRecovery";
 import TenderFileIntake from "./TenderFileIntake";
 import TenderPackageIntake from "./TenderPackageIntake";
 import TenderScanOcr from "./TenderScanOcr";
@@ -958,6 +959,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
             </form>
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
+          {canWrite&&profile.enabled&&profile.sources.includes("ted")&&<TenderTedRecovery key={workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>

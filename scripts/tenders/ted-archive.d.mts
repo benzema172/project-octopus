@@ -1,0 +1,3 @@
+export type TedXmlCandidate={id:string;printedId:string;form:"competition"|"change";procedure:string|null;prior:string|null;publicationDate:string;gazette:string;title:string;buyer:string;cpv:string[];performanceNuts:string[];cityProc:string[];cityLots:string[];description:string;descriptionTruncated:boolean;officialPlacesComplete:boolean;deadline:string|null;lotCount:number;lotDeadlineConflict:boolean;estimatedValuePln:number|null};
+export function canonicalPublicationId(v:unknown):string|null;
+export function parseNotice(data:Buffer,expected:{id:string;date?:string;gazette?:string;nuts:string[]}):{id:string;form:string;performanceNuts:string[];candidate:TedXmlCandidate|null};

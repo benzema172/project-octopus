@@ -73,19 +73,20 @@ export function parseNotice(data,expected){
  // Fatal UTF-8 conversion, no entity resolution. Sax parser throws on malformed XML.
  p.write(new TextDecoder("utf-8",{fatal:true}).decode(data)).close();
  const id=canonicalPublicationId(publication);
- if(!id||id!==expected.id||gazette!==expected.gazette||!new RegExp("^"+expected.date+"(?:Z|[+-]\\d{2}:\\d{2})?$").test(date))throw Error("publication identity mismatch");
+ const declaredDay=/^(\d{4}-\d{2}-\d{2})(?:Z|[+-]\d{2}:\d{2})?$/.exec(date)?.[1];
+ if(!id||id!==expected.id||!declaredDay||!dateOk(declaredDay)||!/^\d{3}\/\d{4}$/.test(gazette)||gazette.slice(4)!==declaredDay.slice(0,4)||id.slice(-4)!==declaredDay.slice(0,4)||(expected.gazette!==undefined&&gazette!==expected.gazette)||(expected.date!==undefined&&declaredDay!==expected.date))throw Error("publication identity mismatch");
  if(changedSeen)form="change";
  const allLots=[...lots.values()];
  const lotNuts=unique(allLots.flatMap(l=>l.nuts)),lotCities=unique(allLots.flatMap(l=>l.city));
  const performanceNuts=unique([...nuts,...lotNuts]);
  if(!["competition","change"].includes(form))return {id,form,performanceNuts,candidate:null};
- if(!expected.nuts.some(c=>performanceNuts.includes(c)))return {id,form,performanceNuts,candidate:null};
+ if(expected.nuts.length&&!expected.nuts.some(c=>performanceNuts.includes(c)))return {id,form,performanceNuts,candidate:null};
  const deadlines=allLots.map(l=>l.dates.length===1&&l.times.length===1?validDeadline(l.dates[0],l.times[0]):null);
  const deadline=deadlines.length&&deadlines.every(x=>x!==null&&x===deadlines[0])?deadlines[0]:null;
  const prior=canonicalPublicationId(changed);
  const title=langPick(titles);
  if(!title)throw Error("missing scoped title");
- return {id,form,performanceNuts,candidate:{id,printedId:publication,form,procedure:uuid.test(procedure)?procedure:null,prior,publicationDate:expected.date,title,buyer:unique(buyers.map(x=>orgs.get(x)).filter(Boolean)).join("; "),cpv:unique(cpv),performanceNuts,cityProc:unique(cities),cityLots:lotCities,description:desc.filter(x=>x.lang==="POL").map(x=>x.value).slice(0,12).join("; "),descriptionTruncated:descriptionTruncated||desc.filter(x=>x.lang==="POL").length>12,officialPlacesComplete:allLots.length?allLots.every(l=>l.city.length>0):cities.length>0,deadline,lotCount:allLots.length,lotDeadlineConflict:deadlines.length>0&&deadline===null,estimatedValuePln:values.length===1&&Number.isFinite(Number(values[0]))?Number(values[0]):null}};
+ return {id,form,performanceNuts,candidate:{id,printedId:publication,form,procedure:uuid.test(procedure)?procedure:null,prior,publicationDate:declaredDay,gazette,title,buyer:unique(buyers.map(x=>orgs.get(x)).filter(Boolean)).join("; "),cpv:unique(cpv),performanceNuts,cityProc:unique(cities),cityLots:lotCities,description:desc.filter(x=>x.lang==="POL").map(x=>x.value).slice(0,12).join("; "),descriptionTruncated:descriptionTruncated||desc.filter(x=>x.lang==="POL").length>12,officialPlacesComplete:allLots.length?allLots.every(l=>l.city.length>0):cities.length>0,deadline,lotCount:allLots.length,lotDeadlineConflict:deadlines.length>0&&deadline===null,estimatedValuePln:values.length===1&&Number.isFinite(Number(values[0]))?Number(values[0]):null}};
 }
 function octal(buf){const t=buf.toString("ascii").replace(/\0.*$/,"").trim();if(!/^[0-7]+$/.test(t))throw Error("non-octal tar field");return parseInt(t,8)}
 function parseHeader(b){const expected=octal(b.subarray(148,156));let actual=0;for(let i=0;i<512;i++)actual+=i>=148&&i<156?32:b[i];if(actual!==expected)throw Error("tar checksum");
