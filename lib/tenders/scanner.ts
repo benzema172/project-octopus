@@ -46,6 +46,12 @@ export type TenderFeedNotice = {
   official_formal_evidence?:NoticeFormalEvidence;
   official_plan_reference?:NoticePlanReference;
   offer_deadline?: string;
+  /** Original body date is historical; the BZP API may already expose a later effective deadline. */
+  historical_offer_deadline?: string;
+  /** In-memory replay anchor from a previously verified revision. */
+  deadline_basis_published_at?: string;
+  previous_offer_deadline?: string;
+  deadline_evidence_invalid?: boolean;
   published_at?: string;
   cpv?: string[];
   revision_key?: string;
@@ -187,7 +193,16 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   // Prefer an explicitly labelled performance field even when unknown.
   const geo=extractBzpWorksite(title,raw.htmlBody);
   const reference = OCID.test(tenderId) ? tenderId : (prior?.[1] ?? external_id.slice(0, -3));
-  const changedDeadline = /Termin składania ofert\s+Przed zmianą:\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+Po zmianie:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/i.exec(text);
+  const pairs=[...text.matchAll(/Termin składania ofert\s+Przed zmianą:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)\s+Po zmianie:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)(?=\s|$)/gi)];
+  const historical=[...text.matchAll(/8\.1\.\)?\s*Termin składania ofert:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)(?=\s|$)/gi)];
+  const apiDue=safeISO(raw.submittingOffersDate);
+  const oldDue=pairs.length===1?warsawTime(pairs[0][1],pairs[0][2]):undefined;
+  const newDue=pairs.length===1?warsawTime(pairs[0][3],pairs[0][4]):undefined;
+  const originalDue=historical.length===1?warsawTime(historical[0][1],historical[0][2]):undefined;
+  const hasChangeField=/Termin składania ofert\s+Przed zmianą/i.test(text);
+  // A malformed or incomplete change must not silently fall back to a
+  // mutable API field. API-only revision dates have no before-value proof.
+  const invalid=is_update&&(hasChangeField&&(!oldDue||!newDue||pairs.length!==1)||!hasChangeField&&Boolean(apiDue));
   const prior_external_id = prior && (prior[2] || prior[3])
     ? `${prior[1]}/${prior[2] || prior[3]}`
     : is_update && kind === "ContractNotice" ? `${external_id.slice(0, -2)}${String(Number(external_id.slice(-2)) - 1).padStart(2, "0")}` : undefined;
@@ -205,7 +220,10 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
     ...(prior_external_id && { prior_external_id }),
     ...(is_update && { is_update, revision_key: external_id }),
     published_at,
-    offer_deadline: changedDeadline ? warsawTime(changedDeadline[1], changedDeadline[2]) : safeISO(raw.submittingOffersDate),
+    offer_deadline: is_update?(invalid?undefined:newDue):apiDue,
+    ...(!is_update&&originalDue&&{historical_offer_deadline:originalDue}),
+    ...(is_update&&!invalid&&oldDue&&{previous_offer_deadline:oldDue}),
+    ...(invalid&&{deadline_evidence_invalid:true}),
     cpv,
     ...(/^(?:PL)?\d{2}$/.test(str(raw.organizationProvince))&&{region_hint:str(raw.organizationProvince).replace(/^([0-9]{2})$/,"PL$1")}),
     ...geo,
@@ -431,7 +449,7 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     // Exact repeated snapshots are normal across an overlapping source slice.
     // Divergent core data with the same official ID is not a newer revision.
     // Never choose whichever copy arrived last for dates, procedure or worksite.
-    const core=(n:TenderFeedNotice)=>JSON.stringify([n.reference,n.title,n.buyer,n.source_url,n.procedure_url,n.published_at,n.offer_deadline,n.is_update,n.prior_external_id,n.revision_key,n.work_location,n.latitude,n.longitude,n.location_accuracy_km,n.locality_query,n.address_query,n.worksite_set,[...(n.cpv??[])].sort()]);
+    const core=(n:TenderFeedNotice)=>JSON.stringify([n.reference,n.title,n.buyer,n.source_url,n.procedure_url,n.published_at,n.offer_deadline,n.historical_offer_deadline,n.previous_offer_deadline,n.deadline_evidence_invalid,n.is_update,n.prior_external_id,n.revision_key,n.work_location,n.latitude,n.longitude,n.location_accuracy_km,n.locality_query,n.address_query,n.worksite_set,[...(n.cpv??[])].sort()]);
     for(const row of state.notices){
       const prior=dedupe.get(row.external_id);
       if(prior&&core(prior)!==core(row))conflictingIdentity.add(row.external_id);

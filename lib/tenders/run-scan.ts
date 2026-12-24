@@ -15,7 +15,7 @@ import { enrichLocalities,validAddressQuery } from "./geocode";
 import { addressKey } from "./worksite-address";
 import { fetchTenderFeeds,localityPriority } from "./scanner";
 import { isBzpProvince,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,regionalRunKey,regionalWindowRange,type BzpProvince,type RegionalWindow } from "./bzp-regions";
-import { regionalDeadlineEvidence,regionalRevisionMatches,conflictingRevisionInstants,deadlineInstant } from "./regional-deadlines";
+import { regionalDeadlineEvidence,regionalRevisionMatches,conflictingRevisionInstants,deadlineInstant,bzpTransitionConflict } from "./regional-deadlines";
 import { enrichStoredSourceLinks } from "./source-link-enrichment";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
 import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
@@ -24,7 +24,7 @@ import { reviewPatch,reviewPendingLocations,EMPTY_LOCATION_REVIEW,type LocationR
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
 export type ScanSettings = typeof defaults & { workspace_id?: string; open_nexus_daily_enabled?: boolean };
-type CaseRecord = { id: string; source: string; external_id: string; revision_key: string | null; status: string; offer_deadline: string | null; reference: string | null; published_at: string | null };
+type CaseRecord = { id: string; source: string; external_id: string; revision_key: string | null; status: string; offer_deadline: string | null; reference: string | null; published_at: string | null; source_revision_published_at?:string|null };
 type Database = ReturnType<typeof createServiceSupabaseClient>;
 
 function asDate(value: string | undefined) {
@@ -89,6 +89,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const deferredDone:Pick<DeferredEntry,"source"|"external_id">[]=[];
   const deferredClaims=new Map<string,DeferredClaim>();
   const deferredKnown=new Map<string,DeferredKnown>();
+  const bzpSnapshotConflicts=new Set<string>();
   const deferredEnabled=input.reprocessExisting!==false;
   const finishDeferred=(n:Notice,replayed=false)=>{
     if(!deferredClaims.has(deferredKey(n))||deferredDone.some(x=>deferredKey(x)===deferredKey(n)))return;
@@ -112,7 +113,10 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const result=claim.data as {claims?:DeferredClaim[];known?:DeferredKnown[]}|null;
         if(claim.error||!Array.isArray(result?.claims)||!Array.isArray(result?.known))throw claim.error??new Error("Nie odczytano kolejki.");
         for(const row of result.known.slice(0,400))deferredKnown.set(deferredKey(row),row);
-        for(const n of all)if(!n.is_update){const known=deferredKnown.get(deferredKey(n));if(known?.revision_published_at)n.offer_deadline=known.offer_deadline;}
+        for(const n of all)if(!n.is_update){const known=deferredKnown.get(deferredKey(n));if(known?.revision_published_at){
+          if(n.source==="bzp"&&deadlineInstant(n.offer_deadline)!==undefined&&deadlineInstant(n.offer_deadline)!==deadlineInstant(known.offer_deadline)){bzpSnapshotConflicts.add(deferredKey(n));continue;}
+          n.offer_deadline=known.offer_deadline;n.deadline_basis_published_at=known.revision_published_at;
+        }}
         for(const row of result.claims.slice(0,DEFERRED_REPLAY_LIMIT)){
           const snapshot=row.notice;
           if(!snapshot||snapshot.external_id!==row.external_id||snapshot.source!==row.source||!plausibleDeferredWorksite(snapshot,settings)||Date.parse(row.offer_deadline)<=now.valueOf())continue;
@@ -120,8 +124,8 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           const key=deferredKey(row);
           deferredClaims.set(key,row);
           const fresh=all.find(n=>!n.is_update&&deferredKey(n)===key);
-          if(fresh){if(row.revision_published_at)fresh.offer_deadline=row.offer_deadline;}
-          else all.push({...snapshot,offer_deadline:row.offer_deadline});
+          if(fresh){if(row.revision_published_at&&!bzpSnapshotConflicts.has(key)){fresh.offer_deadline=row.offer_deadline;fresh.deadline_basis_published_at=row.revision_published_at;}}
+          else all.push({...snapshot,offer_deadline:row.offer_deadline,deadline_basis_published_at:row.revision_published_at??undefined});
         }
       }catch{deferredSummary.failed++;}
     }
@@ -139,7 +143,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const values=[...new Set(group.map(n=>field==="external_id"?n.prior_external_id:n.reference)
           .filter((v):v is string=>Boolean(v)).map(v=>v.trim().slice(0,200)).filter(Boolean))];
         for(let i=0;i<values.length;i+=40){
-          const rows=await db.from("tender_cases").select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at")
+          const rows=await db.from("tender_cases").select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at,source_revision_published_at")
             .eq("workspace_id",workspaceId).eq("source",source).in(field,values.slice(i,i+40)).returns<CaseRecord[]>();
           if(rows.error)throw rows.error;
           for(const row of rows.data??[]){
@@ -205,7 +209,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         seen.add(identity);
         if(n.is_update){
           const {candidate:existing,conflict}=linkedCase(n);
-          if(!existing){unmatchedUpdates++;if(conflict)revisionConflicts++;continue;}
+          if(!existing){unmatchedUpdates++;if(conflict||n.deadline_evidence_invalid)revisionConflicts++;continue;}
           // All original notices are processed before revisions, so this map
           // includes newly admitted cases as well as already tracked records.
           if(!conflictInstants)conflictInstants=conflictingRevisionInstants(sorted.filter(row=>row.is_update),row=>{const {candidate:target}=linkedCase(row);return target?{id:target.id,published_at:row.published_at,offer_deadline:row.offer_deadline}:null;});
@@ -216,6 +220,12 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           const pub=asDate(n.published_at);
           if(!pub){duplicate++;continue;}
           const declared=asDate(n.offer_deadline);
+          // A source snapshot may already carry the last deadline. Older
+          // amendments must not move it backwards just because their audit
+          // marker was not captured in the selected historical window.
+          const priorPub=deadlineInstant(existing.source_revision_published_at);
+          if(priorPub!==undefined&&incomingPub!==undefined&&incomingPub<priorPub){duplicate++;continue;}
+          if(bzpTransitionConflict(existing.offer_deadline,n)){revisionConflicts++;continue;}
           // Lock, compare, check chronological/manual evidence, update and
           // insert the history event in one DB transaction.
           const change=await db.rpc("apply_tender_source_revision",{p_workspace_id:workspaceId,p_tender_id:existing.id,
@@ -230,13 +240,14 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           highlights.push({id:existing.id,kind:"change",title:n.title.trim().slice(0,350),source,sourceUrl,location:null,workLocation:null,deadline:next,previousDeadline:previous,industries:industryHints(n.title,n.cpv)});
           existing.revision_key=rev;
           existing.offer_deadline=next;
+          existing.source_revision_published_at=pub;
           updated++;continue;
         }
         if(!isTenderRelevant(n,settings.keywords,settings.industries)){filtered++;finishDeferred(n);continue;}
         const due = asDate(n.offer_deadline);
         const queued=deferredClaims.get(deferredKey(n));
         const known=deferredKnown.get(deferredKey(n));
-        if(known?.revision_conflict){filtered++;revisionConflicts++;continue;}
+        if(known?.revision_conflict||bzpSnapshotConflicts.has(deferredKey(n))){filtered++;revisionConflicts++;continue;}
         const latest=allDeadlineEvidence.get(deferredKey(n));
         // Replayed deadlines use the most recent exact linked revision only.
         const extended=known?(latest&&(!known.revision_published_at||latest.published>Date.parse(known.revision_published_at))?latest:undefined):latest;
@@ -326,11 +337,12 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
           external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
           latitude:!hasMulti&&complete?latitude:null,longitude:!hasMulti&&complete?longitude:null,location_accuracy_km:hasMulti?null:accuracy,distance_km:hasMulti?null:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),...(deadlineRevision&&{source_revision_published_at:deadlineRevision.publishedAt}),
-          status:"new",...reviewPatch(hasMulti?{...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined}:n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at").single<CaseRecord>();
+          status:"new",...reviewPatch(hasMulti?{...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined}:n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at,source_revision_published_at").single<CaseRecord>();
         if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
-          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(plan&&{original_plan_reference:plan,notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:due,eligible_offer_deadline:eligibleDue}),...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt})})});
+          location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(plan&&{original_plan_reference:plan,notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:n.historical_offer_deadline??due,eligible_offer_deadline:eligibleDue,...(source==="bzp"&&{api_offer_deadline:due})}),...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt})})});
+        if(deadlineRevision)insert.data.source_revision_published_at=deadlineRevision.publishedAt;
         trackedById.set(`${source}:${ext}`,insert.data);
         if(ref){const key=`${source}:${ref}`;trackedByRef.set(key,trackedByRef.has(key)?null:insert.data);}
         highlights.push({id:insert.data.id,kind:"new",title:n.title.trim().slice(0,350),source,sourceUrl,location:siteRange==="mixed"?"mixed":locationState,workLocation:n.work_location?.trim().slice(0,250)||null,deadline:eligibleDue,industries:industryHints(n.title,n.cpv),...(formal&&{formal}),...(plan&&{plan})});
