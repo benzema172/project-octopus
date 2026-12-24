@@ -2,23 +2,24 @@
 import {useState} from "react";
 import {calculateTransportPlan,transportPlanMatches,transportBillingLabels,disposalModeLabels,type TransportPlan} from "@/lib/tenders/transport-plan";
 import {equipmentModeLabels,type EquipmentPartMode} from "@/lib/tenders/equipment-plan";
+import {calculateSoilBalance,type SoilBalance} from "@/lib/tenders/soil-balance";
 import type {EstimateRow} from "@/lib/tenders/estimates";
 import base from "./TenderLoop.module.css";
 import s from "./TenderEstimate.module.css";
-const nullable=["volume","swell","density","capacity","payload","loadedKm","returnKm","rate","tollsPerTrip","loadingCost","disposalRate"] as const;
-type NumericKey=typeof nullable[number];
+type NumericKey="volume"|"swell"|"density"|"capacity"|"payload"|"loadedKm"|"returnKm"|"rate"|"tollsPerTrip"|"loadingCost"|"disposalRate";
 type Draft=Omit<TransportPlan,NumericKey|"quantity"|"unit"|"version"|"reviewed"|"billing"|"loadingMode"|"disposalMode">&Record<NumericKey,number|null>&{billing:TransportPlan["billing"]|"";loadingMode:EquipmentPartMode|"";disposalMode:TransportPlan["disposalMode"]|""};
 const empty:Draft={material:"",volume:null,swell:null,density:null,billing:"",capacity:null,payload:null,loadedKm:null,returnKm:null,rate:null,tollsPerTrip:null,loadingMode:"",loadingCost:null,disposalMode:"",disposalRate:null,route:"",source:"",disposalSource:""};
 const pln=(n:number)=>n.toLocaleString("pl-PL",{style:"currency",currency:"PLN"});
 const fmt=(n:number)=>n.toLocaleString("pl-PL",{maximumFractionDigits:6});
-type Props={row:EstimateRow;onApply:(plan:TransportPlan,transport:number,disposal:number)=>void;onRemove:()=>void};
-export default function TenderTransportPlan({row,onApply,onRemove}:Props){
+type Props={row:EstimateRow;soilBalance?:SoilBalance;onApply:(plan:TransportPlan,transport:number,disposal:number)=>void;onRemove:()=>void};
+export default function TenderTransportPlan({row,soilBalance,onApply,onRemove}:Props){
  const [draft,setDraft]=useState<Draft>(()=>{const p=row.transport_plan;if(!p)return {...empty};const {material,volume,swell,density,billing,capacity,payload,loadedKm,returnKm,rate,tollsPerTrip,loadingMode,loadingCost,disposalMode,disposalRate,route,source,disposalSource}=p;return {material,volume,swell,density,billing,capacity,payload,loadedKm,returnKm,rate,tollsPerTrip,loadingMode,loadingCost,disposalMode,disposalRate,route,source,disposalSource};});
  const [reviewed,setReviewed]=useState(false);
  const [expanded,setExpanded]=useState(false);
  const update=(patch:Partial<Draft>)=>{setDraft(previous=>({...previous,...patch}));setReviewed(false);};
  const candidate={...draft,version:1,quantity:row.quantity,unit:row.unit.trim(),reviewed:true};
  const calc=calculateTransportPlan(candidate),applied=row.transport_plan,stale=!!applied&&!transportPlanMatches(applied,row.quantity,row.unit.trim(),row.transport,row.disposal);
+ const soil=soilBalance&&calculateSoilBalance(soilBalance);
  const separate=draft.billing==="trip"||draft.billing==="km";
  const numeric=(key:NumericKey,label:string,step="0.001",min="0")=><label key={key} className={base.field}>{label}<input type="number" step={step} min={min} value={draft[key]??""} onChange={e=>update({[key]:e.target.value===""?null:e.target.valueAsNumber})}/></label>;
  const input=(key:"material"|"route"|"source"|"disposalSource",label:string,maxLength=300)=><label className={base.field}>{label}<input value={draft[key]} maxLength={maxLength} onChange={e=>update({[key]:e.target.value})}/></label>;
@@ -26,6 +27,7 @@ export default function TenderTransportPlan({row,onApply,onRemove}:Props){
   <summary><strong>Kalkulator transportu i odbioru urobku</strong>{applied?stale?" · przelicz po zmianie obmiaru":" · zapisany w pozycji":""}</summary>
   <p className={base.muted}>Rozliczenie całej pozycji ({fmt(row.quantity)} {row.unit||"j.m."}). Wymaga rzeczywistej objętości i gęstości, dostawcy, trasy i ceny netto. Zastępuje obie stawki jednostkowe: transport oraz odbiór/utylizację.</p>
   {stale&&<p role="alert" className={s.pendingNotice}>Obmiar lub jednostka się zmieniły. Przelicz kalkulację albo odłącz plan i potwierdź ręczną stawkę.</p>}
+  {soil&&soil.exportBank>0&&<div className={base.notice}>Powiązany bilans: {fmt(soil.exportBank)} m³ w gruncie / {fmt(soil.exportLoose)} luźnych m³. <button type="button" className={base.button} onClick={()=>update({volume:soil.exportBank,swell:soilBalance!.exportSwell})}>Przenieś objętość wywozu z bilansu</button></div>}
   <fieldset><legend>Ładunek</legend><div className={s.grid}>{input("material","Materiał / urobek",100)}{numeric("volume","Objętość przed spulchnieniem lub luźna (m³)","0.001","0.001")}{numeric("swell","Współczynnik spulchnienia (1 dla objętości już luźnej)","0.001","1")}{numeric("density","Gęstość luźna (t/m³)","0.001","0.001")}</div></fieldset>
   <fieldset><legend>Transport</legend><div className={s.grid}><label className={base.field}>Sposób rozliczenia transportu<select aria-label="Sposób rozliczenia transportu" value={draft.billing} onChange={e=>{const billing=e.target.value as Draft["billing"];update({billing,capacity:null,payload:null,loadedKm:null,returnKm:null,rate:billing==="included"?0:null,tollsPerTrip:billing==="included"?0:null});}}><option value="">Wybierz</option>{Object.entries(transportBillingLabels).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
   {separate&&<>{numeric("capacity","Pojemność skrzyni (m³)","0.001","0.001")}{numeric("payload","Rzeczywista ładowność (t)","0.001","0.001")}{numeric("loadedKm","Trasa z ładunkiem (km)","0.001","0.001")}{numeric("returnKm","Powrót / dojazd rozliczany w kursie (km)")}{numeric("rate",draft.billing==="km"?"Stawka netto / km":"Stawka netto / kurs","0.01")}{numeric("tollsPerTrip","Dodatkowe opłaty drogowe / kurs netto","0.01")}</>}
