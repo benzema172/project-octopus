@@ -228,7 +228,7 @@ describe("TenderLoop scan entrypoint", () => {
   it("Łekno: earlier amendment and manual confirmation cannot roll back the buyer deadline",async()=>{
     const base={id:"lekno",source:"bzp",external_id:"LEKNO",reference:"RI.271.18.2026.FZ",revision_key:"V3",status:"detailed",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
     const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina Wągrowiec",title:"Zmiana Łekno",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-18T09:00:00Z",offer_deadline:"2026-12-22T08:00:00Z"};
-    const run=async(history:unknown,manual?:unknown)=>{const done=query(),calls=[query({id:"run"}),query([base]),query([base]),query([]),query(history),...(manual?[query(manual)]:[]),done];const from=vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation");return q;});createDb.mockReturnValue({from});const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);return result;};
+    const run=async(history:unknown,manual?:unknown)=>{const done=query(),calls=[query({id:"run"}),query([base]),query([base]),query([]),query(history),...(manual?[query(manual)]:[]),done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation "+table);return q;});createDb.mockReturnValue({from});const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);return result;};
     expect((await run({detail:{published_at:"2026-12-21T09:00:00Z"}})).summary).toMatchObject({updated:0,duplicate:1});
     expect(await run(null,{created_at:"2026-12-21T15:00:00Z"})).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1}});
   });
@@ -237,9 +237,17 @@ describe("TenderLoop scan entrypoint", () => {
     const b={...a,id:"b",external_id:"B",reference:"REF-B"};
     const n={source:"bzp",external_id:"U1",revision_key:"U1",reference:a.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:a.external_id,is_update:true,published_at:"2026-12-21T09:00:00Z",offer_deadline:"2027-01-05T08:00:00Z"};
     const notices=[n,{...n,external_id:"U2",revision_key:"U2",published_at:"2026-12-21T10:00:00+01:00",offer_deadline:"2027-01-06T08:00:00Z"},{...n,external_id:"U3",revision_key:"U3",reference:b.reference}];
-    const done=query(),calls=[query({id:"run"}),query([a]),query([a,b]),done],from=vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation");return q;});createDb.mockReturnValue({from});
+    const done=query(),calls=[query({id:"run"}),query([a]),query([a,b]),done],from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected mutation "+table);return q;});createDb.mockReturnValue({from});
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:3}],notices}});
     expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:3,unmatchedUpdates:1}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);
+  });
+
+  it("a concurrent case change yields partial status without a misleading source-change event",async()=>{
+    const base={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:"V1",status:"formal",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
+    const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",offer_deadline:"2027-01-06T08:00:00Z"};
+    const staleWrite=query(null),done=query(),calls=[query({id:"run"}),query([base]),query([base]),query([]),query({detail:{published_at:"2026-12-21T09:00:00Z"}}),query(null),staleWrite,done];const from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected query "+table);return q;});createDb.mockReturnValue({from});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"manual",now:new Date("2026-12-24T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok",count:1}],notices:[n]}});
+    expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:1,highlights:{total:0}}});expect(staleWrite.eq).toHaveBeenCalledWith("revision_key","V1");expect(staleWrite.eq).toHaveBeenCalledWith("offer_deadline",base.offer_deadline);expect(calls).toHaveLength(0);
   });
 
 });
