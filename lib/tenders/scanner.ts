@@ -66,6 +66,10 @@ const BZP_STREAM_MS = 17000;
 const FEED_MS = 45000;
 const WINDOW_HOURS = 36;
 const PAGE_SIZE = 100;
+// TED Search documents 250 notices/page and 10,000 selected fields/page.
+// 20 fields × 250 = 5,000; BZP limits are independent.
+const TED_PAGE_SIZE = 250;
+const TED_RETRY_AFTER_MAX_MS = 10000;
 const MAX_PAGES = 10;
 const BZP_STREAMS = [
   { type: "ContractNotice", order: "Works", pages: 8 },
@@ -257,20 +261,28 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   };
 }
 
-class HttpError extends Error {
-  readonly status: number;
-  constructor(status: number) { super(`HTTP ${status}`); this.status = status; }
+export function tedRetryAfterMs(value:string|null,now=Date.now()):number|null{
+  if(!value)return null;
+  const raw=value.trim();
+  if(/^\d+$/.test(raw)){const seconds=Number(raw);return Number.isSafeInteger(seconds)&&seconds<=Number.MAX_SAFE_INTEGER/1000?seconds*1000:null;}
+  if(!/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw))return null;
+  const time=Date.parse(raw);return Number.isFinite(time)?Math.max(0,time-now):null;
 }
-type RetryBudget = { remaining: number };
-async function retryDelay(stop: AbortSignal) {
+class HttpError extends Error {
+  readonly status:number;
+  readonly retryAfterMs:number|null;
+  constructor(status:number,retryAfterMs:number|null=null){super(`HTTP ${status}`);this.status=status;this.retryAfterMs=retryAfterMs;}
+}
+type RetryBudget = { remaining: number; tedRateRemaining?:number };
+async function retryDelay(stop: AbortSignal,ms=RETRY_DELAY_MS) {
   stop.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const onAbort = () => { clearTimeout(timer); reject(stop.reason); };
-    const timer = setTimeout(() => { stop.removeEventListener("abort", onAbort); resolve(); }, RETRY_DELAY_MS);
+    const timer = setTimeout(() => { stop.removeEventListener("abort", onAbort); resolve(); }, ms);
     stop.addEventListener("abort", onAbort, { once: true });
   });
 }
-async function publicJson(url: string | URL, init: RequestInit, fetchImpl: typeof fetch, stop: AbortSignal, budget: RetryBudget) {
+async function publicJson(url: string | URL, init: RequestInit, fetchImpl: typeof fetch, stop: AbortSignal, budget: RetryBudget, tedDeadline?:number) {
   for (let attempt = 0; ; attempt++) {
     const timeout = AbortSignal.any([stop, AbortSignal.timeout(REQUEST_MS)]);
     try {
@@ -278,12 +290,22 @@ async function publicJson(url: string | URL, init: RequestInit, fetchImpl: typeo
       const response = await fetchImpl(url, { ...init, signal: timeout, redirect: "error", cache: "no-store" });
       if (!response.ok) {
         try { await response.body?.cancel(); } catch { /* keep the original status */ }
-        throw new HttpError(response.status);
+        throw new HttpError(response.status,tedDeadline!==undefined&&response.status===429?tedRetryAfterMs(response.headers.get("retry-after")):null);
       }
       const value: unknown = await response.json();
       timeout.throwIfAborted();
       return value;
     } catch (e) {
+      // Only TED: one provider-directed 429 retry across this whole stream.
+      // No header, long cooldown, or insufficient remaining run budget: stop.
+      if(e instanceof HttpError&&e.status===429&&tedDeadline!==undefined){
+        const wait=e.retryAfterMs===null?null:Math.max(1000,e.retryAfterMs);
+        if(wait===null||wait>TED_RETRY_AFTER_MAX_MS||Date.now()+wait+REQUEST_MS>tedDeadline||stop.aborted||attempt>=1||budget.remaining<1||(budget.tedRateRemaining??0)<1){
+          throw new Error("HTTP 429: limit TED; brak bezpiecznego ponowienia w tym przebiegu (pozostała część nieodczytana)");
+        }
+        budget.remaining--;budget.tedRateRemaining=(budget.tedRateRemaining??0)-1;
+        await retryDelay(stop,wait);continue;
+      }
       const temporary = e instanceof HttpError
         ? [408, 500, 502, 503, 504].includes(e.status)
         : timeout.aborted || e instanceof TypeError;
@@ -351,28 +373,32 @@ const tedDay = (date: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Eur
 async function readTed(from: Date, now: Date, fetchImpl: typeof fetch, localScope?:LocalSourceScope) {
   const state = collect();
   const stop = AbortSignal.timeout(FEED_MS);
-  const seenPages = new Set<string>();
-  const budget = { remaining: RETRY_BUDGET };
+  const seenIds = new Set<string>();
+  const deadline=Date.now()+FEED_MS;
+  const budget = { remaining: RETRY_BUDGET,tedRateRemaining:1 };
+  let total:number|undefined;
   try {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const query = `(publication-date >= ${tedDay(from)} AND publication-date <= ${tedDay(now)}) AND (place-of-performance IN (${localScope?localScope.nuts.join(", "):"POL"})) AND (form-type IN (competition, change))`;
       const value = record(await publicJson(TED, {
         method: "POST",
         headers: { ...HEAD, "Content-Type": "application/json" },
-        body: JSON.stringify({ query, fields: TED_FIELDS, page, limit: PAGE_SIZE, scope: "ALL", paginationMode: "PAGE_NUMBER" }),
-      }, fetchImpl, stop, budget));
+        body: JSON.stringify({ query, fields: TED_FIELDS, page, limit: TED_PAGE_SIZE, scope: "ALL", paginationMode: "PAGE_NUMBER" }),
+      }, fetchImpl, stop, budget,deadline));
       if (!Array.isArray(value?.notices) || typeof value.totalNoticeCount !== "number" ||
           !Number.isSafeInteger(value.totalNoticeCount) || value.totalNoticeCount < 0 ||
           typeof value.timedOut !== "boolean") throw new Error("nieoczekiwany format odpowiedzi");
-      const signature = value.notices.map((row) => str(record(row)?.["publication-number"])).join(",");
-      if (signature && seenPages.has(signature)) throw new Error("powtórzona strona");
-      seenPages.add(signature);
+      if(total!==undefined&&total!==value.totalNoticeCount)throw new Error("zmieniła się liczba wyników TED pomiędzy stronami");
+      total=value.totalNoticeCount;
+      const ids=value.notices.map(row=>str(record(row)?.["publication-number"])).filter(id=>TED_NUMBER.test(id));
+      if(new Set(ids).size!==ids.length||ids.some(id=>seenIds.has(id)))throw new Error("powtórzone ogłoszenia TED pomiędzy wynikami");
+      ids.forEach(id=>seenIds.add(id));
       state.pages++;
       addMapped(state, value.notices, tedRecord);
       if (value.timedOut) throw new Error("TED nie ukończył wyszukiwania");
-      const expected = Math.min(PAGE_SIZE, Math.max(0, value.totalNoticeCount - (page - 1) * PAGE_SIZE));
+      const expected = Math.min(TED_PAGE_SIZE, Math.max(0, value.totalNoticeCount - (page - 1) * TED_PAGE_SIZE));
       if (value.notices.length !== expected) throw new Error("niepełna lub niespójna strona wyników");
-      if (page * PAGE_SIZE >= value.totalNoticeCount) break;
+      if (page * TED_PAGE_SIZE >= value.totalNoticeCount) break;
       if (page === MAX_PAGES) throw new Error("osiągnięto limit stron");
     }
   } catch (e) {

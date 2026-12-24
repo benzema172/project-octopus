@@ -72,7 +72,7 @@ test("operator installer is idempotent and only writes one named scheduler job, 
   await db.exec(installer);await db.exec(installer);
   const rows=(await db.query<{jobname:string;schedule:string;command:string}>("select jobname,schedule,command from cron.job order by jobname")).rows;
   expect(rows).toHaveLength(2);expect(rows[0]).toEqual({jobname:"existing-bzp",schedule:"0 19 * * *",command:"daily command"});
-  expect(rows[1]).toMatchObject({jobname:"tenderloop-open-nexus-hourly",schedule:"5 * * * *"});
+  expect(rows[1]).toMatchObject({jobname:"tenderloop-open-nexus-hourly",schedule:"9 * * * *"});
   expect(rows[1].command).toContain("https://octopus.example.test/api/cron/tenderloop-open-nexus");
   expect(rows[1].command.indexOf("claim_tender_open_nexus_dispatch")).toBeLessThan(rows[1].command.indexOf("vault.decrypted_secrets"));
   expect(rows[1].command).not.toContain("CRON_SECRET");

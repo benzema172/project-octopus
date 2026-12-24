@@ -23,7 +23,8 @@ test("inert global schedule, explicit operator opt-in, hourly dedup, missed hour
   expect(await claim("2026-12-23T16:11:00Z")).toBe(false);
   expect(await claim("2026-12-23T16:05:00Z")).toBe(true);
   expect(await claim("2026-12-23T16:07:00Z")).toBe(false);
-  expect(await claim("2026-12-23T17:05:00Z")).toBe(true);
+  expect(await claim("2026-12-23T17:09:00Z")).toBe(true);
+  expect(await claim("2026-12-23T17:10:00Z")).toBe(false);
   await db.exec("insert into public.tender_open_nexus_capture_hours(window_start) values('2026-12-23 17:00:00+00')");
   expect(await claim("2026-12-23T18:05:00Z")).toBe(false);
   expect(await call("select count(*)::int r from public.tender_open_nexus_public_notices")).toBe(0);

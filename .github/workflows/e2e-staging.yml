@@ -1,7 +1,13 @@
-name: Live E2E Audit
+name: Live E2E Security and Optional Provider Audit
 
 on:
   workflow_dispatch:
+    inputs:
+      run_provider_audit:
+        description: "Run Gemini-dependent integration (consumes existing provider quota)"
+        required: true
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -32,13 +38,18 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Wait until production serves this exact commit
         run: node scripts/wait-for-production-commit.mjs
-      - name: Black-box production integration audit
-        run: node scripts/e2e-live-audit.mjs
       - name: Black-box tenant isolation and IDOR audit
         run: node scripts/e2e-live-security.mjs
+      - name: Provider-dependent production integration audit
+        if: github.event_name == 'workflow_dispatch' && inputs.run_provider_audit
+        run: node scripts/e2e-live-audit.mjs
       - name: Live source fields and mixed PDF regression
+        if: github.event_name == 'workflow_dispatch' && inputs.run_provider_audit
         run: |
           chromedriver --port=9515 > "$RUNNER_TEMP/octopus-chromedriver.log" 2>&1 &
           driver_pid=$!
           trap 'kill "$driver_pid" 2>/dev/null || true' EXIT
           node scripts/e2e-document-quality.mjs --browser
+      - name: Record provider audit scope
+        if: github.event_name != 'workflow_dispatch' || !inputs.run_provider_audit
+        run: echo "Provider-dependent E2E not run; security validation only. No Gemini success inferred." >> "$GITHUB_STEP_SUMMARY"

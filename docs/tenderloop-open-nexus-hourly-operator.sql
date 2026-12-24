@@ -54,9 +54,9 @@ $command$,'https://'||production_host||'/api/cron/tenderloop-open-nexus');
   -- Only this named job. Never alter global cron secrets or jobs.
   select j.jobid into job_id from cron.job j where j.jobname=job_name and j.username=current_user;
   if job_id is null then
-    perform cron.schedule(job_name,'5 * * * *',command);
+    perform cron.schedule(job_name,'9 * * * *',command);
   else
-    perform cron.alter_job(job_id,schedule:='5 * * * *',command:=command,active:=true);
+    perform cron.alter_job(job_id,schedule:='9 * * * *',command:=command,active:=true);
   end if;
 end
 $install$;

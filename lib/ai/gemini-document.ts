@@ -1,4 +1,5 @@
 import "server-only";
+import {geminiQuotaError} from "./gemini-rate-limit";
 import { constructionEvidenceSchema, readConstructionEvidence, type ConstructionEvidence } from "../documents/construction-evidence";
 import { valueInQuote } from "../documents/field-quality";
 import { FIELD_EVIDENCE_SCHEMA, FIELD_EVIDENCE_PROMPT, normalizeFieldEvidence, type FieldEvidence } from "@/lib/documents/field-evidence";
@@ -326,7 +327,7 @@ type GeminiFile = {
   error?: { message?: string };
 };
 
-const RETRYABLE_GEMINI_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const RETRYABLE_GEMINI_STATUS = new Set([408, 500, 502, 503, 504]);
 
 function delay(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -572,6 +573,7 @@ W searchPassages zwróć ważne, możliwe do wyszukania fragmenty i nagłówki d
     }),
     "analiza dokumentu"
   );
+  if(response.status===429)throw await geminiQuotaError(response,"Gemini odrzucił analizę");
   if (!response.ok) throw new Error(`Gemini odrzucił analizę: HTTP ${response.status} ${await response.text()}`.slice(0, 700));
   const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
@@ -597,6 +599,7 @@ async function uploadGeminiFile(input: { fileName: string; mimeType: string; byt
     }),
     "rozpoczęcie uploadu"
   );
+  if(start.status===429)throw await geminiQuotaError(start,"Gemini nie rozpoczął uploadu pliku");
   if (!start.ok) throw new Error(`Gemini nie rozpoczął uploadu pliku: HTTP ${start.status}`);
   const uploadUrl = start.headers.get("x-goog-upload-url");
   if (!uploadUrl) throw new Error("Gemini nie zwrócił adresu sesji uploadu.");
@@ -611,6 +614,7 @@ async function uploadGeminiFile(input: { fileName: string; mimeType: string; byt
     body: new Uint8Array(input.bytes),
     signal: AbortSignal.timeout(90_000)
   });
+  if(upload.status===429)throw await geminiQuotaError(upload,"Gemini odrzucił upload pliku");
   if (!upload.ok) throw new Error(`Gemini odrzucił upload pliku: HTTP ${upload.status}`);
   const payload = await upload.json() as { file?: GeminiFile };
   if (!payload.file?.name || !payload.file.uri) throw new Error("Gemini nie zwrócił metadanych przesłanego pliku.");
@@ -631,6 +635,7 @@ async function waitForGeminiFile(file: GeminiFile) {
       }),
       "sprawdzenie stanu pliku"
     );
+    if(response.status===429)throw await geminiQuotaError(response,"Nie udało się sprawdzić stanu pliku Gemini");
     if (!response.ok) throw new Error(`Nie udało się sprawdzić stanu pliku Gemini: HTTP ${response.status}`);
     current = await response.json() as GeminiFile;
   }
