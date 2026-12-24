@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useState} from "react";
 import {calculateEstimates,exportEstimateCsv,type EstimateInput,type EstimateRow,type EstimateVariant} from "@/lib/tenders/estimates";
 import {parseScopeCsv,scopeTemplateHeader} from "@/lib/tenders/scope-import";
 import base from "./TenderLoop.module.css";
@@ -34,9 +34,9 @@ const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const display=(n:number|null|undefined)=>n==null?"Brak wyceny":money.format(n);
 const signed=(n:number|null)=>n==null?"Nieustalone":(n>0?"+":"")+money.format(n);
 const quantity=(n:number|null,u:string|null)=>n==null?"—":n.toLocaleString("pl-PL")+(u?" "+u:"");
-type Props={workspaceId:string;tenderId:string;canWrite:boolean;onSaved?:(revision:number)=>void};
+type Props={workspaceId:string;tenderId:string;canWrite:boolean;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
 
-export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:Props){
+export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,onDraftChange}:Props){
   const [draft,setDraft]=useState<EstimateInput|null>(null);
   const [saved,setSaved]=useState<EstimateInput|null>(null);
   const [prior,setPrior]=useState<EstimateInput|null>(null);
@@ -56,6 +56,10 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:P
   const endpoint="/api/company/tenders";
   const query=new URLSearchParams({workspaceId,tenderId}).toString();
   const dirty=draft!==saved;
+  const unsaved=dirty||!!row||!!scope.trim()||saving;
+  // Synchronously publish editor changes before another navigation click.
+  useLayoutEffect(()=>{onDraftChange?.(unsaved);return()=>onDraftChange?.(false);},[unsaved,onDraftChange]);
+  useEffect(()=>{if(!unsaved)return;const protect=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",protect);return()=>window.removeEventListener("beforeunload",protect);},[unsaved]);
   useEffect(()=>{
     const controller=new AbortController();
     fetch(`${endpoint}?${query}&format=estimate`,{signal:controller.signal,cache:"no-store"}).then(async response=>{
@@ -106,7 +110,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:P
   return <section className={`${base.shell} ${base.panel}`} aria-label="Kosztorys przetargu" aria-busy={loading||saving}>
     <div className={base.toolbar}><div><h2>Kosztorys</h2><p className={base.muted}>Trzy porównywalne warianty. Koszty bezpośrednie netto (materiały, robocizna, sprzęt, logistyka i pozostałe wydatki), narzut i zysk osobno.</p></div>
       <div className={base.actions}>
-        <button type="button" className={base.button} disabled={loading||saving} onClick={()=>{if((dirty||row)&&!window.confirm("Odrzucić niezapisane zmiany?"))return;setLoading(true);setRow(null);setImportIndex(null);setAcceptCosts(false);setError("");setNotice("");setReload(n=>n+1);}}>Wczytaj ponownie</button>
+        <button type="button" className={base.button} disabled={loading||saving} onClick={()=>{if(unsaved&&!window.confirm("Odrzucić niezapisane zmiany?"))return;setLoading(true);setRow(null);setScope("");setScopeSource("");setPreview(null);setImportIndex(null);setAcceptCosts(false);setError("");setNotice("");setReload(n=>n+1);}}>Wczytaj ponownie</button>
         {canWrite&&<button type="button" className={base.primary} disabled={loading||saving||!dirty||!!row||conflict} onClick={save}>Zapisz kosztorys</button>}
       </div>
     </div>
@@ -142,7 +146,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved}:P
       {preview?.errors.length ? <ul role="alert">{preview.errors.map((message,i)=><li key={i}>{message}</li>)}</ul> : preview&&<><p>{preview.rows.length} pozycji do ręcznego uzupełnienia. Podgląd nie zmienia kosztorysu.</p>
       <button type="button" className={base.primary} disabled={!scopeSource||!!row||saving||draft.rows.length+preview.rows.length>750} onClick={()=>{if(!scopeSource||!preview.rows.length)return;setDraft({...draft,rows:[...draft.rows,...preview.rows.map(item=>({...item,id:crypto.randomUUID(),source:scopeSource,applies_to:[scopeSource],...emptyCosts}))]});setTab(scopeSource);setPreview(null);setScope("");setNotice("Dodano zakres jako pozycje bez potwierdzonych cen.");}}>Dodaj cały zakres bez cen</button>{preview.rows.map((item,i)=><div className={base.toolbar} key={i}><span>{item.label} · {item.quantity.toLocaleString("pl-PL")} {item.unit} · {item.reference}</span><button type="button" className={base.button} disabled={!scopeSource||!!row||saving} onClick={()=>{if(!scopeSource)return;setImportIndex(i);setAcceptCosts(false);setRow({...item,id:crypto.randomUUID(),source:scopeSource,applies_to:[scopeSource],...emptyCosts});}}>Uzupełnij koszty pozycji</button></div>)}</>}
     </details>}
-    {row&&canWrite&&<form className={s.editor} onSubmit={event=>{event.preventDefault();if(!row.label.trim()||!row.unit.trim()||!row.applies_to.length||(row.material_purchase_basis&&!materialPurchaseBasisMatches(row.material_purchase_basis,{...row,label:row.label.trim(),unit:row.unit.trim()}))||(row.equipment_plan&&!equipmentPlanMatches(row.equipment_plan,row.quantity,row.unit.trim(),row.equipment))||(row.transport_plan&&!transportPlanMatches(row.transport_plan,row.quantity,row.unit.trim(),row.transport,row.disposal))||(row.soil_balance&&!soilBalanceMatches(row.soil_balance,row.quantity,row.unit.trim()))||(row.dewatering_plan&&!dewateringPlanMatches(row.dewatering_plan,row.quantity,row.unit.trim(),row.equipment,row.labor_hours,row.other)))return;const next:EstimateRow={...row,label:row.label.trim(),unit:row.unit.trim(),pricing_state:acceptCosts?"confirmed":"pending",full_scope_note:row.applies_to.includes("full")?null:row.full_scope_note?.trim()||null};const old=draft.rows.find(item=>item.id===row.id);const fullChanged=(next.applies_to.includes("full")||old?.applies_to.includes("full"))&&JSON.stringify(old)!==JSON.stringify(next);setDraft({...draft,scope_checks:fullChanged?{}:draft.scope_checks,rows:old?draft.rows.map(item=>item.id===row.id?next:item):[...draft.rows,next]});if(!next.applies_to.includes(tab))setTab(V.find(([key])=>next.applies_to.includes(key))?.[0]??"full");if(importIndex!==null)setPreview(current=>current?{...current,rows:current.rows.filter((_,index)=>index!==importIndex)}:null);setImportIndex(null);setAcceptCosts(false);setRow(null);setNotice("");}}>
+    {row&&canWrite&&<form className={s.editor} onSubmit={event=>{event.preventDefault();if(!row.label.trim()||!row.unit.trim()||!row.applies_to.length||(row.material_purchase_basis&&!materialPurchaseBasisMatches(row.material_purchase_basis,{...row,label:row.label.trim(),unit:row.unit.trim()}))||(row.equipment_plan&&!equipmentPlanMatches(row.equipment_plan,row.quantity,row.unit.trim(),row.equipment))||(row.transport_plan&&!transportPlanMatches(row.transport_plan,row.quantity,row.unit.trim(),row.transport,row.disposal))||(row.soil_balance&&!soilBalanceMatches(row.soil_balance,row.quantity,row.unit.trim()))||(row.dewatering_plan&&!dewateringPlanMatches(row.dewatering_plan,row.quantity,row.unit.trim(),row.equipment,row.labor_hours,row.other)))return;const next:EstimateRow={...row,label:row.label.trim(),unit:row.unit.trim(),pricing_state:acceptCosts?"confirmed":"pending",full_scope_note:row.applies_to.includes("full")?null:row.full_scope_note?.trim()||null};const old=draft.rows.find(item=>item.id===row.id);const fullChanged=(next.applies_to.includes("full")||old?.applies_to.includes("full"))&&JSON.stringify(old)!==JSON.stringify(next);setDraft({...draft,scope_checks:fullChanged?{}:draft.scope_checks,rows:old?draft.rows.map(item=>item.id===row.id?next:item):[...draft.rows,next]});if(!next.applies_to.includes(tab))setTab(V.find(([key])=>next.applies_to.includes(key))?.[0]??"full");if(importIndex!==null){if(preview?.rows.length===1){setPreview(null);setScope("");setScopeSource("");}else setPreview(current=>current?{...current,rows:current.rows.filter((_,index)=>index!==importIndex)}:null);}setImportIndex(null);setAcceptCosts(false);setRow(null);setNotice("");}}>
       <h3>Pozycja kosztorysu</h3><div className={base.grid}>
       {([["label","Nazwa"],["unit","Jednostka"],["reference","Odwołanie: dokument, pozycja, rysunek, strona"],["document_revision","Wersja / data dokumentu"],["price_reference","Źródło i data ceny (np. oferta dostawcy)"],["note","Uwagi i założenia"]] as const).map(([key,label])=><label className={base.field} key={key}>{label}<input required={key==="label"||key==="unit"} value={row[key]??""} onChange={e=>{setAcceptCosts(false);setRow({...row,[key]:e.target.value});}}/></label>)}
       <label className={base.field}>Źródło<select value={row.source} onChange={e=>{setAcceptCosts(false);const source=e.target.value as EstimateRow["source"];setRow({...row,source,applies_to:[source==="added"?"full":source]});}}>{Object.entries(S).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>

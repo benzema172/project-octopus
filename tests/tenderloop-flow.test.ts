@@ -316,6 +316,11 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect(submitted.tender.formal_checklist.offer_record).toMatchObject({revision:6,receipt:record.receipt,review});
     await post("update",{patch:{formal_checklist:{scope:true}}},200);
     expect((await (await get()).json()).tender.formal_checklist.offer_record.receipt).toBe(record.receipt);
+    const beforeArchive=(await (await get()).json()).tender;
+    await post("update",{caseVersion:"stara karta",patch:{status:"archived"}},409);
+    await post("update",{caseVersion:beforeArchive.updated_at,patch:{status:"archived"}},200);
+    await post("update",{patch:{status:"observed"}},409);
+    expect((await (await get()).json()).tender.formal_checklist.offer_record.receipt).toBe(record.receipt);
 
   } finally { await db.close(); }
 }, 30_000);

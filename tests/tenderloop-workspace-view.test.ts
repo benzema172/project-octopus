@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {WORKSPACE_VIEWS,TENDER_DETAIL_VIEWS,deadlineAgenda,compareOfferDeadline,canEstimate} from "../components/company/tender-workspace-view";
+import {WORKSPACE_VIEWS,TENDER_DETAIL_VIEWS,deadlineAgenda,compareOfferDeadline,canEstimate,approveDraftExit,tenderDecisionActions} from "../components/company/tender-workspace-view";
 const now=Date.parse("2026-12-22T11:00:00Z");
 const tender=(id:string,title:string,status:"new"|"formal"|"archived"|"observed",data:Record<string,string>={})=>({id,title,status,...data});
 describe("TenderLoop workspace navigation and deadlines",()=>{
@@ -25,3 +25,11 @@ describe("TenderLoop workspace navigation and deadlines",()=>{
     expect(canEstimate("detailed")).toBe(true);expect(canEstimate("submitted")).toBe(true);
   });
 });
+
+it("restores mistaken closed decisions via proper stage and keeps a submitted archive closed",()=>{
+ expect(tenderDecisionActions("rejected",{}).map(x=>x[0])).toEqual(["formal","observed"]);
+ expect(tenderDecisionActions("archived",{}).map(x=>x[0])).toEqual(["observed"]);
+ expect(tenderDecisionActions("archived",{offer_record:{revision:1}})).toEqual([]);
+ expect(tenderDecisionActions("detailed",{}).map(x=>x[0])).toEqual(["priced","formal","observed"]);
+});
+it("only prompts when unsaved estimate is present and honors negative confirmation",()=>{let calls=0;const confirm=()=>{calls++;return false;};expect(approveDraftExit(false,confirm)).toBe(true);expect(calls).toBe(0);expect(approveDraftExit(true,confirm)).toBe(false);expect(calls).toBe(1);expect(approveDraftExit(true,()=>true)).toBe(true);});

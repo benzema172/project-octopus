@@ -19,5 +19,5 @@ export default async function TenderLoopPage({ params }: { params: Promise<{ wor
   const canWrite = domainAccessPolicyAllows(policy, { domain: "investments", level: "write", projectId: null });
   const canApprove = domainAccessPolicyAllows(policy, { domain: "investments", level: "approve", projectId: null });
   const canSettings = domainAccessPolicyAllows(policy, { domain: "investments", level: "admin", projectId: null });
-  return <TenderLoop workspaceId={workspace.id} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} />;
+  return <TenderLoop key={workspace.id} workspaceId={workspace.id} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} />;
 }

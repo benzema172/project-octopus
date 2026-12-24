@@ -1,4 +1,5 @@
 import type { Phase } from "./tender-loop-view";
+import {canTransitionTender,hasRecordedTenderOffer} from "../../lib/tenders/policy";
 
 export const WORKSPACE_VIEWS = {
   overview: { label: "Przegląd i mapa", description: "Gdzie są inwestycje" },
@@ -42,4 +43,23 @@ export function compareOfferDeadline(a: DeadlineTender, b: DeadlineTender, now: 
   const at = a.offer_deadline ? Date.parse(a.offer_deadline) : NaN, bt = b.offer_deadline ? Date.parse(b.offer_deadline) : NaN;
   const rank = (time: number) => !Number.isFinite(time) ? 1 : time > now ? 0 : 2;
   return rank(at) - rank(bt) || (Number.isFinite(at) && Number.isFinite(bt) ? (at > now ? at - bt : bt - at) : 0) || a.title.localeCompare(b.title, "pl");
+}
+
+export const DRAFT_EXIT_MESSAGE="Masz niezapisane zmiany kosztorysu. Opuścić zakładkę i je odrzucić?";
+export function approveDraftExit(dirty:boolean,confirmExit:(message:string)=>boolean){
+ return !dirty||confirmExit(DRAFT_EXIT_MESSAGE);
+}
+/** Restore mistaken decisions without skipping either approval stage or
+ * reopening the historical state of a recorded submitted offer. */
+export function tenderDecisionActions(status:Phase,checklist:unknown){
+ const candidates:Partial<Record<Phase,[Phase,string][]>>={
+  new:[["formal","Bierz 1 · dopuszczam analizę formalną"],["observed","Tylko obserwuj"]],
+  observed:[["formal","Bierz 1 · wróć do analizy formalnej"]],
+  formal:[["detailed","Bierz 2 · dopuszczam analizę szczegółową"],["observed","Tylko obserwuj"]],
+  detailed:[["priced","Oznacz jako wycenione"],["formal","Wróć do analizy formalnej"],["observed","Tylko obserwuj"]],
+  priced:[["detailed","Wróć do analizy szczegółowej"]],
+  rejected:[["formal","Przywróć do analizy formalnej"],["observed","Przywróć do obserwacji"]],
+  archived:hasRecordedTenderOffer(checklist)?[]:[["observed","Przywróć do obserwacji"]],
+ };
+ return (candidates[status]??[]).filter(([to])=>canTransitionTender(status,to));
 }
