@@ -1,0 +1,37 @@
+import {afterEach,beforeEach,expect,test,vi} from "vitest";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),insert:vi.fn(),eq:vi.fn(),in:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));
+vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));
+vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+vi.mock("@/lib/tenders/result-watch",()=>import("../lib/tenders/result-watch"));
+vi.mock("@/lib/tenders/market-observation",()=>import("../lib/tenders/market-observation"));
+vi.mock("@/lib/tenders/policy",()=>import("../lib/tenders/policy"));
+import {GET,POST} from "../app/api/company/tenders/result-watch/route";
+const ws="10000000-0000-4000-8000-000000000001",actor="10000000-0000-4000-8000-000000000002",id="10000000-0000-4000-8000-000000000003",url="https://test.local/api/company/tenders/result-watch";
+const row={id,title:"Gołańcz",reference:"ZP.271.14.2026",status:"observed",offer_deadline:"2025-01-01T10:00:00Z",source_url:"https://example.test/notice",procedure_url:"https://example.test/case",source_revision_published_at:null};
+const scope={deadline:"2025-01-01T10:00:00.000Z",revision:null,sourceUrl:"https://example.test/case"};
+let storedRow:unknown=row,oldDetail:unknown=null;
+afterEach(()=>vi.useRealTimers());
+beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-24T21:35:00Z"));vi.clearAllMocks();storedRow=row;oldDetail=null;m.user.mockResolvedValue({id:actor});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);m.insert.mockResolvedValue({error:null});m.from.mockImplementation((table:string)=>{const q={select:()=>q,eq:(...args:unknown[])=>{m.eq(...args);return q;},in:(...args:unknown[])=>{m.in(...args);return q;},lte:()=>q,order:()=>q,limit:()=>Promise.resolve(table==="tender_cases"?{data:[row],count:1,error:null}:{data:[],error:null}),maybeSingle:()=>Promise.resolve({data:table==="tender_cases"?storedRow:{detail:oldDetail},error:null}),insert:m.insert};return q;});});
+const post=(body:unknown,origin="https://test.local")=>new Request(url,{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(body)});
+test("read-only queue denies access and scopes both case and event queries",async()=>{
+ m.user.mockResolvedValueOnce(null);expect((await GET(new Request(url+"?workspaceId="+ws))).status).toBe(401);
+ m.access.mockResolvedValueOnce(false);expect((await GET(new Request(url+"?workspaceId="+ws))).status).toBe(403);
+ expect(m.from).not.toHaveBeenCalled();const r=await GET(new Request(url+"?workspaceId="+ws));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({watch:{total:1,rows:[{id,status:"awaiting_opening"}]}});
+ expect(m.eq.mock.calls.filter(x=>x[0]==="workspace_id")).toEqual([["workspace_id",ws],["workspace_id",ws]]);
+ expect(m.in).toHaveBeenCalledWith("tender_id",[id]);expect(m.insert).not.toHaveBeenCalled();
+});
+test("manual check requires explicit write permission and scoped source/deadline; no external or case mutation",async()=>{
+ const b={workspaceId:ws,tenderId:id,outcome:"not_found",confirmed:true,scope};
+ expect((await POST(post(b,"https://other.invalid"))).status).toBe(403);
+ m.access.mockResolvedValueOnce(false);expect((await POST(post(b))).status).toBe(403);
+ expect((await POST(post({...b,confirmed:false}))).status).toBe(400);
+ expect((await POST(post({...b,scope:{...scope,sourceUrl:"https://other.invalid"}}))).status).toBe(409);
+ expect(m.insert).not.toHaveBeenCalled();
+ expect((await POST(post(b))).status).toBe(200);
+ expect(m.insert).toHaveBeenCalledTimes(1);const inserted=m.insert.mock.calls[0][0];expect(inserted).toMatchObject({workspace_id:ws,tender_id:id,actor_id:actor,kind:"result_watch_checked",detail:{...scope,outcome:"not_found"}});
+ expect(m.access).toHaveBeenCalledWith(expect.objectContaining({level:"write"}));
+ oldDetail=inserted.detail;m.insert.mockResolvedValueOnce({error:{code:"23505"}});expect(await (await POST(post(b))).json()).toEqual({saved:true,duplicate:true});
+ storedRow=null;expect((await POST(post(b))).status).toBe(404);
+});

@@ -54,6 +54,7 @@ import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
+import TenderResultWatch from "./TenderResultWatch";
 import TenderPreparationTasks from "./TenderPreparationTasks";
 import TenderChangeFeed from "./TenderChangeFeed";
 import intelligenceStyles from "./TenderIntelligence.module.css";
@@ -905,7 +906,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
             {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
-          <div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
+          <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
         </>}
         {view==="cases"&&<>
           <TenderPersonalProfiles key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
