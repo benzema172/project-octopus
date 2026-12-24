@@ -1,3 +1,4 @@
+import {describeMaterialPurchaseBasis} from "./material-purchase-basis";
 import {describeDewateringPlan} from "./dewatering-plan";
 import {describeSoilBalance} from "./soil-balance";
 import {describeTransportPlan} from "./transport-plan";
@@ -155,9 +156,9 @@ export function exportEstimateWorkbook(input: unknown, previous?: EstimateInput 
         "Sprzęt/j.m.", "Transport/j.m.", "Urobek: odbiór i utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
       ...r.rows.map(({row, unitCost, lineCost}) => [
         row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], row.material, row.labor_hours,
-        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,cfg.labor_rate)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
+        row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeMaterialPurchaseBasis(row.material_purchase_basis),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,cfg.labor_rate)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
       ]),
-      ...r.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], null, null, null, null, null, null, null, null, [row.note,describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,cfg.labor_rate)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
+      ...r.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, origins[row.source], null, null, null, null, null, null, null, null, [row.note,describeMaterialPurchaseBasis(row.material_purchase_basis),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,cfg.labor_rate)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
       [], ["Suma poprawnych pozycji", r.pricedSubtotal], ["Koszt bezpośredni", r.directCost],
       ["Narzut", r.overheadAmount], ["Zysk", r.profitAmount], ["Netto", r.total], [],
       ["Walidacja", "Pole", "Pozycja", "Uwagi"],
