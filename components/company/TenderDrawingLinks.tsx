@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {canCompareQuantity,type DrawingLabel,type DrawingMatch,type DrawingCostRow} from '@/lib/tenders/drawing-estimate-links';
+import {drawingLabelCitation,OCR_MIN_REVIEW_CONFIDENCE} from '@/lib/tenders/drawing-ocr-layout';
 import type {TakeoffRow} from '@/lib/tenders/pdf-takeoff';
 import s from './TenderPdfTakeoff.module.css';
 import base from './TenderLoop.module.css';
@@ -34,10 +35,11 @@ export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClo
  },[open,onClose]);
  const l=entry.label;
  const select=()=>{if(pinned){setHover(false);onClose();}else onSelect();};
- return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot+" "+(entry.matches.some(m=>m.kind==="user_reviewed")?s.reviewedHotspot:"")} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
+ return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot+" "+(entry.matches.some(m=>m.kind==="user_reviewed")?s.reviewedHotspot:l.ocr?s.ocrHotspot:"")} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
   <title>{l.text}</title>
  </rect>{open&&pos&&createPortal(<section className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
   <header><strong>{l.text}</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>{setHover(false);onClose();}}>×</button>}</header>
+  {l.ocr&&<small>{drawingLabelCitation(l)}. {l.ocr.confidence<OCR_MIN_REVIEW_CONFIDENCE?"Niska pewność: nie zatwierdzamy tego odczytu.":"Zweryfikuj odczyt z rysunkiem."}</small>}
   <DrawingMatchRows matches={entry.matches} revision={revision} compact/>
  </section>,document.body)}</>;
 }

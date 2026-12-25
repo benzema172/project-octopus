@@ -26,3 +26,5 @@
 .matchBadge[data-kind="user_reviewed"]{background:#d1fae5;color:#065f46}
 .reviewedHotspot{fill:rgba(16,185,129,.2);stroke:#059669}
 .reviewedHotspot:hover,.reviewedHotspot:focus{fill:rgba(16,185,129,.4);stroke:#065f46}
+.ocrHotspot{fill:rgba(217,119,6,.16);stroke:#d97706}
+.ocrHotspot:hover,.ocrHotspot:focus{fill:rgba(217,119,6,.36);stroke:#92400e}

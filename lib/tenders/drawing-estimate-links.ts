@@ -1,8 +1,10 @@
 import {calculateEstimates,type EstimateInput,type EstimateSource} from './estimates';
 import type {LocalDocumentPassage} from './local-document-semantic';
+import {validDrawingOcrProvenance,type OcrRotation} from './drawing-ocr-layout';
 import type {PdfGeometry} from './pdf-page-compare';
 
-export type DrawingLabel={text:string;start:number;end:number;x:number;y:number;w:number;h:number};
+export type DrawingOcrProvenance={engine:"tesseract.js-7.0.0";line:number;confidence:number;rotation:OcrRotation};
+export type DrawingLabel={text:string;start:number;end:number;x:number;y:number;w:number;h:number;ocr?:DrawingOcrProvenance};
 export type DrawingLabels={status:'ready'|'partial'|'empty'|'unavailable';labels:DrawingLabel[]};
 const invalidLabels:DrawingLabels={status:'unavailable',labels:[]};
 export function validateDrawingLabels(raw:unknown,g:PdfGeometry):DrawingLabels{
@@ -14,7 +16,7 @@ export function validateDrawingLabels(raw:unknown,g:PdfGeometry):DrawingLabels{
  let prior=-1;
  for(const l of a.labels){
   if(!l||typeof l.text!=='string'||l.text.length<2||l.text.length>200||!/[^\s]/.test(l.text)||
-   !Number.isInteger(l.start)||!Number.isInteger(l.end)||l.start<0||l.start<prior||l.end<=l.start||l.end>12000||
+   !Number.isInteger(l.start)||!Number.isInteger(l.end)||l.start<0||l.start<prior||l.end<=l.start||l.end>12000||l.ocr!==undefined&&(!validDrawingOcrProvenance(l.ocr)||l.end-l.start!==l.text.length)||
    ![l.x,l.y,l.w,l.h].every(Number.isFinite)||l.x<0||l.y<0||l.w<=0||l.h<=0||l.x+l.w>g.width||l.y+l.h>g.height)return invalidLabels;
   prior=l.end;
  }

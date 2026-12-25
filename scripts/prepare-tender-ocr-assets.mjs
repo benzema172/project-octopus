@@ -17,7 +17,8 @@ const files = [
  ["tesseract-core.LICENSE.txt",path.join(core,"LICENSE")],
  ["worker.min.js.LICENSE.txt",path.join(root,"dist/worker.min.js.LICENSE.txt")],
  ["tesseract.min.js.LICENSE.txt",path.join(root,"dist/tesseract.min.js.LICENSE.txt")],
- ["run.js",path.join(process.cwd(),"scripts/ocr/run.js")]
+ ["run.js",path.join(process.cwd(),"scripts/ocr/run.js")],
+ ["layout-lines.js",path.join(process.cwd(),"scripts/ocr/layout-lines.js")]
 ];
 let total=0;
 for(const [,source] of files) total+=(await stat(source)).size;

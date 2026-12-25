@@ -1,10 +1,12 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {buildDrawingMatcher,drawingEstimateIndex,type DrawingEstimateIndex,type DrawingPageEvidence} from '@/lib/tenders/drawing-estimate-links';
-import {drawingLinkSource,type DrawingLinkSource} from '@/lib/tenders/reviewed-project-links';
+import {buildDrawingMatcher,drawingEstimateIndex,type DrawingEstimateIndex,type DrawingPageEvidence,type DrawingLabels} from '@/lib/tenders/drawing-estimate-links';
+import {drawingLinkSource,savedOcrLabels,type DrawingLinkSource} from '@/lib/tenders/reviewed-project-links';
 import {approvedForSource,reviewedDrawingMatches,ProjectLinkApproval,ProjectLinkStatus} from './TenderReviewedProjectLinks';
 import type {ProjectLinkController} from './useReviewedProjectLinks';
 import {DrawingHotspot,DrawingMatchRows,DrawingMeasurementLinks,drawingComparison} from './TenderDrawingLinks';
+import {drawingLabelCitation,drawingLabelKey,OCR_MIN_REVIEW_CONFIDENCE,validOcrRotation,type OcrRotation} from '@/lib/tenders/drawing-ocr-layout';
+import {readLocalDrawingOcr} from '@/lib/tenders/local-drawing-ocr';
 import {readLocalPdfPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
 import {calibrate,makeTakeoffRow,manualCorrection,measure,normalizedClick,validatePoint,quantityNumber,MAX_POINTS,MAX_ROWS,type Calibration,type MeasureKind,type Point,type TakeoffRow} from '@/lib/tenders/pdf-takeoff';
 import styles from './TenderLoop.module.css';
@@ -25,18 +27,26 @@ function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;
 type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
 function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence}:Props){
  const [file,setFile]=useState<File|null>(null),[page,setPage]=useState(String(requested?.page??1)),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
- const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<number|null>(null),[pinnedLabel,setPinnedLabel]=useState<number|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
+ const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<string|null>(null),[pinnedLabel,setPinnedLabel]=useState<string|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
+ const [labelMode,setLabelMode]=useState<'native'|'ocr'>(requested?.kind==='pdf_ocr'?'ocr':'native'),[rotation,setRotation]=useState<OcrRotation>(requested?.label.ocr?.rotation??0),[ocrResults,setOcrResults]=useState<Partial<Record<OcrRotation,DrawingLabels>>>({}),[ocrBusy,setOcrBusy]=useState(false),[ocrNotice,setOcrNotice]=useState('');
  const lookup=useMemo(()=>buildDrawingMatcher(index??{revision:0,valid:false,rows:[]}),[index]);
  const savedMap=projectMap?.list??null;
- const labels=useMemo(()=>doc?.drawingLabels?.labels.map(label=>({label,matches:reviewedDrawingMatches(savedMap,index?.revision??0,documentKey,doc,label,index?.rows??[],lookup(label.text))})).filter(l=>l.matches.length)??[],[doc,lookup,savedMap,index,documentKey]);
- const selected=useMemo(()=>doc?.drawingLabels?.labels.find(l=>l.start===drawingSelection),[doc,drawingSelection]);
+ const savedOcr=useMemo(()=>savedOcrLabels(savedMap,index?.revision??0,documentKey,doc),[savedMap,index,documentKey,doc]);
+ const ocrResult=ocrResults[rotation];
+ const availableOcr=useMemo(()=>{const byKey=new Map(savedOcr.map(l=>[drawingLabelKey(l),l]));for(const l of ocrResult?.labels??[])if(!byKey.has(drawingLabelKey(l)))byKey.set(drawingLabelKey(l),l);return [...byKey.values()];},[savedOcr,ocrResult]);
+ const getMatches=useMemo(()=>{return (labels:NonNullable<LocalPdfPage['drawingLabels']>['labels'])=>!doc?[]:labels.map(label=>({label,matches:reviewedDrawingMatches(savedMap,index?.revision??0,documentKey,doc,label,index?.rows??[],lookup(label.text))})).filter(l=>l.matches.length);},[doc,lookup,savedMap,index,documentKey]);
+ const nativeMatches=useMemo(()=>getMatches(doc?.drawingLabels?.labels??[]),[getMatches,doc]);
+ const ocrMatches=useMemo(()=>getMatches(availableOcr),[getMatches,availableOcr]);
+ const labels=labelMode==='ocr'?ocrMatches:nativeMatches;
+ const selected=useMemo(()=>(labelMode==='ocr'?availableOcr:doc?.drawingLabels?.labels??[]).find(l=>drawingLabelKey(l)===drawingSelection),[labelMode,availableOcr,doc,drawingSelection]);
+ const evidenceLabels=useMemo(()=>[...nativeMatches.slice(0,100),...ocrMatches.slice(0,100)],[nativeMatches,ocrMatches]);
  const currentIndex=index?.valid===true&&index.revision>=estimateRevision;
  const manualMatches=useMemo(()=>selected&&doc?reviewedDrawingMatches(savedMap,index?.revision??0,documentKey,doc,selected,index?.rows??[],lookup(drawingText)):lookup(drawingText),[lookup,drawingText,selected,doc,savedMap,index,documentKey]);
  const measureMatches=useMemo(()=>new Map(rows.map(q=>[q.id,lookup(q.label,q.unit)])),[rows,lookup]);
  useEffect(()=>{
   if(!doc||!currentIndex||!index||!onDrawingEvidence)return;
-  onDrawingEvidence({documentKey,revision:index.revision,sha256:doc.sha256,name:doc.name,page:doc.page,total:doc.total,geometry:doc.geometry,blob:doc.blob,labels:labels.slice(0,100)});
- },[doc,currentIndex,index,labels,documentKey,onDrawingEvidence]);
+  onDrawingEvidence({documentKey,revision:index.revision,sha256:doc.sha256,name:doc.name,page:doc.page,total:doc.total,geometry:doc.geometry,blob:doc.blob,labels:evidenceLabels});
+ },[doc,currentIndex,index,evidenceLabels,documentKey,onDrawingEvidence]);
  const active=useRef<AbortController|null>(null),url=useRef(''),nextId=useRef(1),alive=useRef(true);
  useEffect(()=>{
   const ctrl=new AbortController();
@@ -45,15 +55,29 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
   return()=>ctrl.abort();
  },[workspaceId,tenderId,estimateRevision,estimateRefresh]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;active.current?.abort();active.current=null;if(url.current)URL.revokeObjectURL(url.current);};},[]);
- function reset(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setDoc(null);setDraft([]);setC(null);setRows([]);setMode('calibration');setLabel('');setCorrection('');setReason('');setKnown('');setReference('');setEditId(null);setChoices({});setDrawingText('');setDrawingSelection(null);setPinnedLabel(null);setInspect(false);setXText('');setYText('');nextId.current=1;setNotice('');}
+ function reset(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setDoc(null);setDraft([]);setC(null);setRows([]);setMode('calibration');setLabel('');setCorrection('');setReason('');setKnown('');setReference('');setEditId(null);setChoices({});setDrawingText('');setDrawingSelection(null);setPinnedLabel(null);setInspect(false);setXText('');setYText('');nextId.current=1;setNotice('');setOcrResults({});setOcrNotice('');setOcrBusy(false);setLabelMode(requested?.kind==='pdf_ocr'?'ocr':'native');setRotation(requested?.label.ocr?.rotation??0);}
  function guardReset(){return !rows.length&&!draft.length&&!c||window.confirm('Zmiana pliku lub strony usunie niezapisane lokalne pomiary. Najpierw możesz pobrać dowód JSON i obraz. Kontynuować?');}
  async function open(){
   if(!file||active.current||!guardReset())return;
   reset();setBusy(true);setLoading(true);setNotice('Odczytuję lokalnie stronę PDF…');
   const controller=new AbortController();active.current=controller;
-  try{const p=await readLocalPdfPage(file,page,controller.signal,true);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
+  try{const p=await readLocalPdfPage(file,page,controller.signal,true);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setLabelMode(requested?.kind==='pdf_ocr'&&p.sha256===requested.sha256&&p.page===requested.page?'ocr':'native');setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
   catch(e){if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:'Błąd PDF.');}
   finally{if(active.current===controller){active.current=null;setBusy(false);setLoading(false);}}
+ }
+ function chooseLabelMode(mode:'native'|'ocr'){setLabelMode(mode);setPinnedLabel(null);setDrawingSelection(null);setDrawingText('');}
+ async function runOcr(){
+  if(!doc||active.current||busy)return;
+  if(ocrResult?.status==='ready'){chooseLabelMode('ocr');setInspect(true);setOcrNotice('Korzystam z wcześniejszego odczytu tej strony i orientacji.');return;}
+  chooseLabelMode('ocr');setBusy(true);setOcrBusy(true);setOcrNotice('Rozpoznaję tekst i jego położenie lokalnie (polski + angielski)…');
+  const controller=new AbortController();active.current=controller;
+  try{
+   const result=await readLocalDrawingOcr(doc.blob,doc.geometry,rotation,controller.signal);
+   if(controller.signal.aborted)return;
+   setOcrResults(prev=>({...prev,[rotation]:result}));setInspect(true);
+   setOcrNotice(result.status==='unavailable'?'Nie udało się odczytać geometrii OCR. Zmień orientację lub użyj opisu ręcznego.':result.labels.length?'Odczytano '+result.labels.length+' linii OCR; '+result.labels.filter(l=>(l.ocr?.confidence??0)<OCR_MIN_REVIEW_CONFIDENCE).length+' poniżej progu przeglądu.':'Brak rozpoznanych linii. Zmień orientację lub użyj legendy ręcznie.');
+  }catch(e){if(!controller.signal.aborted)setOcrNotice(e instanceof Error?e.message:'Błąd lokalnego OCR.');}
+  finally{if(active.current===controller){active.current=null;setBusy(false);setOcrBusy(false);}}
  }
  function add(p:Point){
   if(!doc||busy)return;
@@ -80,7 +104,7 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
  function applyEdit(q:TakeoffRow){try{const fix=manualCorrection(editValue,editReason,q.kind);setRows(rows.map(r=>r.id===q.id?{...r,correction:fix}:r));setEditId(null);setChoices(x=>({...x,[q.id]:{revision:0,rowId:'',confirmed:false}}));setNotice('Zmieniono ręczną korektę; wynik z rysunku zachowany.');}catch(e){setNotice(e instanceof Error?e.message:'Błąd korekty.');}}
  function exportDrawingLinks(){
   if(!doc||!currentIndex||!index)return;
-  const data={version:1,method:'local_drawing_candidates_not_confirmed_scope',source:{name:doc.name,sha256:doc.sha256,page:doc.page,total:doc.total,geometry:doc.geometry},documentKey,estimateRevision:index.revision,labels:labels.slice(0,100),partial:doc.drawingLabels?.status!=='ready'||labels.length>100};
+  const data={version:1,method:'local_drawing_candidates_not_confirmed_scope',source:{name:doc.name,sha256:doc.sha256,page:doc.page,total:doc.total,geometry:doc.geometry},documentKey,estimateRevision:index.revision,labelMode,labels:labels.slice(0,100),partial:(labelMode==='ocr'?ocrResult?.status:doc.drawingLabels?.status)!=='ready'||labels.length>100};
   download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),`TenderLoop-powiazania-${doc.sha256.slice(0,12)}-s${doc.page}-r${index.revision}.json`);
  }
  function exportJson(){
@@ -120,15 +144,23 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
    {estimateError?<p role="alert">{estimateError}</p>:!currentIndex?<p role="status">Wczytuję aktualną zapisaną rewizję…</p>:<p>Rewizja {index.revision||'brak'} · {index.rows.length} pozycji · {labels.length} oznaczeń z kandydatami na tej stronie.</p>}
    <small>{doc.drawingLabels?.status==='ready'?'Odczytano położenie warstwy tekstowej PDF (może zawierać błędy lub niewidoczny OCR).':doc.drawingLabels?.status==='partial'?'Warstwa tekstowa odczytana częściowo.':doc.drawingLabels?.status==='empty'?'Brak pozycjonowanego tekstu (skan lub symbole).':'Pozycjonowanie tekstu niedostępne.'} Tylko bieżąca strona i zapisana wycena. Do 8 ostatnich obrazów w pamięci karty; trwałe są wyłącznie powiązania wyraźnie zatwierdzone. Możesz pobrać mapę kandydatów. Nie odczytujemy automatycznie geometrii materiału, legend graficznych ani całego projektu. W trybie podglądu kliknięcie oznaczenia nie dodaje punktu.</small>
    {labels.length>100&&<small>Na rysunku pokazano pierwszych 100 dopasowanych oznaczeń. Dalsze można sprawdzić opisem.</small>}
+   <div className={s.card}><h3>OCR skanów i oznaczeń</h3><small>Tekst i położenie linii rozpoznawane przez Tesseract lokalnie z widocznego rastra. Obrót dotyczy tylko odczytu, współrzędne wracają do oryginalnego rysunku. Wynik może mylić oznaczenia; poniżej 60% nie zatwierdzamy powiązania OCR. Nie jest to analiza grafiki ani całego projektu.</small>
+    <div className={styles.actions}><button type="button" className={styles.button} aria-pressed={labelMode==='native'} disabled={busy} onClick={()=>chooseLabelMode('native')}>Warstwa tekstowa PDF</button><button type="button" className={styles.button} aria-pressed={labelMode==='ocr'} disabled={busy} onClick={()=>{chooseLabelMode('ocr');setInspect(true);}}>Oznaczenia OCR ({availableOcr.length})</button></div>
+    <label className={styles.field}>Obrót do odczytu OCR<select value={rotation} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(validOcrRotation(n)){setRotation(n);chooseLabelMode('ocr');setOcrNotice('');}}}>{[0,90,180,270].map(n=><option key={n} value={n}>{n}° zgodnie z ruchem wskazówek</option>)}</select></label>
+    <div className={styles.actions}><button type="button" className={styles.primary} disabled={busy} onClick={()=>void runOcr()}>{ocrResult?.status==='ready'?'Pokaż wcześniejszy odczyt OCR':'Odczytaj lokalnie OCR'}</button>{ocrBusy&&<button type="button" className={styles.button} onClick={()=>{active.current?.abort();setOcrNotice('Anulowano odczyt OCR.');}}>Anuluj OCR</button>}</div>
+    {ocrNotice&&<p role="status">{ocrNotice}</p>}
+    {ocrResult?.status==='partial'&&<small>Wynik częściowy: nie pokazujemy wszystkich linii. Sprawdź źródło.</small>}
+    {savedOcr.length>0&&<p>{savedOcr.length} zapisanych oznaczeń OCR tego oryginału przywrócono według SHA i geometrii bez ponownego rozpoznawania.</p>}
+   </div>
    <label className={styles.field}>Opis z legendy / oznaczenie ręczne<input maxLength={200} value={drawingText} onChange={e=>{setDrawingText(e.target.value);setDrawingSelection(null);}} placeholder="np. płytki podłogowe gres"/></label>
-   {currentIndex&&drawingText.trim().length>=2&&<><p>{selected?'Tekst PDF: znaki '+selected.start+'–'+selected.end+' · strona '+doc.page:'Opis wpisany ręcznie; nie jest potwierdzonym cytatem PDF.'}</p><DrawingMatchRows matches={manualMatches} revision={index.revision}/>{selected&&projectMap&&<div className={s.card}><strong>Zapisz powiązanie wybranego oznaczenia</strong><small>Tekst, strona, współrzędne, hash i ID pozycji zostaną zapisane w firmowej mapie. Nie przesyłamy obrazu ani PDF.</small>{manualMatches.map(m=>{const source=drawingLinkSource(doc,selected);return <div key={m.row.id} className={s.matchRow}><span>{m.row.label} · {m.row.quantity} {m.row.unit}</span><ProjectLinkApproval map={projectMap} row={m.row} source={source} revision={index.revision} documentKey={documentKey} approved={approvedForSource(projectMap,index.revision,documentKey,m.row,source)}/></div>})}<ProjectLinkStatus map={projectMap}/></div>}</>}
+   {currentIndex&&drawingText.trim().length>=2&&<><p>{selected?drawingLabelCitation(selected)+' · strona '+doc.page:'Opis wpisany ręcznie; nie jest potwierdzonym cytatem PDF.'}</p><DrawingMatchRows matches={manualMatches} revision={index.revision}/>{selected&&projectMap&&<div className={s.card}><strong>Zapisz powiązanie wybranego oznaczenia</strong><small>Tekst, strona, współrzędne, hash i ID pozycji zostaną zapisane w firmowej mapie. Nie przesyłamy obrazu ani PDF.</small>{manualMatches.map(m=>{const source=drawingLinkSource(doc,selected);return <div key={m.row.id} className={s.matchRow}><span>{m.row.label} · {m.row.quantity} {m.row.unit}</span><ProjectLinkApproval map={projectMap} row={m.row} source={source} revision={index.revision} documentKey={documentKey} approved={approvedForSource(projectMap,index.revision,documentKey,m.row,source)}/></div>})}<ProjectLinkStatus map={projectMap}/></div>}</>}
   </section>
   <div className={s.scroll}><svg role="img" aria-label="Rysunek do pomiarów; alternatywnie dodaj współrzędne poniżej" className={s.drawing} viewBox={`0 0 ${doc.geometry.width} ${doc.geometry.height}`} style={{width:`${zoom}%`}} onClick={e=>{if(inspect)return;try{add(normalizedClick(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),doc.geometry));}catch(err){setNotice(err instanceof Error?err.message:'Błąd punktu.');}}}>
    <image href={doc.url} width={doc.geometry.width} height={doc.geometry.height} preserveAspectRatio="none"/>
    {c&&<Drawing p={c.points} kind="calibration" marker={marker}/>}
    {rows.map(q=><Drawing key={q.id} p={q.points} kind={q.kind} id={q.id} marker={marker}/>)}
    <Drawing p={draft} kind={mode} draft marker={marker}/>
-   {inspect&&currentIndex&&labels.slice(0,100).map(entry=><DrawingHotspot key={index.revision+":"+entry.label.start} entry={entry} revision={index.revision} pinned={pinnedLabel===entry.label.start} otherPinned={pinnedLabel!==null&&pinnedLabel!==entry.label.start} onClose={()=>setPinnedLabel(p=>p===entry.label.start?null:p)} onSelect={()=>{setPinnedLabel(entry.label.start);setDrawingText(entry.label.text);setDrawingSelection(entry.label.start);}}/>)}
+   {inspect&&currentIndex&&labels.slice(0,100).map(entry=><DrawingHotspot key={index.revision+":"+drawingLabelKey(entry.label)} entry={entry} revision={index.revision} pinned={pinnedLabel===drawingLabelKey(entry.label)} otherPinned={pinnedLabel!==null&&pinnedLabel!==drawingLabelKey(entry.label)} onClose={()=>setPinnedLabel(p=>p===drawingLabelKey(entry.label)?null:p)} onSelect={()=>{const key=drawingLabelKey(entry.label);setPinnedLabel(key);setDrawingText(entry.label.text);setDrawingSelection(key);}}/>)}
   </svg></div>
   <p>{draft.length} punktów · {mode==='calibration'?'wskaż 2 skrajne punkty wymiaru':mode==='area'?'obrysuj w kolejności; ostatni bok zamykamy automatycznie':mode==='length'?'zaznacz kolejne odcinki trasy':'kliknij każdy symbol raz'}</p>
   <details className={s.card}><summary>Dodaj współrzędne ręcznie (px rastra)</summary><div className={s.grid}><label className={styles.field}>X (0–{doc.geometry.width})<input value={xText} onChange={e=>setXText(e.target.value)} inputMode="decimal"/></label><label className={styles.field}>Y (0–{doc.geometry.height})<input value={yText} onChange={e=>setYText(e.target.value)} inputMode="decimal"/></label></div><button type="button" className={styles.button} disabled={busy} onClick={()=>{try{add({x:quantityNumber(xText),y:quantityNumber(yText)});}catch(e){setNotice(e instanceof Error?e.message:'Błąd punktu.');}}}>Dodaj punkt</button></details>
