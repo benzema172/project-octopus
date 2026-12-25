@@ -1,32 +1,11 @@
 "use client";
 import {useEffect,useRef,useState} from 'react';
-import {validateOcrPdf,LOCAL_OCR_PDF_MAX_BYTES} from '@/lib/tenders/local-ocr';
-import {validatePdfPreview,compareEligibility,comparisonSize,heatmap,type PdfGeometry,type PdfPreview} from '@/lib/tenders/pdf-page-compare';
+import {readLocalPdfPage as readPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
+import {compareEligibility,comparisonSize,heatmap,type PdfGeometry} from '@/lib/tenders/pdf-page-compare';
 import styles from './TenderLoop.module.css';
 import s from './TenderPdfCompare.module.css';
-type Page={name:string;page:number;total:number;sha256:string;geometry:PdfGeometry;url:string;blob:Blob};
+type Page=LocalPdfPage&{url:string};
 type Result={a:Page;b:Page};
-function renderPage(bytes:ArrayBuffer,page:number,signal:AbortSignal):Promise<PdfPreview>{
- return new Promise((resolve,reject)=>{
-  if(signal.aborted){reject(Error('Anulowano.'));return;}
-  const worker=new Worker('/tender-ocr-v7/pdf-run.mjs?geometry=1',{type:'module'});
-  const finish=()=>{clearTimeout(timer);worker.terminate();signal.removeEventListener('abort',cancel);};
-  const cancel=()=>{finish();reject(Error('Anulowano.'));};
-  const timer=setTimeout(()=>{finish();reject(Error('Przekroczono limit 60 s na stronę.'));},60_000);
-  signal.addEventListener('abort',cancel,{once:true});
-  worker.onerror=()=>{finish();reject(Error('Nie udało się otworzyć strony PDF.'));};
-  worker.onmessage=({data})=>{finish();try{resolve(validatePdfPreview(data,page));}catch(e){reject(e);}};
-  try{worker.postMessage({bytes,pageNumber:page,previewOnly:true},[bytes]);}catch(e){finish();reject(e);}
- });
-}
-async function readPage(file:File,pageText:string,signal:AbortSignal):Promise<Omit<Page,'url'>>{
- if(file.size>LOCAL_OCR_PDF_MAX_BYTES)throw Error('Maksymalnie 10 MiB na dokument.');
- const bytes=await file.arrayBuffer(),page=validateOcrPdf(bytes,pageText);
- const hash=await crypto.subtle.digest('SHA-256',bytes);
- if(signal.aborted)throw Error('Anulowano.');
- const {image,pageCount,geometry}=await renderPage(bytes,page,signal);
- return {name:file.name,page,total:pageCount,geometry,sha256:Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join(''),blob:new Blob([image],{type:'image/jpeg'})};
-}
 function formatGeometry(g:PdfGeometry){return `${(g.originalWidth*25.4/72).toFixed(1)} × ${(g.originalHeight*25.4/72).toFixed(1)} mm papieru · ${g.width} × ${g.height} px`;}
 function Viewer(){
  const [a,setA]=useState<File|null>(null),[b,setB]=useState<File|null>(null),[pa,setPa]=useState('1'),[pb,setPb]=useState('1'),[sa,setSa]=useState(''),[sb,setSb]=useState(''),[aligned,setAligned]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[result,setResult]=useState<Result|null>(null),[zoom,setZoom]=useState(100),[threshold,setThreshold]=useState(55),[map,setMap]=useState<{url:string;changed:number;total:number;width:number;height:number;threshold:number}|null>(null);

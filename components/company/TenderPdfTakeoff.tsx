@@ -1,0 +1,108 @@
+"use client";
+import {useEffect,useRef,useState} from 'react';
+import {readLocalPdfPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
+import {calibrate,makeTakeoffRow,manualCorrection,measure,normalizedClick,validatePoint,quantityNumber,MAX_POINTS,MAX_ROWS,type Calibration,type MeasureKind,type Point,type TakeoffRow} from '@/lib/tenders/pdf-takeoff';
+import styles from './TenderLoop.module.css';
+import s from './TenderPdfTakeoff.module.css';
+type Mode=MeasureKind|'calibration';
+const color=(k:Mode)=>k==='length'?'#0284c7':k==='area'?'#16a34a':k==='count'?'#d97706':'#db2777';
+const points=(p:Point[])=>p.map(x=>`${x.x},${x.y}`).join(' ');
+const format=(n:number)=>n.toLocaleString('pl-PL',{maximumFractionDigits:4});
+function show(q:TakeoffRow){return `${format(q.correction?.value??q.calculated)} ${q.unit}`;}
+function download(blob:Blob,name:string){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;draft?:boolean;marker:number}){
+ return <g pointerEvents="none" stroke={color(kind)} strokeWidth={2} vectorEffect="non-scaling-stroke" opacity={draft?.95:.82}>
+  {kind==='area'&&p.length>=3?<polygon points={points(p)} fill={color(kind)} fillOpacity=".15" strokeDasharray={draft?'6 4':undefined} vectorEffect="non-scaling-stroke"/>:kind!=='count'&&p.length>1&&<polyline points={points(p)} strokeDasharray={draft?'6 4':undefined} fill="none" vectorEffect="non-scaling-stroke"/>}
+  {p.map((x,i)=><circle key={i} cx={x.x} cy={x.y} r={marker} fill={color(kind)} stroke="#fff" vectorEffect="non-scaling-stroke"/>)}
+  {id!==undefined&&p[0]&&<text x={p[0].x+marker*1.6} y={Math.max(marker*4,p[0].y-marker*1.5)} fontSize={marker*3.3} fill={color(kind)} stroke="#fff" strokeWidth={marker*.26} paintOrder="stroke">{id}</text>}
+ </g>;
+}
+function Viewer(){
+ const [file,setFile]=useState<File|null>(null),[page,setPage]=useState('1'),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
+ const active=useRef<AbortController|null>(null),url=useRef(''),nextId=useRef(1),alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;active.current?.abort();active.current=null;if(url.current)URL.revokeObjectURL(url.current);};},[]);
+ function reset(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setDoc(null);setDraft([]);setC(null);setRows([]);setMode('calibration');setLabel('');setCorrection('');setReason('');setKnown('');setReference('');setEditId(null);setXText('');setYText('');nextId.current=1;setNotice('');}
+ function guardReset(){return !rows.length&&!draft.length&&!c||window.confirm('Zmiana pliku lub strony usunie niezapisane lokalne pomiary. Najpierw możesz pobrać dowód JSON i obraz. Kontynuować?');}
+ async function open(){
+  if(!file||active.current||!guardReset())return;
+  reset();setBusy(true);setLoading(true);setNotice('Odczytuję lokalnie stronę PDF…');
+  const controller=new AbortController();active.current=controller;
+  try{const p=await readLocalPdfPage(file,page,controller.signal);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
+  catch(e){if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:'Błąd PDF.');}
+  finally{if(active.current===controller){active.current=null;setBusy(false);setLoading(false);}}
+ }
+ function add(p:Point){
+  if(!doc||busy)return;
+  try{p=validatePoint(p,doc.geometry);if(draft.length>=(mode==='calibration'?2:MAX_POINTS))throw Error('Osiągnięto limit punktów. Cofnij ostatni lub zatwierdź pomiar.');
+   if(draft.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<1))throw Error('Punkt już zaznaczony lub bliższy niż 1 piksel.');
+   setDraft([...draft,p]);setNotice('');
+  }catch(e){setNotice(e instanceof Error?e.message:'Błąd punktu.');}
+ }
+ function choose(k:Mode){setMode(k);if(k==='calibration'){setKnown('');setReference('');}setDraft([]);setLabel('');setCorrection('');setReason('');setNotice('');}
+ function applyCalibration(){
+  if(!doc)return;
+  try{const cal=calibrate(doc.geometry,draft,known,unit,reference);setC(cal);setDraft([]);setMode('length');setNotice('Kalibracja zastosowana dla następnych pomiarów. Zapisane wcześniej wyniki pozostają bez zmian.');}
+  catch(e){setNotice(e instanceof Error?e.message:'Błąd kalibracji.');}
+ }
+ let preview:ReturnType<typeof measure>|null=null;
+ if(doc&&mode!=='calibration')try{preview=measure(doc.geometry,mode,draft,c);}catch{}
+ function save(){
+  if(!doc||mode==='calibration')return;
+  try{if(rows.length>=MAX_ROWS)throw Error('Limit 40 pozycji na sesję. Pobierz dowód lub usuń wybraną pozycję.');const result=measure(doc.geometry,mode,draft,c);
+   const item=makeTakeoffRow(nextId.current,label,result,manualCorrection(correction,reason,mode));nextId.current++;setRows([...rows,item]);setDraft([]);setLabel('');setCorrection('');setReason('');setNotice('Dodano lokalny pomiar. Nie zmieniono kosztorysu.');
+  }catch(e){setNotice(e instanceof Error?e.message:'Błąd pomiaru.');}
+ }
+ function edit(q:TakeoffRow){setEditId(q.id);setEditValue(q.correction?String(q.correction.value):'');setEditReason(q.correction?.reason??'');}
+ function applyEdit(q:TakeoffRow){try{const fix=manualCorrection(editValue,editReason,q.kind);setRows(rows.map(r=>r.id===q.id?{...r,correction:fix}:r));setEditId(null);setNotice('Zmieniono ręczną korektę; wynik z rysunku zachowany.');}catch(e){setNotice(e instanceof Error?e.message:'Błąd korekty.');}}
+ function exportJson(){
+  if(!doc||!rows.length)return;
+  const {name,page,total,sha256,geometry}=doc;
+  const data={version:1,method:'manual_raster_takeoff_not_verified_boq',exportedAt:new Date().toISOString(),source:{name,page,total,sha256,geometry},coordinates:'rendered raster pixels from top-left; converted to original paper points for calibration',warning:'Manual single-scale approximation; verify dimension, local scale, drawing distortion and scope. No automatic cost estimate change.',measurements:rows};
+  download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),`TenderLoop-pomiary-${sha256.slice(0,12)}-s${page}.json`);
+ }
+ async function exportImage(){
+  if(!doc||!rows.length||busy)return;
+  setBusy(true);let bitmap:ImageBitmap|undefined;const canvas=document.createElement('canvas');
+  try{bitmap=await createImageBitmap(doc.blob);if(!alive.current)return;
+   const g=doc.geometry;if(bitmap.width!==g.width||bitmap.height!==g.height)throw Error('Niezgodna geometria obrazu.');
+   canvas.width=Math.max(g.width,720);canvas.height=g.height+80;const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Brak obsługi Canvas.');
+   ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0);const r=Math.max(2,Math.min(g.width,g.height)/180);
+   const draw=(p:Point[],k:Mode,id?:number)=>{ctx.strokeStyle=color(k);ctx.fillStyle=color(k);ctx.lineWidth=Math.max(2,r/2);if(k!=='count'&&p.length>1){ctx.beginPath();ctx.moveTo(p[0].x,p[0].y);p.slice(1).forEach(t=>ctx.lineTo(t.x,t.y));if(k==='area')ctx.closePath();ctx.stroke();}p.forEach(t=>{ctx.beginPath();ctx.arc(t.x,t.y,r,0,2*Math.PI);ctx.fill();});if(id!==undefined){ctx.font=`bold ${Math.max(12,r*3.3)}px sans-serif`;ctx.strokeStyle='#fff';ctx.lineWidth=3;const x=Math.min(g.width-20,p[0].x+r*1.6),y=Math.max(16,p[0].y-r);ctx.strokeText(String(id),x,y);ctx.fillText(String(id),x,y);}};
+   const calibrations=new Set<string>();for(const row of rows){if(row.calibration){const key=JSON.stringify(row.calibration);if(!calibrations.has(key)){calibrations.add(key);draw(row.calibration.points,'calibration');}}draw(row.points,row.kind,row.id);}
+   ctx.fillStyle='#111827';ctx.font='14px sans-serif';ctx.fillText(`Strona ${doc.page}/${doc.total} · pomiary ręczne · numery pozycji w pliku JSON`,10,g.height+20);ctx.fillText('SHA-256: '+doc.sha256,10,g.height+40);ctx.fillText('Niebieski długość | zielony powierzchnia | pomarańczowy licznik | różowy skala',10,g.height+60);
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'));if(!alive.current)return;if(!blob)throw Error('Nie udało się utworzyć obrazu.');download(blob,`TenderLoop-pomiary-${doc.sha256.slice(0,12)}-s${doc.page}.png`);setNotice('Obraz gotowy do pobrania. Szczegóły wartości i korekt zawiera JSON.');
+  }catch(e){if(alive.current)setNotice(e instanceof Error?e.message:'Błąd obrazu.');}
+  finally{bitmap?.close();canvas.width=canvas.height=1;if(alive.current)setBusy(false);}
+ }
+ const marker=doc?Math.max(2,Math.min(doc.geometry.width,doc.geometry.height)/180):2;
+ return <div className={s.root}>
+ <p className={styles.notice}>Ręczne pomiary na wybranym rysunku PDF. Skala wyłącznie ze wskazanego znanego wymiaru, nie z rozmiaru kartki ani powiększenia. Kalibracja obowiązuje dla jednego widoku o jednakowej skali; zweryfikuj zniekształcenia skanu i rzeczywisty zakres. Wyniki są pomocnicze. Nic nie trafia automatycznie do kosztorysu ani na serwer.</p>
+ <div className={s.grid}><label className={styles.field}>PDF (maks. 10 MiB)<input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={styles.field}>Strona (1–200)<input type="number" min={1} max={200} step={1} value={page} disabled={busy} onChange={e=>setPage(e.target.value)}/></label></div>
+ <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>void open()} disabled={!file||busy}>Otwórz rysunek do pomiarów</button>{loading&&busy&&<button type="button" onClick={()=>{active.current?.abort();setNotice('Anulowano.');}}>Anuluj</button>}</div>
+ {notice&&<p role="status">{notice}</p>}
+ {doc&&<>
+  <p className={s.wrap}><strong>{doc.name} · strona {doc.page}/{doc.total}</strong><br/><small>SHA-256: {doc.sha256} · raster {doc.geometry.width} × {doc.geometry.height} px</small></p>
+  <div className={s.modes}>{([['calibration','Kalibracja'],['length','Długość'],['area','Powierzchnia'],['count','Licznik symboli']] as const).map(([k,name])=><button type="button" key={k} className={styles.button} aria-pressed={mode===k} style={{borderColor:color(k),background:mode===k?color(k):undefined,color:mode===k?'white':undefined}} disabled={busy} onClick={()=>choose(k)}>{name}</button>)}</div>
+  {c?<p>Kalibracja: {format(c.knownMetres)} m · {c.reference} (tylko kolejny pomiar).</p>:<p className={styles.notice}>Bez kalibracji można liczyć symbole; długość i powierzchnia wymagają znanego wymiaru.</p>}
+  <label className={styles.field}>Powiększenie: {zoom}%<input type="range" min={100} max={400} step={25} value={zoom} onChange={e=>setZoom(Number(e.target.value))}/></label>
+  <div className={s.scroll}><svg role="img" aria-label="Rysunek do pomiarów; alternatywnie dodaj współrzędne poniżej" className={s.drawing} viewBox={`0 0 ${doc.geometry.width} ${doc.geometry.height}`} style={{width:`${zoom}%`}} onClick={e=>{try{add(normalizedClick(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),doc.geometry));}catch(err){setNotice(err instanceof Error?err.message:'Błąd punktu.');}}}>
+   <image href={doc.url} width={doc.geometry.width} height={doc.geometry.height} preserveAspectRatio="none"/>
+   {c&&<Drawing p={c.points} kind="calibration" marker={marker}/>}
+   {rows.map(q=><Drawing key={q.id} p={q.points} kind={q.kind} id={q.id} marker={marker}/>)}
+   <Drawing p={draft} kind={mode} draft marker={marker}/>
+  </svg></div>
+  <p>{draft.length} punktów · {mode==='calibration'?'wskaż 2 skrajne punkty wymiaru':mode==='area'?'obrysuj w kolejności; ostatni bok zamykamy automatycznie':mode==='length'?'zaznacz kolejne odcinki trasy':'kliknij każdy symbol raz'}</p>
+  <details className={s.card}><summary>Dodaj współrzędne ręcznie (px rastra)</summary><div className={s.grid}><label className={styles.field}>X (0–{doc.geometry.width})<input value={xText} onChange={e=>setXText(e.target.value)} inputMode="decimal"/></label><label className={styles.field}>Y (0–{doc.geometry.height})<input value={yText} onChange={e=>setYText(e.target.value)} inputMode="decimal"/></label></div><button type="button" className={styles.button} disabled={busy} onClick={()=>{try{add({x:quantityNumber(xText),y:quantityNumber(yText)});}catch(e){setNotice(e instanceof Error?e.message:'Błąd punktu.');}}}>Dodaj punkt</button></details>
+  <div className={styles.actions}><button className={styles.button} type="button" disabled={!draft.length||busy} onClick={()=>setDraft(draft.slice(0,-1))}>Cofnij punkt</button><button type="button" disabled={!draft.length||busy} onClick={()=>setDraft([])}>Wyczyść punkty</button></div>
+  {mode==='calibration'?<section className={s.card}><h3>Znany wymiar</h3><div className={s.grid}><label className={styles.field}>Wartość z rysunku<input inputMode="decimal" value={known} onChange={e=>setKnown(e.target.value)}/></label><label className={styles.field}>Jednostka<select value={unit} onChange={e=>setUnit(e.target.value as typeof unit)}><option>m</option><option>cm</option><option>mm</option></select></label></div><label className={styles.field}>Odwołanie do wymiaru<input value={reference} maxLength={300} placeholder="np. oś A–B, wymiar 5,00 m" onChange={e=>setReference(e.target.value)}/></label><button type="button" disabled={draft.length!==2||busy} className={styles.primary} onClick={applyCalibration}>Zatwierdź kalibrację</button></section>:<section className={s.card}><h3>Nowa pozycja pomiarowa</h3><p>Wynik z rysunku: <strong>{preview?`${format(preview.calculated)} ${preview.unit}`:'—'}</strong></p><label className={styles.field}>Opis pozycji / brak w przedmiarze<input maxLength={200} value={label} onChange={e=>setLabel(e.target.value)} placeholder="np. dodatkowy odcinek rury DN100"/></label><div className={s.grid}><label className={styles.field}>Korekta ręczna (opcjonalna, w jednostce wyniku)<input value={correction} inputMode="decimal" onChange={e=>setCorrection(e.target.value)}/></label><label className={styles.field}>Uzasadnienie korekty<input value={reason} maxLength={300} onChange={e=>setReason(e.target.value)}/></label></div><button className={styles.primary} type="button" disabled={busy||!label.trim()||!preview||rows.length>=MAX_ROWS} onClick={save}>Dodaj pomiar</button>{draft.length>=(mode==='count'?1:mode==='length'?2:3)&&!preview&&<p className={styles.notice}>Nieprawidłowy obrys, brak kalibracji lub nieprawidłowe punkty. Popraw przed zatwierdzeniem.</p>}</section>}
+  <section className={s.card}><h3>Pomiary lokalne {rows.length}/{MAX_ROWS}</h3>{rows.map(q=><article key={q.id} className={s.row}><strong style={{color:color(q.kind)}}>#{q.id} {q.label} · {show(q)}</strong><small>Obliczone: {format(q.calculated)} {q.unit}{q.correction?` · korekta: ${q.correction.reason}`:''}{q.calibration?` · skala: ${format(q.calibration.knownMetres)} m, ${q.calibration.reference}`:''}</small>
+   {editId===q.id?<div className={s.grid}><label className={styles.field}>Korekta<input value={editValue} inputMode="decimal" onChange={e=>setEditValue(e.target.value)}/></label><label className={styles.field}>Uzasadnienie<input value={editReason} maxLength={300} onChange={e=>setEditReason(e.target.value)}/></label><button type="button" onClick={()=>applyEdit(q)}>Zapisz korektę</button><button type="button" onClick={()=>setEditId(null)}>Anuluj</button></div>:<div className={styles.actions}><button type="button" disabled={busy} onClick={()=>edit(q)}>Skoryguj</button><button type="button" disabled={busy} onClick={()=>{if(window.confirm('Usunąć ten lokalny pomiar?'))setRows(rows.filter(r=>r.id!==q.id));}}>Usuń</button></div>}</article>)}
+   <div className={styles.actions}><button type="button" className={styles.primary} disabled={!rows.length||busy} onClick={exportJson}>Pobierz dowód JSON</button><button type="button" className={styles.button} disabled={!rows.length||busy} onClick={()=>void exportImage()}>Pobierz oznaczony rysunek PNG</button></div><small>Pobierz oba pliki przed zamknięciem panelu. Rysunek powiązany numerami z pomiarami, SHA-256 i stroną dokumentu.</small>
+  </section>
+ </>}
+ </div>;
+}
+export default function TenderPdfTakeoff(){
+ const [open,setOpen]=useState(false);
+ return <details className={styles.listItem} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Pomiary 2D na rysunku PDF · długość, powierzchnia, symbole</summary>{open&&<Viewer/>}</details>;
+}
