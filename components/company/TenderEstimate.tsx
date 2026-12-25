@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useLayoutEffect,useMemo,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {calculateEstimates,exportEstimateCsv,type EstimateInput,type EstimateRow,type EstimateVariant} from "@/lib/tenders/estimates";
 import {parseScopeCsv,scopeTemplateHeader} from "@/lib/tenders/scope-import";
 import base from "./TenderLoop.module.css";
@@ -14,6 +14,9 @@ import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderRateHistory from "./TenderRateHistory";
 import TenderRatePeek from "./TenderRatePeek";
 import TenderEstimateProjectPeek from "./TenderEstimateProjectPeek";
+import type {ProjectLinkController} from "./useReviewedProjectLinks";
+import type {RowNavigation} from "./TenderReviewedProjectLinks";
+import type {DrawingLinkSource} from "@/lib/tenders/reviewed-project-links";
 import type {DrawingPageEvidence} from "@/lib/tenders/drawing-estimate-links";
 import {collectLocalDocumentPassages} from "@/lib/tenders/local-document-semantic";
 import type {ChatDocument} from "@/lib/tenders/document-chat";
@@ -43,9 +46,9 @@ const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const display=(n:number|null|undefined)=>n==null?"Brak wyceny":money.format(n);
 const signed=(n:number|null)=>n==null?"Nieustalone":(n>0?"+":"")+money.format(n);
 const quantity=(n:number|null,u:string|null)=>n==null?"—":n.toLocaleString("pl-PL")+(u?" "+u:"");
-type Props={workspaceId:string;tenderId:string;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
+type Props={workspaceId:string;tenderId:string;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
 
-export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,onDraftChange,drawingPages,documentKey,documents,onDocument}:Props){
+export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,onDraftChange,drawingPages,documentKey,documents,onDocument,projectMap,targetRow,onDrawing}:Props){
   const [draft,setDraft]=useState<EstimateInput|null>(null);
   const [saved,setSaved]=useState<EstimateInput|null>(null);
   const [prior,setPrior]=useState<EstimateInput|null>(null);
@@ -55,7 +58,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
   const [preview,setPreview]=useState<ReturnType<typeof parseScopeCsv>|null>(null);
   const [importIndex,setImportIndex]=useState<number|null>(null);
   const [acceptCosts,setAcceptCosts]=useState(false);
-  const [tab,setTab]=useState<EstimateVariant>("full");
+  const [tab,setTab]=useState<EstimateVariant>(()=>targetRow?(targetRow.variants.includes("full")?"full":targetRow.variants.includes("boq")?"boq":"design"):"full");
   const [reload,setReload]=useState(0);
   const [loading,setLoading]=useState(true);
   const [saving,setSaving]=useState(false);
@@ -82,6 +85,8 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
     return()=>controller.abort();
   },[query,reload]);
   const passages=useMemo(()=>collectLocalDocumentPassages(documents??[]),[documents]);
+  const scrolledTarget=useRef<string|null>(null);
+  useEffect(()=>{if(!loading&&draft&&targetRow&&scrolledTarget.current!==targetRow.id){const e=document.getElementById(estimateRowAnchor(targetRow.id));if(e){e.scrollIntoView({block:"start"});scrolledTarget.current=targetRow.id;}}},[loading,draft,targetRow]);
   const working=useMemo(()=>draft?{...draft,scope_checks:draft.scope_checks??{}}:null,[draft]);
   const result=useMemo(()=>working?calculateEstimates(working):null,[working]);
   const comparisonBase=dirty?saved:prior;
@@ -177,7 +182,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
       <div className={base.actions}><button type="submit" className={base.primary} disabled={!row.applies_to.length||!!row.cost_recipe&&!costRecipeMatches(row.cost_recipe,{...row,label:row.label.trim(),unit:row.unit.trim()})||!!row.material_purchase_basis&&!materialPurchaseBasisMatches(row.material_purchase_basis,{...row,label:row.label.trim(),unit:row.unit.trim()})||!!row.equipment_plan&&!equipmentPlanMatches(row.equipment_plan,row.quantity,row.unit.trim(),row.equipment)||!!row.transport_plan&&!transportPlanMatches(row.transport_plan,row.quantity,row.unit.trim(),row.transport,row.disposal)||!!row.soil_balance&&!soilBalanceMatches(row.soil_balance,row.quantity,row.unit.trim())||!!row.dewatering_plan&&!dewateringPlanMatches(row.dewatering_plan,row.quantity,row.unit.trim(),row.equipment,row.labor_hours,row.other)}>{acceptCosts?"Potwierdź cenę":"Zapisz zakres bez ceny"}</button><button type="button" className={base.button} onClick={()=>{setRow(null);setImportIndex(null);setAcceptCosts(false);}}>Anuluj</button></div>
     </form>}
     <TenderRateArchive key={workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
-    {!rows.length?<p className={base.muted}>Nie ma pozycji w tym wariancie.</p>:<div className={s.wrap} tabIndex={0} role="region" aria-label="Pozycje wybranego wariantu"><table className={s.table}><thead><tr><th>Pozycja / odwołanie</th><th>Źródło</th><th>Ilość</th><th>Netto pozycji</th><th>Warianty</th>{canWrite&&<th>Akcje</th>}</tr></thead><tbody>{rows.map(item=><tr key={item.id} id={estimateRowAnchor(item.id)}><th scope="row"><TenderRatePeek key={workspaceId+":"+tenderId+":"+item.id+":"+item.label+":"+item.unit} workspaceId={workspaceId} tenderId={tenderId} row={item}/><TenderEstimateProjectPeek row={{id:item.id,label:item.label,unit:item.unit,quantity:item.quantity,reference:item.reference??null,documentRevision:item.document_revision??null,origin:item.source,variants:item.applies_to,unitCost:null,lineCost:null}} revision={saved?.revision??0} pages={drawingPages??[]} documentKey={documentKey??""} documents={passages} dirty={dirty||!!row} onDocument={onDocument}/>{(item.reference||item.note||item.document_revision||item.price_reference||item.material_purchase_basis||item.cost_recipe||item.equipment_plan||item.transport_plan||item.soil_balance||item.dewatering_plan)&&<small>{[item.reference,item.document_revision,item.price_reference,item.note,describeMaterialPurchaseBasis(item.material_purchase_basis),describeCostRecipe(item.cost_recipe,draft.labor_rate),describeEquipmentPlan(item.equipment_plan),describeTransportPlan(item.transport_plan),describeSoilBalance(item.soil_balance),describeDewateringPlan(item.dewatering_plan,draft.labor_rate)].filter(Boolean).join(" · ")}</small>}</th><td><span className={s[item.source]}>{S[item.source]}</span></td><td>{item.quantity.toLocaleString("pl-PL")} {item.unit}</td><td>{lineCosts.has(item.id)?display(lineCosts.get(item.id)):<span className={s.priceMissing}>Do wyceny</span>}</td><td>{V.filter(([k])=>item.applies_to.includes(k)).map(([,label])=>label).join(", ")}</td>{canWrite&&<td><div className={base.actions}><button type="button" className={base.button} disabled={!!row||saving} onClick={()=>{setAcceptCosts(item.pricing_state==="confirmed"||(item.pricing_state===undefined&&COST.some(([k])=>item[k]>0)));setRow(item);}} aria-label={`Edytuj: ${item.label}`}>Edytuj</button><button type="button" className={base.button} disabled={!!row||saving} aria-label={`Usuń: ${item.label}`} onClick={()=>{if(window.confirm("Usunąć pozycję ze wszystkich przypisanych wariantów?"))setDraft({...draft,scope_checks:item.applies_to.includes("full")?{}:draft.scope_checks,rows:draft.rows.filter(x=>x.id!==item.id)});}}>Usuń</button></div></td>}</tr>)}</tbody></table></div>}
+    {!rows.length?<p className={base.muted}>Nie ma pozycji w tym wariancie.</p>:<div className={s.wrap} tabIndex={0} role="region" aria-label="Pozycje wybranego wariantu"><table className={s.table}><thead><tr><th>Pozycja / odwołanie</th><th>Źródło</th><th>Ilość</th><th>Netto pozycji</th><th>Warianty</th>{canWrite&&<th>Akcje</th>}</tr></thead><tbody>{rows.map(item=><tr key={item.id} id={estimateRowAnchor(item.id)}><th scope="row"><TenderRatePeek key={workspaceId+":"+tenderId+":"+item.id+":"+item.label+":"+item.unit} workspaceId={workspaceId} tenderId={tenderId} row={item}/><TenderEstimateProjectPeek row={{id:item.id,label:item.label,unit:item.unit,quantity:item.quantity,reference:item.reference??null,documentRevision:item.document_revision??null,origin:item.source,variants:item.applies_to,unitCost:null,lineCost:null}} revision={saved?.revision??0} pages={drawingPages??[]} documentKey={documentKey??""} documents={passages} dirty={dirty||!!row} onDocument={onDocument} projectMap={projectMap} onDrawing={onDrawing}/>{(item.reference||item.note||item.document_revision||item.price_reference||item.material_purchase_basis||item.cost_recipe||item.equipment_plan||item.transport_plan||item.soil_balance||item.dewatering_plan)&&<small>{[item.reference,item.document_revision,item.price_reference,item.note,describeMaterialPurchaseBasis(item.material_purchase_basis),describeCostRecipe(item.cost_recipe,draft.labor_rate),describeEquipmentPlan(item.equipment_plan),describeTransportPlan(item.transport_plan),describeSoilBalance(item.soil_balance),describeDewateringPlan(item.dewatering_plan,draft.labor_rate)].filter(Boolean).join(" · ")}</small>}</th><td><span className={s[item.source]}>{S[item.source]}</span></td><td>{item.quantity.toLocaleString("pl-PL")} {item.unit}</td><td>{lineCosts.has(item.id)?display(lineCosts.get(item.id)):<span className={s.priceMissing}>Do wyceny</span>}</td><td>{V.filter(([k])=>item.applies_to.includes(k)).map(([,label])=>label).join(", ")}</td>{canWrite&&<td><div className={base.actions}><button type="button" className={base.button} disabled={!!row||saving} onClick={()=>{setAcceptCosts(item.pricing_state==="confirmed"||(item.pricing_state===undefined&&COST.some(([k])=>item[k]>0)));setRow(item);}} aria-label={`Edytuj: ${item.label}`}>Edytuj</button><button type="button" className={base.button} disabled={!!row||saving} aria-label={`Usuń: ${item.label}`} onClick={()=>{if(window.confirm("Usunąć pozycję ze wszystkich przypisanych wariantów?"))setDraft({...draft,scope_checks:item.applies_to.includes("full")?{}:draft.scope_checks,rows:draft.rows.filter(x=>x.id!==item.id)});}}>Usuń</button></div></td>}</tr>)}</tbody></table></div>}
     </>}
   </section>;
 }

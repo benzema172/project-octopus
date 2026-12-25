@@ -154,9 +154,10 @@ describe("TenderLoop clarification queue", () => {
       order: vi.fn(),
       gt: vi.fn(),
       in: vi.fn(),
+      not: vi.fn(),
       limit: vi.fn().mockResolvedValue({ data, error }),
     };
-    for (const step of [builder.select, builder.eq, builder.order, builder.gt, builder.in]) step.mockReturnValue(builder);
+    for (const step of [builder.select, builder.eq, builder.order, builder.gt, builder.in, builder.not]) step.mockReturnValue(builder);
     return builder;
   }
   function detailRequest() {
@@ -189,6 +190,7 @@ describe("TenderLoop clarification queue", () => {
       tender: { id: tenderId }, events: feed, estimates: { revision: 3 }, pendingClarifications: [later, first[10]],
     });
     expect(history.limit).toHaveBeenCalledExactlyOnceWith(50);
+    expect(history.not).toHaveBeenCalledExactlyOnceWith("kind","in","(project_scope_link_reviewed_v1,project_scope_link_revoked_v1)");
     for (const q of [logged1, logged2, resolved1, resolved2]) {
       expect(q.eq.mock.calls.slice(0, 2)).toEqual([["workspace_id", workspaceId], ["tender_id", tenderId]]);
     }

@@ -69,8 +69,8 @@ export function drawingEstimateIndex(input:EstimateInput):DrawingEstimateIndex{
    unitCost:priced.get(r.id)?.unitCost??null,lineCost:priced.get(r.id)?.lineCost??null}))};
  }catch{return {revision,rows:[],valid:false};}
 }
-export type DrawingMatch={row:DrawingCostRow;kind:'exact_text'|'material_context'|'material_uncertain'|'symbol_reference'|'related_layer';why:string};
-const rank={exact_text:0,material_context:1,symbol_reference:2,material_uncertain:3,related_layer:4};
+export type DrawingMatch={row:DrawingCostRow;kind:'exact_text'|'material_context'|'material_uncertain'|'symbol_reference'|'related_layer'|'user_reviewed';why:string};
+const rank={user_reviewed:-1,exact_text:0,material_context:1,symbol_reference:2,material_uncertain:3,related_layer:4};
 type IndexedRow={row:DrawingCostRow;s:ReturnType<typeof semantics>;normalized:string};
 function prepare(rows:DrawingCostRow[]):IndexedRow[]{return rows.map(row=>({row,s:semantics(row.label),normalized:norm(row.label)}));}
 function matches(label:string,rows:IndexedRow[],measureUnit?:string):DrawingMatch[]{

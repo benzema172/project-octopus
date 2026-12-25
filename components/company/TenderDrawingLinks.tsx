@@ -8,7 +8,7 @@ import base from './TenderLoop.module.css';
 const money=new Intl.NumberFormat('pl-PL',{style:'currency',currency:'PLN'});
 const number=(n:number)=>n.toLocaleString('pl-PL',{maximumFractionDigits:4});
 const origin={boq:'Przedmiar',design:'Projekt',added:'Uzupełnienie'};
-const kinds={exact_text:'Zgodny opis',material_context:'Materiał + kontekst',material_uncertain:'Niejednoznaczne',symbol_reference:'Oznaczenie w odwołaniu',related_layer:'Możliwa warstwa powiązana'};
+const kinds={user_reviewed:'✓ Zatwierdzone',exact_text:'Zgodny opis',material_context:'Materiał + kontekst',material_uncertain:'Niejednoznaczne',symbol_reference:'Oznaczenie w odwołaniu',related_layer:'Możliwa warstwa powiązana'};
 
 export function DrawingMatchRows({matches,revision,compact=false}:{matches:DrawingMatch[];revision:number;compact?:boolean}){
  return <><small>Rewizja kosztorysu: {revision||'brak'} · do 12 kandydatów, nie automatyczne przypisanie.</small>
@@ -34,7 +34,7 @@ export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClo
  },[open,onClose]);
  const l=entry.label;
  const select=()=>{if(pinned){setHover(false);onClose();}else onSelect();};
- return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
+ return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot+" "+(entry.matches.some(m=>m.kind==="user_reviewed")?s.reviewedHotspot:"")} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
   <title>{l.text}</title>
  </rect>{open&&pos&&createPortal(<section className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
   <header><strong>{l.text}</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>{setHover(false);onClose();}}>×</button>}</header>

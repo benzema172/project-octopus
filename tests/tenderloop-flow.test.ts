@@ -3,6 +3,10 @@ import { PGlite } from "@electric-sql/pglite";
 import { expect, test, vi } from "vitest";
 import { read } from "xlsx";
 import { GET, POST } from "../app/api/company/tenders/route";
+import {GET as getProjectLinks,POST as postProjectLink} from "../app/api/company/tenders/project-links/route";
+import {drawingEstimateIndex} from "../lib/tenders/drawing-estimate-links";
+import {collectLocalDocumentPassages} from "../lib/tenders/local-document-semantic";
+import {projectDocumentKey,drawingLinkSource,excerptLinkSource,linkRow,PROJECT_LINK_KIND,PROJECT_UNLINK_KIND} from "../lib/tenders/reviewed-project-links";
 import { calculateEstimates } from "../lib/tenders/estimates";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
@@ -14,6 +18,10 @@ vi.mock("@/lib/auth", () => ({ getRequestUser: async () => ({ id: "30000000-0000
 vi.mock("@/lib/authorization", () => ({ hasDomainAccess: async () => true }));
 vi.mock("@/lib/data/workspace", () => ({ getWorkspaceRoleForUser: async () => "owner" }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceSupabaseClient: () => ({ from: mocks.from }) }));
+vi.mock("@/lib/tenders/drawing-estimate-links",()=>import("../lib/tenders/drawing-estimate-links"));
+vi.mock("@/lib/tenders/local-document-semantic",()=>import("../lib/tenders/local-document-semantic"));
+vi.mock("@/lib/tenders/reviewed-project-links",()=>import("../lib/tenders/reviewed-project-links"));
+vi.mock("@/lib/tenders/market-observation",()=>import("../lib/tenders/market-observation"));
 vi.mock("@/lib/tenders/estimates", () => import("../lib/tenders/estimates"));
 vi.mock("@/lib/tenders/rate-history", () => import("../lib/tenders/rate-history"));
 vi.mock("@/lib/tenders/worksite-set", () => import("../lib/tenders/worksite-set"));
@@ -38,6 +46,7 @@ type Row = Record<string, unknown>;
  * This intentionally covers only the query methods used in the workflow, not HTTP/auth. */
 class LocalQuery {
   columns = "*";
+  exactCount=false;
   predicates: string[] = [];
   orderBy: string[] = [];
   values: unknown[] = [];
@@ -49,7 +58,7 @@ class LocalQuery {
     this.values.push(typeof value === "object" && value !== null ? JSON.stringify(value) : value);
     return "$" + this.values.length;
   }
-  select(columns: string) { this.columns = columns; return this; }
+  select(columns: string,options?:{count?:string}) { this.columns = columns;this.exactCount=options?.count==="exact"; return this; }
   eq(key: string, value: unknown) { this.predicates.push(key + "=" + this.bind(value)); return this; }
   ilike(key: string, value: unknown) { this.predicates.push(key + " ILIKE " + this.bind(value)); return this; }
   neq(key: string, value: unknown) { this.predicates.push(key + "<>" + this.bind(value)); return this; }
@@ -58,6 +67,10 @@ class LocalQuery {
     const field = key === "detail->>event_id" ? "(detail->>'event_id')" : key;
     this.predicates.push(field + " IN (" + values.map(value => this.bind(value)).join(",") + ")");
     return this;
+  }
+  not(key:string,operator:string,raw:string){
+    if(key!=="kind"||operator!=="in"||!/^\([a-z0-9_,]+\)$/.test(raw))throw Error("Unsupported negation");
+    this.predicates.push(key+" NOT IN ("+raw.slice(1,-1).split(",").map(value=>this.bind(value)).join(",")+")");return this;
   }
   order(key: string, options: { ascending: boolean }) { this.orderBy.push(key + (options.ascending ? " ASC" : " DESC")); return this; }
   limit(n: number) { this.maximum = " LIMIT " + n; return this; }
@@ -78,7 +91,9 @@ class LocalQuery {
     }
     try {
       const result = await this.db.query(statement, this.values);
-      return { data: single ? result.rows[0] ?? null : result.rows, error: null };
+      const rows=JSON.parse(JSON.stringify(result.rows));
+      const count=this.exactCount&&this.operation==="select"?Number((await this.db.query<{n:string}>("SELECT count(*) AS n FROM public."+this.table+where,this.values)).rows[0].n):null;
+      return { data: single ? rows[0] ?? null : rows, error: null,count };
     } catch (error) { return { data: null, error }; }
   }
   maybeSingle() { return this.execute(true); }
@@ -209,6 +224,27 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     const first = { rows, labor_rate: 30, overhead: 0, profit: 0, revision: 0,scope_checks:{sanitary_test:{state:"included",note:"Syntetyczna próba rozliczona w D1",row_ids:["D1"]}} };
     const saved = await post("saveEstimate", { estimate: first }, 201);
     expect(saved.revision).toBe(1);
+    // Actual private metadata relation and quote in the migrated PostgreSQL fixture.
+    await post("document",{document:{title:"Projekt syntetyczny.pdf",content_excerpt:"Rurociąg 12 m według projektu S1."}},201);
+    const card1=await (await get()).json(),estimate1=await (await get("estimate")).json();
+    const row1=drawingEstimateIndex(estimate1.estimates).rows.find(r=>r.id==="D1")!;
+    const docKey=projectDocumentKey(card1.documents)!;
+    const source1=drawingLinkSource({name:"Rzut syntetyczny.pdf",sha256:"a".repeat(64),page:1,total:2,geometry:{originalWidth:500,originalHeight:250,width:1000,height:500}},{text:"Rurociąg 12 m",start:0,end:13,x:10,y:15,w:100,h:20});
+    const linkEndpoint=endpoint+"/project-links",linkProposal={revision:1,documentKey:docKey,row:linkRow(row1),source:source1,confirmed:true};
+    async function linkPost(b:Row){const response=await postProjectLink(new Request(linkEndpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({workspaceId,tenderId,...b})}));const body=await response.json();expect(response.status,JSON.stringify(body)).toBe(200);return body;}
+    async function linkGet(){const response=await getProjectLinks(new Request(linkEndpoint+"?workspaceId="+workspaceId+"&tenderId="+tenderId));expect(response.status).toBe(200);return response.json();}
+    const edge=await linkPost({action:"review",proposal:linkProposal});
+    expect((await linkPost({action:"review",proposal:linkProposal})).duplicate).toBe(true);
+    const cite=excerptLinkSource(collectLocalDocumentPassages(card1.documents).passages[0]);
+    const edge2=await linkPost({action:"review",proposal:{...linkProposal,source:cite}});
+    expect((await linkGet()).links).toEqual(expect.arrayContaining([expect.objectContaining({id:edge.id,status:"current"}),expect.objectContaining({id:edge2.id,status:"current"})]));
+    expect((await db.query("SELECT id FROM tender_events WHERE tender_id=$1 AND kind=$2",[tenderId,PROJECT_LINK_KIND])).rows).toHaveLength(2);
+    expect((await (await get()).json()).events.every((e:Row)=>e.kind!==PROJECT_LINK_KIND&&e.kind!==PROJECT_UNLINK_KIND)).toBe(true);
+    await linkPost({action:"revoke",targetId:edge.id,confirmed:true});
+    expect((await linkGet()).links).toHaveLength(1);
+    const newEdge=await linkPost({action:"review",proposal:linkProposal});
+    expect(newEdge.id).not.toBe(edge.id);expect((await linkGet()).links).toEqual(expect.arrayContaining([expect.objectContaining({id:newEdge.id,generation:2,status:"current"})]));
+
     await post("freezeHypotheticalPrice",{benchmark:{revision:1,overhead:0,profit:20,vatRate:23}},409);
     await post("update",{patch:{offer_deadline:new Date(Date.now()+3600000).toISOString()}},200);
     await post("freezeHypotheticalPrice",{benchmark:{revision:1,overhead:0,profit:20,vatRate:23}},201);
@@ -245,6 +281,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="D1"?{...row,material:101}:row)}},400);
     await post("saveEstimate",{estimate:{...second,rows:second.rows.map(row=>row.id==="D1"?{...row,material_purchase_basis:{...material_purchase_basis,invoiceNumber:"PRIVATE"}}:row)}},400);
     expect((await post("saveEstimate", { estimate: second }, 201)).revision).toBe(2);
+    expect((await linkGet()).links.every((l:Row)=>l.status==="stale")).toBe(true);
     await post("resolveClarification", { eventId, resolution: "Zmieniono obmiar", affectsEstimate: true, revision: 2 }, 200);
     await post("resolveClarification", { eventId, resolution: "Powtórzenie", affectsEstimate: true, revision: 2 }, 409);
     detail = await (await get()).json();

@@ -22,3 +22,7 @@
 .reverseDetails summary{color:#0369a1;cursor:pointer;font-weight:600}
 .reverseDetails h4,.reverseDetails blockquote{margin:0}
 .reverseCrop{display:block;max-width:100%;height:auto;background:white;border:1px solid #94a3b8;border-radius:4px}
+.reviewedBadge{display:inline-block;width:fit-content;max-width:100%;padding:4px 8px;border-radius:6px;background:#d1fae5;color:#065f46;font-weight:650;overflow-wrap:anywhere}
+.matchBadge[data-kind="user_reviewed"]{background:#d1fae5;color:#065f46}
+.reviewedHotspot{fill:rgba(16,185,129,.2);stroke:#059669}
+.reviewedHotspot:hover,.reviewedHotspot:focus{fill:rgba(16,185,129,.4);stroke:#065f46}

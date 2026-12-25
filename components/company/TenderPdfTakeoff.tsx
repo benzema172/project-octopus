@@ -1,6 +1,9 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {buildDrawingMatcher,drawingEstimateIndex,type DrawingEstimateIndex,type DrawingPageEvidence} from '@/lib/tenders/drawing-estimate-links';
+import {drawingLinkSource,type DrawingLinkSource} from '@/lib/tenders/reviewed-project-links';
+import {approvedForSource,reviewedDrawingMatches,ProjectLinkApproval,ProjectLinkStatus} from './TenderReviewedProjectLinks';
+import type {ProjectLinkController} from './useReviewedProjectLinks';
 import {DrawingHotspot,DrawingMatchRows,DrawingMeasurementLinks,drawingComparison} from './TenderDrawingLinks';
 import {readLocalPdfPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
 import {calibrate,makeTakeoffRow,manualCorrection,measure,normalizedClick,validatePoint,quantityNumber,MAX_POINTS,MAX_ROWS,type Calibration,type MeasureKind,type Point,type TakeoffRow} from '@/lib/tenders/pdf-takeoff';
@@ -19,15 +22,16 @@ function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;
   {id!==undefined&&p[0]&&<text x={p[0].x+marker*1.6} y={Math.max(marker*4,p[0].y-marker*1.5)} fontSize={marker*3.3} fill={color(kind)} stroke="#fff" strokeWidth={marker*.26} paintOrder="stroke">{id}</text>}
  </g>;
 }
-type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
-function Viewer({workspaceId,tenderId,estimateRevision,documentKey,onDrawingEvidence}:Props){
- const [file,setFile]=useState<File|null>(null),[page,setPage]=useState('1'),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
+type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
+function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence}:Props){
+ const [file,setFile]=useState<File|null>(null),[page,setPage]=useState(String(requested?.page??1)),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
  const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<number|null>(null),[pinnedLabel,setPinnedLabel]=useState<number|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
  const lookup=useMemo(()=>buildDrawingMatcher(index??{revision:0,valid:false,rows:[]}),[index]);
- const labels=useMemo(()=>doc?.drawingLabels?.labels.map(label=>({label,matches:lookup(label.text)})).filter(l=>l.matches.length)??[],[doc,lookup]);
+ const savedMap=projectMap?.list??null;
+ const labels=useMemo(()=>doc?.drawingLabels?.labels.map(label=>({label,matches:reviewedDrawingMatches(savedMap,index?.revision??0,documentKey,doc,label,index?.rows??[],lookup(label.text))})).filter(l=>l.matches.length)??[],[doc,lookup,savedMap,index,documentKey]);
  const selected=useMemo(()=>doc?.drawingLabels?.labels.find(l=>l.start===drawingSelection),[doc,drawingSelection]);
  const currentIndex=index?.valid===true&&index.revision>=estimateRevision;
- const manualMatches=useMemo(()=>lookup(drawingText),[lookup,drawingText]);
+ const manualMatches=useMemo(()=>selected&&doc?reviewedDrawingMatches(savedMap,index?.revision??0,documentKey,doc,selected,index?.rows??[],lookup(drawingText)):lookup(drawingText),[lookup,drawingText,selected,doc,savedMap,index,documentKey]);
  const measureMatches=useMemo(()=>new Map(rows.map(q=>[q.id,lookup(q.label,q.unit)])),[rows,lookup]);
  useEffect(()=>{
   if(!doc||!currentIndex||!index||!onDrawingEvidence)return;
@@ -102,6 +106,7 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,onDrawingEvid
  const marker=doc?Math.max(2,Math.min(doc.geometry.width,doc.geometry.height)/180):2;
  return <div className={s.root}>
  <p className={styles.notice}>Ręczne pomiary na wybranym rysunku PDF. Skala wyłącznie ze wskazanego znanego wymiaru, nie z rozmiaru kartki ani powiększenia. Kalibracja obowiązuje dla jednego widoku o jednakowej skali; zweryfikuj zniekształcenia skanu i rzeczywisty zakres. Wyniki są pomocnicze. Nic nie trafia automatycznie do kosztorysu ani na serwer.</p>
+ {requested&&<p className={styles.notice}>Oczekiwany oryginał: {requested.name} · strona {requested.page}/{requested.total} · SHA-256 {requested.sha256}. Wybierz ten sam PDF. {doc&&(doc.sha256!==requested.sha256||doc.page!==requested.page)?'Wybrany dokument lub strona różni się od zapisanego powiązania. Nie pokazujemy starego dowodu jako aktualnego.':''}</p>}
  <div className={s.grid}><label className={styles.field}>PDF (maks. 10 MiB)<input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={styles.field}>Strona (1–200)<input type="number" min={1} max={200} step={1} value={page} disabled={busy} onChange={e=>setPage(e.target.value)}/></label></div>
  <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>void open()} disabled={!file||busy}>Otwórz rysunek do pomiarów</button>{loading&&busy&&<button type="button" onClick={()=>{active.current?.abort();setNotice('Anulowano.');}}>Anuluj</button>}</div>
  {notice&&<p role="status">{notice}</p>}
@@ -113,10 +118,10 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,onDrawingEvid
   <section className={s.card}><h3>Oznaczenia rysunku ↔ kosztorys</h3>
    <div className={styles.actions}><button type="button" className={styles.button} aria-pressed={inspect} onClick={()=>{setInspect(v=>!v);setPinnedLabel(null);}}>{inspect?'Wróć do pomiarów':'Włącz podgląd oznaczeń'}</button><button type="button" className={styles.button} onClick={()=>{setIndex(null);setChoices({});setEstimateError('');setEstimateRefresh(v=>v+1);}}>Odśwież zapisaną rewizję</button><button type="button" className={styles.button} disabled={!currentIndex||!labels.length} onClick={exportDrawingLinks}>Pobierz mapę kandydatów JSON</button></div>
    {estimateError?<p role="alert">{estimateError}</p>:!currentIndex?<p role="status">Wczytuję aktualną zapisaną rewizję…</p>:<p>Rewizja {index.revision||'brak'} · {index.rows.length} pozycji · {labels.length} oznaczeń z kandydatami na tej stronie.</p>}
-   <small>{doc.drawingLabels?.status==='ready'?'Odczytano położenie warstwy tekstowej PDF (może zawierać błędy lub niewidoczny OCR).':doc.drawingLabels?.status==='partial'?'Warstwa tekstowa odczytana częściowo.':doc.drawingLabels?.status==='empty'?'Brak pozycjonowanego tekstu (skan lub symbole).':'Pozycjonowanie tekstu niedostępne.'} Tylko bieżąca strona i zapisana wycena. Maks. 8 ostatnich stron w pamięci otwartej karty przetargu; przy zamknięciu znikają. Możesz pobrać mapę kandydatów. Nie odczytujemy automatycznie geometrii materiału, legend graficznych ani całego projektu. W trybie podglądu kliknięcie oznaczenia nie dodaje punktu.</small>
+   <small>{doc.drawingLabels?.status==='ready'?'Odczytano położenie warstwy tekstowej PDF (może zawierać błędy lub niewidoczny OCR).':doc.drawingLabels?.status==='partial'?'Warstwa tekstowa odczytana częściowo.':doc.drawingLabels?.status==='empty'?'Brak pozycjonowanego tekstu (skan lub symbole).':'Pozycjonowanie tekstu niedostępne.'} Tylko bieżąca strona i zapisana wycena. Do 8 ostatnich obrazów w pamięci karty; trwałe są wyłącznie powiązania wyraźnie zatwierdzone. Możesz pobrać mapę kandydatów. Nie odczytujemy automatycznie geometrii materiału, legend graficznych ani całego projektu. W trybie podglądu kliknięcie oznaczenia nie dodaje punktu.</small>
    {labels.length>100&&<small>Na rysunku pokazano pierwszych 100 dopasowanych oznaczeń. Dalsze można sprawdzić opisem.</small>}
    <label className={styles.field}>Opis z legendy / oznaczenie ręczne<input maxLength={200} value={drawingText} onChange={e=>{setDrawingText(e.target.value);setDrawingSelection(null);}} placeholder="np. płytki podłogowe gres"/></label>
-   {currentIndex&&drawingText.trim().length>=2&&<><p>{selected?'Tekst PDF: znaki '+selected.start+'–'+selected.end+' · strona '+doc.page:'Opis wpisany ręcznie; nie jest potwierdzonym cytatem PDF.'}</p><DrawingMatchRows matches={manualMatches} revision={index.revision}/></>}
+   {currentIndex&&drawingText.trim().length>=2&&<><p>{selected?'Tekst PDF: znaki '+selected.start+'–'+selected.end+' · strona '+doc.page:'Opis wpisany ręcznie; nie jest potwierdzonym cytatem PDF.'}</p><DrawingMatchRows matches={manualMatches} revision={index.revision}/>{selected&&projectMap&&<div className={s.card}><strong>Zapisz powiązanie wybranego oznaczenia</strong><small>Tekst, strona, współrzędne, hash i ID pozycji zostaną zapisane w firmowej mapie. Nie przesyłamy obrazu ani PDF.</small>{manualMatches.map(m=>{const source=drawingLinkSource(doc,selected);return <div key={m.row.id} className={s.matchRow}><span>{m.row.label} · {m.row.quantity} {m.row.unit}</span><ProjectLinkApproval map={projectMap} row={m.row} source={source} revision={index.revision} documentKey={documentKey} approved={approvedForSource(projectMap,index.revision,documentKey,m.row,source)}/></div>})}<ProjectLinkStatus map={projectMap}/></div>}</>}
   </section>
   <div className={s.scroll}><svg role="img" aria-label="Rysunek do pomiarów; alternatywnie dodaj współrzędne poniżej" className={s.drawing} viewBox={`0 0 ${doc.geometry.width} ${doc.geometry.height}`} style={{width:`${zoom}%`}} onClick={e=>{if(inspect)return;try{add(normalizedClick(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),doc.geometry));}catch(err){setNotice(err instanceof Error?err.message:'Błąd punktu.');}}}>
    <image href={doc.url} width={doc.geometry.width} height={doc.geometry.height} preserveAspectRatio="none"/>
@@ -138,6 +143,6 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,onDrawingEvid
  </div>;
 }
 export default function TenderPdfTakeoff(props:Props){
- const [open,setOpen]=useState(false);
- return <details className={styles.listItem} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Pomiary 2D na rysunku PDF · długość, powierzchnia, symbole</summary>{open&&<Viewer {...props}/>}</details>;
+ const [open,setOpen]=useState(!!props.requested);
+ return <details id="tender-pdf-takeoff" open={open} className={styles.listItem} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Pomiary 2D na rysunku PDF · długość, powierzchnia, symbole</summary>{open&&<Viewer {...props}/>}</details>;
 }
