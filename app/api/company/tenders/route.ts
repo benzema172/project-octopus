@@ -1,3 +1,4 @@
+import {reviewPlatformNotice,platformCaseFields,platformIdentityPatterns,canonicalPlatformCard} from "../../../../lib/tenders/platform-manual";
 import {reviewBkNotice,bkCaseFields} from "../../../../lib/tenders/bk-manual";
 import {parseQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {PREPARATION_KEY,updatePreparation,assignPreparation,validAssignee} from "@/lib/tenders/preparation-tasks";
@@ -369,6 +370,26 @@ export async function POST(request:Request){
       if(b.digest!==review.digest)throw new InputError("Dane lub profil zmieniły się od podglądu. Sprawdź ponownie.",409);
       const row=checked(await db.from("tender_cases").insert({...bkCaseFields(review),workspace_id:workspaceId,location_review_checked_at:new Date().toISOString()}).select("*").single());
       await insertEvent(db,workspaceId,row.id,user.id,"case_created",{origin:"bk_manual",source_url:review.source.url,obtained_on:review.obtainedOn,digest:review.digest});
+      return reply({ok:true,tender:row},201);
+    }
+    if(action==="reviewPlatformNotice"||action==="importPlatformNotice"){
+      const profile=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
+      let review:ReturnType<typeof reviewPlatformNotice>;
+      try{review=reviewPlatformNotice(b.notice,profile);}catch(e){throw new InputError(e instanceof Error?e.message:"Nieprawidłowy rekord platformy.");}
+      const current=()=>db.from("tender_cases").select("id,source_url,procedure_url").eq("workspace_id",workspaceId);
+      const patterns=platformIdentityPatterns(review.provider,review.platformId);
+      const urls=await Promise.all(patterns.flatMap(pattern=>[current().ilike("source_url",pattern).limit(6),current().ilike("procedure_url",pattern).limit(6)]));
+      // Never match a similar slug, only an exact canonical platform ID.
+      const candidateRows=urls.flatMap(r=>checked(r)??[]);
+      const exact= candidateRows.filter(row=>[row.source_url,row.procedure_url].some(link=>{const c=canonicalPlatformCard(link);return c?.provider===review.provider&&c.id===review.platformId;}));
+      if(urls.some(x=>(checked(x)??[]).length===6))return reply({error:"Za dużo podobnych zapisów adresu. Wymagana ręczna weryfikacja duplikatów."},409);
+      const found=await Promise.all([current().eq("source","manual").eq("external_id",review.source.id).limit(2),current().eq("reference",review.reference).eq("buyer",review.buyer).limit(2)]);
+      const existing=[...new Set([...exact,...found.flatMap(result=>checked(result)??[])].map(row=>row.id))];
+      if(existing.length)return reply({error:"Identyfikator, adres lub numer i zamawiający występują w rejestrze. Nie nadpisano istniejącej sprawy.",existingId:existing.length===1?existing[0]:null},409);
+      if(action==="reviewPlatformNotice")return reply({review});
+      if(b.digest!==review.digest)throw new InputError("Dane lub profil zmieniły się od podglądu. Sprawdź ponownie.",409);
+      const row=checked(await db.from("tender_cases").insert({...platformCaseFields(review),workspace_id:workspaceId,location_review_checked_at:new Date().toISOString()}).select("*").single());
+      await insertEvent(db,workspaceId,row.id,user.id,"case_created",{origin:"platform_manual",platform:review.provider,platform_id:review.platformId,source_url:review.source.url,obtained_on:review.obtainedOn,digest:review.digest});
       return reply({ok:true,tender:row},201);
     }
     if(action==="create"){

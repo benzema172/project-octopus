@@ -952,6 +952,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             {Object.entries(PHASES).map(([phase,label])=><button type="button" className={styles.stageStat} data-phase={phase} key={phase} aria-pressed={filter===phase} onClick={()=>changePhase(filter===phase?"active":phase)}><small>{label}</small><strong>{counts?counts[phase as Phase]??0:"…"}</strong></button>)}
           </div>
           {canWrite&&<TenderBkManual key={workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
+          {canWrite&&<TenderBkManual mode="platform" key={workspaceId+":platform"} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           {canWrite && <details className={styles.panel}><summary>Dodaj postępowanie ręcznie</summary><TenderForm busy={busy} onSubmit={(tender) => mutate("create", { tender }, "Dodano postępowanie.")} /></details>}
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Lista postępowań">
             <div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Wyniki z całego rejestru · kolejność utworzenia postępowań, najnowsze najpierw.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setPaging(null);navigate("overview");}}>← Mapa</button><button type="button" className={styles.button} onClick={resetFilters}>Wyczyść filtry</button></div></div>

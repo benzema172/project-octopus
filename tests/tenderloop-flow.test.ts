@@ -51,6 +51,7 @@ class LocalQuery {
   }
   select(columns: string) { this.columns = columns; return this; }
   eq(key: string, value: unknown) { this.predicates.push(key + "=" + this.bind(value)); return this; }
+  ilike(key: string, value: unknown) { this.predicates.push(key + " ILIKE " + this.bind(value)); return this; }
   neq(key: string, value: unknown) { this.predicates.push(key + "<>" + this.bind(value)); return this; }
   gt(key: string, value: unknown) { this.predicates.push(key + ">" + this.bind(value)); return this; }
   in(key: string, values: unknown[]) {
@@ -127,6 +128,17 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect((await post("reviewBkNotice",{notice:{...notice,url:notice.url+"/"}},409)).existingId).toBe(imported.tender.id);
     expect((await post("reviewBkNotice",{notice:{...notice,url:notice.url.replace("123456","123457")}},409)).existingId).toBe(imported.tender.id);
     expect((await db.query("select id from tender_events where tender_id=$1 and kind='case_created'",[imported.tender.id])).rows).toHaveLength(1);
+    const platform={...notice,provider:"oneplace",reference:"ONE-fixture",url:"https://oneplace.marketplanet.pl/pl/zapytania-ofertowe-przetargi/-/rfp/view/1234567/fixture"};
+    const pReview=await post("reviewPlatformNotice",{notice:platform},200);
+    await post("importPlatformNotice",{notice:platform,digest:"stale"},409);
+    expect((await db.query("select id from tender_cases where external_id='oneplace:1234567'")).rows).toHaveLength(0);
+    const pImport=await post("importPlatformNotice",{notice:platform,digest:pReview.review.digest},201);
+    expect(pImport.tender).toMatchObject({source:"manual",external_id:"oneplace:1234567",status:"new"});
+    expect((await post("reviewPlatformNotice",{notice:{...platform,reference:"different",buyer:"different",url:platform.url.replace("/pl/","/en/").replace("fixture","alternate")}},409)).existingId).toBe(pImport.tender.id);
+    // Existing legacy BZP/source URL exact platform ID also blocks importing different title/reference.
+    const manualLegacy=await post("create",{tender:{title:"Budowa wodociągu",procedure_url:"https://e-propublico.pl/Ogloszenia/Details/F4B1720E-DD15-4B21-9E21-1A4FF4E5F65B"}},201);
+    const pro={...platform,provider:"propublico",reference:"PRO-fixture",url:"https://e-propublico.pl/Ogloszenia/Details/f4b1720e-dd15-4b21-9e21-1a4ff4e5f65b"};
+    expect((await post("reviewPlatformNotice",{notice:pro},409)).existingId).toBe(manualLegacy.tender.id);
     const matrixRows=Object.fromEntries(["references","permissions","insurance","personnel","wadium"].map(key=>[key,{requirement:"",source:"",companyEvidence:"",decision:"unknown"}]));
     matrixRows.references={requirement:"Dwie roboty",source:"SWZ pkt 5.2",companyEvidence:"Dwa odnotowane protokoły",decision:"met"};
     await post("saveQualificationMatrix",{rows:matrixRows,caseVersion:"stale"},409);

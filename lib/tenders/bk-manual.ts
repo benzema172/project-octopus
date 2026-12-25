@@ -14,12 +14,11 @@ export function canonicalBk(value:unknown){
  const match=/^https:\/\/bazakonkurencyjnosci\.funduszeeuropejskie\.gov\.pl\/ogloszenia\/([1-9]\d{0,11})\/?$/.exec(value.trim());
  return match?{id:match[1],url:BK_HOME+"ogloszenia/"+match[1]}:null;
 }
-type Scope={center_lat:number;center_lon:number;radius_km:number;industries:Industry[];keywords?:string[]};
+export type ManualNoticeScope={center_lat:number;center_lon:number;radius_km:number;industries:Industry[];keywords?:string[]};
 function field(input:unknown,max:number,name:string){if(typeof input!=="string"||!input.trim()||input.trim().length>max||/[\u0000-\u001f\u007f]/u.test(input))throw Error("Nieprawidłowe pole: "+name+".");return input.trim();}
-export function reviewBkNotice(input:unknown,scope:Scope,now=new Date()){
- if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Wymagany jeden rekord BK.");
- const d=input as Record<string,unknown>,source=canonicalBk(d.url);
- if(!source)throw Error("Wklej bezpośredni adres HTTPS ogłoszenia BK2021 (bez parametrów).");
+export function reviewSelectedNotice(input:unknown,scope:ManualNoticeScope,source:{id:string;url:string},attribution:string,now=new Date()){
+ if(!input||typeof input!=="object"||Array.isArray(input))throw Error("Wymagany jeden rekord.");
+ const d=input as Record<string,unknown>;
  if(d.confirmSource!==true)throw Error("Potwierdź aktualną, opublikowaną kartę oraz rzeczywiste, pojedyncze miejsce robót.");
  const title=field(d.title,350,"tytuł"),buyer=field(d.buyer,250,"zamawiający"),reference=field(d.reference,250,"numer ogłoszenia"),place=field(d.place,150,"miejsce robót"),evidence=field(d.evidence,900,"cytat z opisu miejsca i terminu");
  const time=field(d.deadline,16,"termin");
@@ -40,7 +39,12 @@ export function reviewBkNotice(input:unknown,scope:Scope,now=new Date()){
  const obtainedOn=warsawSlot(now).date;
  const normalized={source,title,buyer,reference,place,evidence,deadline,obtainedOn,location:{name:location.work_location??place,lat,lon,accuracy,distance,registry:location.location_registry??null},industries,scope:{center_lat:capped.center_lat,center_lon:capped.center_lon,radius_km:capped.radius_km}};
  const digest=createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
- return {...normalized,digest,attribution:BK_ATTRIBUTION,mode:"manual_user_reviewed" as const};
+ return {...normalized,digest,attribution,mode:"manual_user_reviewed" as const};
+}
+export function reviewBkNotice(input:unknown,scope:ManualNoticeScope,now=new Date()){
+ const source=canonicalBk(input&&typeof input==="object"&&!Array.isArray(input)?(input as Record<string,unknown>).url:null);
+ if(!source)throw Error("Wklej bezpośredni adres HTTPS ogłoszenia BK2021 (bez parametrów).");
+ return reviewSelectedNotice(input,scope,source,BK_ATTRIBUTION,now);
 }
 export function bkCaseFields(r:ReturnType<typeof reviewBkNotice>){
  return {title:r.title,buyer:r.buyer,reference:r.reference,source:"manual",external_id:"bk:"+r.source.id,source_url:r.source.url,procedure_url:r.source.url,status:"new",offer_deadline:r.deadline,
