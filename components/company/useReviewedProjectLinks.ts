@@ -31,7 +31,7 @@ export function useReviewedProjectLinks(workspaceId:string,tenderId:string,docum
  };
  function review(row:DrawingCostRow,source:ProjectLinkSource,rev:number){
   if(!list?.writable||list.documentKey!==documentKey||list.revision!==rev||!canWrite||busy)return;
-  const name=source.kind==="pdf_text"?source.name+" · strona "+source.page+" · "+source.label.text:source.title+" · "+source.quote;
+  const name=source.kind!=="stored_excerpt"?source.name+" · strona "+source.page+" · "+source.label.text:source.title+" · "+source.quote;
   if(window.confirm("Potwierdź powiązanie projektu z pozycją: "+row.label+"\n\n"+name+"\n\nZapiszesz metadane i tekst w przestrzeni firmowej. Bez przesłania PDF, zmiany ilości lub ceny. Czy sprawdzono zakres i źródło?")){
    void mutate("review",{proposal:{revision:rev,documentKey,row:linkRow(row),source,confirmed:true}});
   }

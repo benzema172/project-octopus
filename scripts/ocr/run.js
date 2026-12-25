@@ -9,9 +9,13 @@ self.onmessage = async ({ data }) => {
    workerPath:root+"worker.min.js",corePath:root+"tesseract-core-lstm.wasm.js",
    langPath:root,workerBlobURL:false,cacheMethod:"none",gzip:true
   });
-  const result=await worker.recognize(new Uint8Array(data.bytes));
+  if(data.layout===true){
+   importScripts(root+"layout-lines.js");
+   await worker.setParameters({tessedit_pageseg_mode:self.Tesseract.PSM.SPARSE_TEXT});
+  }
+  const result=data.layout===true?await worker.recognize(new Uint8Array(data.bytes),{},{text:true,blocks:true}):await worker.recognize(new Uint8Array(data.bytes));
   const text=String(result.data.text||"").trim();
-  self.postMessage({text:text.slice(0,17000),truncated:text.length>17000});
+  self.postMessage({text:text.slice(0,17000),truncated:text.length>17000,...(data.layout===true?{layout:self.extractTenderOcrLines(result.data.blocks)}:{})});
  }catch{self.postMessage({error:"Nie udało się odczytać obrazu lokalnie."});}
  finally{if(worker)await worker.terminate();}
 };

@@ -86,3 +86,13 @@ test("a provider row cap lower than requested cannot disguise an incomplete hist
  await POST(post(body));eventCount=2;const list=await (await GET(get())).json();expect(list.partial).toBe(true);expect(list.writable).toBe(false);expect((await POST(post(body))).status).toBe(409);
  eventCount=null;documentCount=2;const missing=await (await GET(get())).json();expect(missing.documentKey).toBeNull();expect(missing.links[0].status).toBe("stale");expect((await POST(post(body))).status).toBe(409);
 });
+test("OCR relation keeps provenance, cannot duplicate a reviewed native area or approve weak OCR",async()=>{
+ const native=await (await POST(post(body))).json();
+ const ocrSource={...source,kind:"pdf_ocr",label:{...source.label,start:0,end:source.label.text.length,ocr:{engine:"tesseract.js-7.0.0",line:1,confidence:94,rotation:0}}};
+ const ocrBody={...body,proposal:{...proposal,source:ocrSource}};
+ expect((await POST(post(ocrBody))).status).toBe(409);
+ expect((await POST(post({workspaceId:ws,tenderId,action:"revoke",targetId:native.id,confirmed:true}))).status).toBe(200);
+ expect((await POST(post({...ocrBody,proposal:{...ocrBody.proposal,source:{...ocrSource,label:{...ocrSource.label,ocr:{...ocrSource.label.ocr,confidence:40}}}}}))).status).toBe(409);
+ const saved=await (await POST(post(ocrBody))).json();expect(saved.saved).toBe(true);
+ expect((await (await GET(get())).json()).links[0]).toMatchObject({status:"current",link:{source:ocrSource}});
+});

@@ -1,4 +1,5 @@
 import {validateDrawingLabels,type DrawingCostRow,type DrawingEstimateIndex,type DrawingLabel,type DrawingPageEvidence} from './drawing-estimate-links';
+import {OCR_MIN_REVIEW_CONFIDENCE,validDrawingOcrProvenance} from './drawing-ocr-layout';
 import type {PdfGeometry} from './pdf-page-compare';
 import type {LocalDocumentPassage} from './local-document-semantic';
 export const PROJECT_LINK_KIND='project_scope_link_reviewed_v1',PROJECT_UNLINK_KIND='project_scope_link_revoked_v1';
@@ -29,27 +30,28 @@ function readRow(x:unknown):LinkRow|null{
  return {id:x.id,label:x.label,reference:x.reference as string|null,documentRevision:x.documentRevision as string|null,unit:x.unit,quantity:x.quantity,origin:x.origin as LinkRow['origin'],variants:[...x.variants].sort()};
 }
 export const sameLinkRow=(a:LinkRow,b:DrawingCostRow)=>JSON.stringify(a)===JSON.stringify(linkRow(b));
-export type DrawingLinkSource={kind:'pdf_text';sha256:string;name:string;page:number;total:number;geometry:PdfGeometry;label:DrawingLabel};
+export type DrawingLinkSource={kind:'pdf_text'|'pdf_ocr';sha256:string;name:string;page:number;total:number;geometry:PdfGeometry;label:DrawingLabel};
 export type ExcerptLinkSource={kind:'stored_excerpt';documentId:string;title:string;version:number|null;quote:string;offset:number;pageLabel:number|null};
 export type ProjectLinkSource=DrawingLinkSource|ExcerptLinkSource;
 export function drawingLinkSource(page:Pick<DrawingPageEvidence,'sha256'|'name'|'page'|'total'|'geometry'>,label:DrawingLabel):DrawingLinkSource{
- return {kind:'pdf_text',sha256:page.sha256,name:page.name,page:page.page,total:page.total,geometry:page.geometry,label};
+ return {kind:label.ocr?'pdf_ocr':'pdf_text',sha256:page.sha256,name:page.name,page:page.page,total:page.total,geometry:page.geometry,label};
 }
 export function excerptLinkSource(p:LocalDocumentPassage):ExcerptLinkSource{
  return {kind:'stored_excerpt',documentId:p.documentId,title:p.title,version:p.version,quote:p.quote,offset:p.offset,pageLabel:p.pageLabel??null};
 }
 export function readProjectLinkSource(raw:unknown):ProjectLinkSource|null{
  if(!object(raw))return null;
- if(raw.kind==='pdf_text'){
+ if(raw.kind==='pdf_text'||raw.kind==='pdf_ocr'){
   if(!exact(raw,['kind','sha256','name','page','total','geometry','label'])||!hex(raw.sha256)||!text(raw.name,1,250)||!integer(raw.total,1,200)||!integer(raw.page,1,raw.total)||!object(raw.geometry)||!object(raw.label))return null;
   const g=raw.geometry;
   if(!exact(g,['originalWidth','originalHeight','width','height'])||!number(g.originalWidth,1,20000)||!number(g.originalHeight,1,20000)||!integer(g.width,1,4096)||!integer(g.height,1,4096)||g.width*g.height>4_000_000||Math.abs(g.width*g.originalHeight-g.height*g.originalWidth)>g.originalWidth+g.originalHeight)return null;
-  if(!exact(raw.label,['text','start','end','x','y','w','h']))return null;
+  if(!exact(raw.label,raw.kind==='pdf_ocr'?['text','start','end','x','y','w','h','ocr']:['text','start','end','x','y','w','h']))return null;
+  if(raw.kind==='pdf_ocr'&&(!validDrawingOcrProvenance(raw.label.ocr)||raw.label.ocr.confidence<OCR_MIN_REVIEW_CONFIDENCE))return null;
   const geometry={originalWidth:g.originalWidth,originalHeight:g.originalHeight,width:g.width,height:g.height};
   const valid=validateDrawingLabels({status:'ready',labels:[raw.label]},geometry);
   if(valid.status!=='ready'||valid.labels.length!==1)return null;
-  const l=valid.labels[0],label={text:l.text,start:l.start,end:l.end,x:l.x,y:l.y,w:l.w,h:l.h};
-  return {kind:'pdf_text',sha256:raw.sha256,name:raw.name,page:raw.page,total:raw.total,geometry,label};
+  const l=valid.labels[0],label:DrawingLabel={text:l.text,start:l.start,end:l.end,x:l.x,y:l.y,w:l.w,h:l.h,...(l.ocr?{ocr:{engine:l.ocr.engine,line:l.ocr.line,confidence:l.ocr.confidence,rotation:l.ocr.rotation}}:{})};
+  return {kind:raw.kind,sha256:raw.sha256,name:raw.name,page:raw.page,total:raw.total,geometry,label};
  }
  if(raw.kind==='stored_excerpt'){
   if(!exact(raw,['kind','documentId','title','version','quote','offset','pageLabel'])||!projectLinkUuid(raw.documentId)||!text(raw.title,1,300)||!(raw.version===null||integer(raw.version,0,1e9))||!text(raw.quote,5,400)||!integer(raw.offset,0,20000)||raw.offset+raw.quote.length>20000||!(raw.pageLabel===null||integer(raw.pageLabel,1,200)))return null;
@@ -76,7 +78,7 @@ export function reviewProjectLink(proposal:unknown,index:DrawingEstimateIndex,do
 // One logical edge per exact case revision, document set, source position and row ID. No summed quantities.
 export function projectLinkIdentity(link:ReviewedProjectLink):string{
  const s=link.source;
- return JSON.stringify([link.revision,link.documentDigest,link.row.id,s.kind,...(s.kind==='pdf_text'?[s.sha256,s.page,s.label.start,s.label.end]:[s.documentId,s.offset,s.quote.length])]);
+ return JSON.stringify([link.revision,link.documentDigest,link.row.id,s.kind,...(s.kind==='stored_excerpt'?[s.documentId,s.offset,s.quote.length]:s.kind==='pdf_text'?[s.sha256,s.page,s.label.start,s.label.end]:[s.sha256,s.page,s.label.ocr?.engine,s.label.ocr?.rotation,s.label.ocr?.line,s.label.start,s.label.end])]);
 }
 export function sameProjectLink(a:ReviewedProjectLink,b:ReviewedProjectLink){return JSON.stringify(a)===JSON.stringify(b);}
 export type ProjectLinkEvent={id:string;kind:string;detail:unknown;created_at:string};
@@ -107,7 +109,7 @@ export function readProjectLinkEvents(events:readonly ProjectLinkEvent[],index:D
   const last=list[list.length-1];history.set(key,last.generation);
   if(revoked.has(last.id))continue;
   const row=currentRows.get(last.link.row.id);
-  const current=index.valid&&index.revision===last.link.revision&&documentDigest===last.link.documentDigest&&!!row&&sameLinkRow(last.link.row,row)&&(last.link.source.kind==='pdf_text'||!!passages?.some(p=>JSON.stringify(excerptLinkSource(p))===JSON.stringify(last.link.source)));
+  const current=index.valid&&index.revision===last.link.revision&&documentDigest===last.link.documentDigest&&!!row&&sameLinkRow(last.link.row,row)&&(last.link.source.kind!=='stored_excerpt'||!!passages?.some(p=>JSON.stringify(excerptLinkSource(p))===JSON.stringify(last.link.source)));
   links.push({...last,status:current?'current':'stale'});
  }
  links.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||a.id.localeCompare(b.id));
@@ -115,8 +117,28 @@ export function readProjectLinkEvents(events:readonly ProjectLinkEvent[],index:D
 }
 export type ProjectLinkList={links:StoredProjectLink[];revision:number;documentKey:string|null;partial:boolean;invalid:number;writable:boolean};
 export function exactDrawingSource(source:DrawingLinkSource,page:Pick<DrawingPageEvidence,'sha256'|'page'|'total'|'geometry'>,label:DrawingLabel){
- return source.sha256===page.sha256&&source.page===page.page&&source.total===page.total&&(['width','height','originalWidth','originalHeight'] as const).every(k=>source.geometry[k]===page.geometry[k])&&(['text','start','end','x','y','w','h'] as const).every(k=>source.label[k]===label[k]);
+ return source.sha256===page.sha256&&source.page===page.page&&source.total===page.total&&(['width','height','originalWidth','originalHeight'] as const).every(k=>source.geometry[k]===page.geometry[k])&&(['text','start','end','x','y','w','h'] as const).every(k=>source.label[k]===label[k])&&source.kind===(label.ocr?'pdf_ocr':'pdf_text')&&(!source.label.ocr&&!label.ocr||!!source.label.ocr&&!!label.ocr&&(['engine','line','confidence','rotation'] as const).every(k=>source.label.ocr?.[k]===label.ocr?.[k]));
 }
 export function currentProjectLinks(list:ProjectLinkList|null,revision:number,documentKey:string){
  return list&&list.revision===revision&&list.documentKey===documentKey&&!list.partial&&!list.invalid?list.links.filter(l=>l.status==='current'):[];
+}
+
+export function savedOcrLabels(list:ProjectLinkList|null,revision:number,documentKey:string,page:Pick<DrawingPageEvidence,'sha256'|'page'|'total'|'geometry'>|null):DrawingLabel[]{
+ if(!page)return [];const found=new Map<string,DrawingLabel>();
+ for(const l of currentProjectLinks(list,revision,documentKey)){const s=l.link.source;if(s.kind!=='pdf_ocr'||!exactDrawingSource(s,page,s.label))continue;
+  const key=JSON.stringify([s.label.ocr?.engine,s.label.ocr?.rotation,s.label.ocr?.line,s.label.text,s.label.start,s.label.end,s.label.x,s.label.y,s.label.w,s.label.h]);found.set(key,s.label);}
+ return [...found.values()];
+}
+/** Prevent double approval of the same visible area via native extraction and OCR
+ * (or a second OCR orientation). Never silently merge two distinct records. */
+export function overlappingExtraction(a:ReviewedProjectLink,b:ReviewedProjectLink){
+ if(a.revision!==b.revision||a.documentDigest!==b.documentDigest||a.row.id!==b.row.id)return false;
+ const s=a.source,t=b.source;
+ if(s.kind==='stored_excerpt'||t.kind==='stored_excerpt'||s.sha256!==t.sha256||s.page!==t.page||s.total!==t.total||
+  !(['width','height','originalWidth','originalHeight'] as const).every(k=>s.geometry[k]===t.geometry[k]))return false;
+ if(s.kind==='pdf_text'&&t.kind==='pdf_text')return false;
+ // Re-running OCR may split/expand a line: a reviewed contained label still counts as overlapping.
+ const x=Math.max(0,Math.min(s.label.x+s.label.w,t.label.x+t.label.w)-Math.max(s.label.x,t.label.x));
+ const y=Math.max(0,Math.min(s.label.y+s.label.h,t.label.y+t.label.h)-Math.max(s.label.y,t.label.y));
+ return x*y/Math.min(s.label.w*s.label.h,t.label.w*t.label.h)>=.7;
 }

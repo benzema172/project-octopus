@@ -8,7 +8,7 @@ import {marketObservationId} from "@/lib/tenders/market-observation";
 import {drawingEstimateIndex} from "@/lib/tenders/drawing-estimate-links";
 import type {EstimateInput} from "@/lib/tenders/estimates";
 import {collectLocalDocumentPassages} from "@/lib/tenders/local-document-semantic";
-import {PROJECT_LINK_KIND,PROJECT_UNLINK_KIND,PROJECT_LINK_EVENT_LIMIT,PROJECT_LINK_ACTIVE_LIMIT,PROJECT_LINK_BODY_LIMIT,PROJECT_DOCUMENT_LIMIT,projectLinkUuid,projectDocumentKey,reviewProjectLink,projectLinkIdentity,readProjectLinkEvents,sameProjectLink,readReviewedProjectLink,type ProjectLinkEvent} from "@/lib/tenders/reviewed-project-links";
+import {PROJECT_LINK_KIND,PROJECT_UNLINK_KIND,PROJECT_LINK_EVENT_LIMIT,PROJECT_LINK_ACTIVE_LIMIT,PROJECT_LINK_BODY_LIMIT,PROJECT_DOCUMENT_LIMIT,projectLinkUuid,projectDocumentKey,reviewProjectLink,projectLinkIdentity,readProjectLinkEvents,sameProjectLink,readReviewedProjectLink,overlappingExtraction,type ProjectLinkEvent} from "@/lib/tenders/reviewed-project-links";
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const hash=(x:string)=>createHash("sha256").update(x).digest("hex");
 async function authorize(req:Request,w:unknown,t:unknown,level:"read"|"write"){
@@ -65,6 +65,7 @@ export async function POST(req:Request){try{
   if(!link)return reply({error:"Zmieniono dokumenty lub kosztorys albo nie potwierdzono dokładnego źródła. Odśwież i sprawdź."},409);
   const key=projectLinkIdentity(link),active=ctx.history.links.find(x=>projectLinkIdentity(x.link)===key);
   if(active){if(!sameProjectLink(active.link,link))return reply({error:"Ten punkt ma inne zapisane dane. Najpierw go zweryfikuj."},409);return reply({saved:true,duplicate:true,id:active.id});}
+  if(ctx.history.links.some(x=>x.status==="current"&&overlappingExtraction(x.link,link)))return reply({error:"Ten obszar tej pozycji jest już powiązany innym odczytem. Sprawdź zapis lub cofnij go przed ponownym zatwierdzeniem."},409);
   // Preserve at least one history slot to revoke. Refuse once bounded ledger is full.
   if(ctx.history.links.length>=PROJECT_LINK_ACTIVE_LIMIT||ctx.eventCount+ctx.history.links.length+2>PROJECT_LINK_EVENT_LIMIT)return reply({error:"Limit mapy: 400 powiązań i 800 zdarzeń historii."},409);
   const generation=(ctx.history.history.get(key)??0)+1;
