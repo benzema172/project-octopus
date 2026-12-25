@@ -1,7 +1,7 @@
 import type {LocalBipRun,BipIndexResult} from "./local-bip-scan";
 export type DirectoryUnit=[id:string,name:string,officeTerc:string,parentId:string|null,parentName:string|null,bipUrl:string|null];
 export type UnitDirectory={source:string;sourcePage:string;asOf:string;sourceSha256:string;sourceRows:number;areaCount:number;units:DirectoryUnit[]};
-export type CoverageAuthority={id:string;name:string;serviceTerc:string|null;verificationStatus:string;procurementUrl:string|null;planUrl:string|null;platformUrl?:string;note:string|null};
+export type CoverageAuthority={id:string;name:string;serviceTerc:string|null;verificationStatus:string;procurementUrl:string|null;planUrl:string|null;platformUrl?:string;verifiedPlanReference?:string;note:string|null};
 export type CoverageCatalog={asOf:string;sourcePage:string;authorities:CoverageAuthority[];areas:Record<string,{county:string}>;boundaryAreas:Record<string,{county:string}>;exactBoundary:{sourceDocumentation:string;asOf:string;areas:Record<string,{name:string;minDistanceKm:number;boundaryId:string;version:string}>}};
 export const coverageLabels={checked:"Odczytany w ostatnim skanie",limited:"Odczyt częściowy",unavailable:"Niedostępny w ostatnim skanie",configured:"Skonfigurowany, bez odczytu w ostatnim skanie",platform:"Profil na platformie, bez skanu kart",candidate:"Link wymaga weryfikacji",plan:"Tylko indeks planów",missing:"Brak ustalonego indeksu zamówień",unlinked:"Niepowiązany z indeksem po ID"} as const;
 export type CoverageStatus=keyof typeof coverageLabels;
