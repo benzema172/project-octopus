@@ -1,0 +1,46 @@
+"use client";
+import {useMemo,useState} from "react";
+import {buildBipGapMatrix,communeKind,coverageLabels,type AuthorityCoverage,type CoverageCatalog,type CoverageStatus,type UnitDirectory,type UnitCoverage} from "@/lib/tenders/bip-unit-coverage";
+import type {LocalBipRun} from "@/lib/tenders/local-bip-scan";
+import s from "./TenderRotationSettings.module.css";
+import styles from "./TenderBipUnitGaps.module.css";
+const tone=(status:CoverageStatus)=>status==="checked"?"ok":status==="unavailable"?"error":["limited","configured","candidate","missing","unlinked"].includes(status)?"warning":undefined;
+const fold=(v:string)=>v.toLocaleLowerCase("pl").replace(/ł/g,"l").normalize("NFD").replace(/\p{M}/gu,"").trim();
+const link=(v:string|null|undefined)=>{if(!v)return null;try{const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port?u.href:null;}catch{return null;}};
+const Link=({url,label}:{url:string|null|undefined;label:string})=>{const safe=link(url);return safe?<a href={safe} target="_blank" rel="noreferrer">{label} ↗</a>:null;};
+function Flag({status}:{status:CoverageStatus}){return <span className={s.badge} data-tone={tone(status)}>{coverageLabels[status]}</span>;}
+function Authority({row}:{row:AuthorityCoverage}){const a=row.authority;return <article className={styles.row}><div><b>{a.name}</b><small>Obszar obsługi TERC: {a.serviceTerc??"nieustalony"} · identyfikator katalogu {a.id}</small><Flag status={row.status}/>{row.run?.hasPlatformLink&&<small>Indeks zawiera link do platformy, nie odczytano jej kart.</small>}{a.note&&<small>{a.note}</small>}</div><div className={styles.links}><Link url={a.procurementUrl} label="Indeks"/><Link url={a.planUrl} label="Plany"/><Link url={a.platformUrl} label="Profil platformy"/></div></article>;}
+function Unit({row}:{row:UnitCoverage}){const [id,name,terc,parentId,parentName,bip]=row.unit;return <article className={styles.row}><div><b>{name}</b><small>ID rejestru {id} · TERC siedziby {terc}</small><Flag status={row.status}/>{parentName?<small>Podmiot nadrzędny wg powiązania w rejestrze: {parentName} ({parentId})</small>:<small>Powiązanie nadrzędne: nieustalone w tym wykazie.</small>}{row.authority?.authority.serviceTerc&&row.authority.authority.serviceTerc!==terc&&<small>Odrębny obszar obsługi katalogu: {row.authority.authority.serviceTerc}</small>}</div><div className={styles.links}><Link url={bip} label="Adres BIP z rejestru"/>{!bip&&<small>Brak zachowanego bezpiecznego HTTPS</small>}<Link url={row.authority?.authority.procurementUrl} label="Znany indeks"/></div></article>;}
+export default function TenderBipUnitGaps({catalog,directory,latest,radius}:{catalog:CoverageCatalog;directory:UnitDirectory|null;latest:LocalBipRun|null;radius:number}){
+ const [open,setOpen]=useState(false),[countyCode,setCountyCode]=useState("3028"),[communeCode,setCommuneCode]=useState("3028011"),[query,setQuery]=useState(""),[status,setStatus]=useState<"all"|CoverageStatus>("all"),[limit,setLimit]=useState(40);
+ const matrix=useMemo(()=>open&&directory?buildBipGapMatrix(catalog,directory,latest):null,[open,catalog,directory,latest]);
+ const county=matrix?.counties.find(c=>c.code===countyCode)??matrix?.counties[0],commune=county?.communes.find(c=>c.terc===communeCode)??county?.communes[0];
+ const q=fold(query),isGlobal=Boolean(q),matches=(v:string)=>!q||fold(v).includes(q);
+ const hasStatus=(r:CoverageStatus)=>status==="all"||status===r;
+ const allAuthorities=matrix?.counties.flatMap(c=>[...c.authorities,...c.communes.flatMap(v=>v.authorities)])??[];
+ const authorities=(isGlobal?allAuthorities:[...(county?.authorities??[]),...(commune?.authorities??[])]).filter(r=>hasStatus(r.status)&&matches(r.authority.name+" "+(r.authority.serviceTerc??"")));
+ const units=(isGlobal?matrix?.units??[]:commune?.units??[]).filter(r=>hasStatus(r.status)&&matches(r.unit[1]+" "+r.unit[2]+" "+(r.unit[4]??"")));
+ return <details className={styles.panel} onToggle={e=>setOpen(e.currentTarget.open)}><summary className={s.summary}><span><b>Mapa braków jednostek</b><small>Osobno siedziby z rejestru, urzędy obsługujące gminy i rzeczywiste odczyty</small></span><strong>60 km</strong></summary>
+ {!directory&&<p className={s.warning}>Wykaz jednostek niedostępny. Brak danych nie oznacza braku zamówień.</p>}
+ {matrix&&directory&&<><p className={s.muted}>Oficjalny wykaz aktywnych podmiotów BIP z {directory.asOf}: {directory.sourceRows.toLocaleString("pl-PL")} rekordów krajowych; tu tylko adresy w gminach, których granice PRG przecinają 60 km ({catalog.exactBoundary.asOf}). Adres rejestru nie jest indeksem zamówień ani potwierdzonym miejscem robót. Sam podmiot nadrzędny nie zapewnia skanowania jednostek podległych.</p>
+ <div className={styles.metricGrid}>
+  <div><small>Gminy / powiaty</small><strong>{matrix.totals.communes} / {matrix.totals.counties}</strong></div>
+  <div><small>Jednostki z wykazu BIP</small><strong>{matrix.totals.directoryUnits}</strong><small>{matrix.totals.registryParentLinked} z odnalezionym powiązaniem nadrzędnym</small></div>
+  <div><small>Gminy bez rekordu adresowego</small><strong>{matrix.totals.communesWithoutDirectory}</strong></div>
+  <div><small>Powiązane z katalogiem po ID</small><strong>{matrix.totals.exactIdLinked}</strong></div>
+  <div><small>Indeksy dzienne w katalogu</small><strong>{matrix.totals.knownDaily}</strong><small>odczytane {matrix.totals.checked} · błędy {matrix.totals.unavailable}</small></div>
+  <div><small>Jednostki bez potwierdzonego indeksu dziennego po ID</small><strong>{matrix.totals.withoutKnownDaily}</strong></div>
+ </div>
+ <p className={s.notice}>To wykaz terytorialny maksymalnego obszaru, nie lista wszystkich faktycznych zamawiających. Aktualny promień skanera: {Math.min(radius,60)} km. Katalog urzędów zawiera również ręcznie zweryfikowane źródła z innymi identyfikatorami, dlatego jednostka niepowiązana po ID nie musi oznaczać luki faktycznej. {latest?("Stan odczytu: "+new Date(latest.checkedAt).toLocaleString("pl-PL",{timeZone:"Europe/Warsaw"})+"."):"Nie zapisano jeszcze odczytu."} Brak odczytu może wynikać z rotacji indeksów.</p>
+ <div className={styles.links}><Link url={directory.sourcePage} label="Oficjalny wykaz jednostek"/><Link url={catalog.exactBoundary.sourceDocumentation} label="Granice PRG"/></div>
+ <div className={styles.counties} aria-label="Powiaty w promieniu">{matrix.counties.map(c=><button type="button" className={styles.county} key={c.code} aria-pressed={c.code===county?.code} onClick={()=>{setCountyCode(c.code);setCommuneCode(c.communes[0].terc);setQuery("");setLimit(40);}}><b>{c.name}</b><small>{c.communes.length} gmin · {c.directoryCount} jednostek</small><small>{c.checked} odczyt. / {c.knownDaily} indeksów · {c.unavailable} bł.</small><span className={s.badge} data-tone={c.unavailable?"error":!c.knownDaily||c.checked<c.knownDaily?"warning":"ok"}>{c.unavailable?"Błędy odczytu":!c.knownDaily?"Brak indeksu dziennego":c.checked<c.knownDaily?"Nie wszystkie odczytane":"Odczytano skonfigurowane"}</span></button>)}</div>
+ <div className={s.actions}><label className={s.field}>Szukaj w całym obszarze<input type="search" value={query} onChange={e=>{setQuery(e.target.value);setLimit(40);}} placeholder="Nazwa, TERC, podmiot nadrzędny"/></label><label className={s.field}>Stan indeksu<select value={status} onChange={e=>{setStatus(e.target.value as "all"|CoverageStatus);setLimit(40);}}><option value="all">Wszystkie stany</option>{Object.entries(coverageLabels).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label></div>
+ {!isGlobal&&county&&<><h4>{county.name}: gminy</h4><div className={styles.communes}>{county.communes.map(c=><button type="button" key={c.terc} aria-pressed={c.terc===commune?.terc} onClick={()=>{setCommuneCode(c.terc);setLimit(40);}}><b>{c.name} ({communeKind(c.terc)})</b><small>{c.terc} · granica {c.distance.toFixed(1)} km · {c.units.length} jednostek</small>{!c.units.length&&<small className={styles.gap}>Brak adresów w wykazie</small>}</button>)}</div></>}
+ <h4>{isGlobal?"Wyniki w całym obszarze":commune?commune.name+" ("+communeKind(commune.terc)+")":""}</h4>
+ <h5>Urzędy obsługujące obszar ({authorities.length})</h5><p className={s.muted}>Katalog obszaru obsługi. Urząd powiatowy pokazany osobno, nie jako dodatkowy urząd każdej gminy.</p><div className={styles.rows}>{authorities.slice(0,limit).map(r=><Authority key={r.authority.id} row={r}/>)}</div>{!authorities.length&&<small>Brak pozycji dla tego filtra.</small>}
+ <h5>Jednostki zarejestrowane pod TERC siedziby ({units.length})</h5><div className={styles.rows}>{units.slice(0,limit).map(r=><Unit key={r.unit[0]} row={r}/>)}</div>{!units.length&&<small>Brak pozycji w aktualnym wykazie dla tego filtra.</small>}
+ {(units.length>limit||authorities.length>limit)&&<button type="button" className={s.button} onClick={()=>setLimit(n=>n+40)}>Pokaż więcej (+40)</button>}
+ <details className={styles.unmapped}><summary>Urząd bez potwierdzonego obszaru obsługi w katalogu ({matrix.unmapped.length})</summary><p className={s.muted}>Nie przypisujemy automatycznie po podobnej nazwie lub adresie siedziby.</p><div className={styles.rows}>{matrix.unmapped.map(r=><Authority key={r.authority.id} row={r}/>)}</div></details>
+ </>}
+ </details>;
+}
