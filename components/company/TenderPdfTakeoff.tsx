@@ -7,6 +7,8 @@ import type {ProjectLinkController} from './useReviewedProjectLinks';
 import {DrawingHotspot,DrawingMatchRows,DrawingMeasurementLinks,drawingComparison} from './TenderDrawingLinks';
 import {drawingLabelCitation,drawingLabelKey,OCR_MIN_REVIEW_CONFIDENCE,validOcrRotation,type OcrRotation} from '@/lib/tenders/drawing-ocr-layout';
 import {readLocalDrawingOcr} from '@/lib/tenders/local-drawing-ocr';
+import TenderDrawingBatchIndex from './TenderDrawingBatchIndex';
+import type {DrawingBatch} from '@/lib/tenders/drawing-batch-index';
 import {readLocalPdfPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
 import {calibrate,makeTakeoffRow,manualCorrection,measure,normalizedClick,validatePoint,quantityNumber,MAX_POINTS,MAX_ROWS,type Calibration,type MeasureKind,type Point,type TakeoffRow} from '@/lib/tenders/pdf-takeoff';
 import styles from './TenderLoop.module.css';
@@ -24,10 +26,11 @@ function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;
   {id!==undefined&&p[0]&&<text x={p[0].x+marker*1.6} y={Math.max(marker*4,p[0].y-marker*1.5)} fontSize={marker*3.3} fill={color(kind)} stroke="#fff" strokeWidth={marker*.26} paintOrder="stroke">{id}</text>}
  </g>;
 }
-type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
-function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence}:Props){
+type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;cachedLibrary?:DrawingBatch[];onLibraryChange?:(library:DrawingBatch[])=>void;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
+function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence,cachedLibrary,onLibraryChange}:Props){
  const [file,setFile]=useState<File|null>(null),[page,setPage]=useState(String(requested?.page??1)),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
  const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<string|null>(null),[pinnedLabel,setPinnedLabel]=useState<string|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
+ const [batchBusy,setBatchBusy]=useState(false);
  const [labelMode,setLabelMode]=useState<'native'|'ocr'>(requested?.kind==='pdf_ocr'?'ocr':'native'),[rotation,setRotation]=useState<OcrRotation>(requested?.label.ocr?.rotation??0),[ocrResults,setOcrResults]=useState<Partial<Record<OcrRotation,DrawingLabels>>>({}),[ocrBusy,setOcrBusy]=useState(false),[ocrNotice,setOcrNotice]=useState('');
  const lookup=useMemo(()=>buildDrawingMatcher(index??{revision:0,valid:false,rows:[]}),[index]);
  const savedMap=projectMap?.list??null;
@@ -57,17 +60,21 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;active.current?.abort();active.current=null;if(url.current)URL.revokeObjectURL(url.current);};},[]);
  function reset(){if(url.current)URL.revokeObjectURL(url.current);url.current='';setDoc(null);setDraft([]);setC(null);setRows([]);setMode('calibration');setLabel('');setCorrection('');setReason('');setKnown('');setReference('');setEditId(null);setChoices({});setDrawingText('');setDrawingSelection(null);setPinnedLabel(null);setInspect(false);setXText('');setYText('');nextId.current=1;setNotice('');setOcrResults({});setOcrNotice('');setOcrBusy(false);setLabelMode(requested?.kind==='pdf_ocr'?'ocr':'native');setRotation(requested?.label.ocr?.rotation??0);}
  function guardReset(){return !rows.length&&!draft.length&&!c||window.confirm('Zmiana pliku lub strony usunie niezapisane lokalne pomiary. Najpierw możesz pobrać dowód JSON i obraz. Kontynuować?');}
- async function open(){
-  if(!file||active.current||!guardReset())return;
+ async function open(pageOverride?:number,expectedSha?:string,targetLabel?:string){
+  if(!file||active.current||batchBusy||!guardReset())return;
+  const pageToOpen=pageOverride===undefined?page:String(pageOverride);if(pageOverride!==undefined)setPage(pageToOpen);
   reset();setBusy(true);setLoading(true);setNotice('Odczytuję lokalnie stronę PDF…');
   const controller=new AbortController();active.current=controller;
-  try{const p=await readLocalPdfPage(file,page,controller.signal,true);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setLabelMode(requested?.kind==='pdf_ocr'&&p.sha256===requested.sha256&&p.page===requested.page?'ocr':'native');setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
+  try{const p=await readLocalPdfPage(file,pageToOpen,controller.signal,true);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setLabelMode(requested?.kind==='pdf_ocr'&&p.sha256===requested.sha256&&p.page===requested.page?'ocr':'native');
+   if(expectedSha&&p.sha256!==expectedSha){setNotice('Otwarty PDF różni się od indeksowanego oryginału. Nie przenosimy oznaczenia.');}
+   else if(targetLabel){const match=p.drawingLabels?.labels.find(l=>drawingLabelKey(l)===targetLabel);if(match){setLabelMode('native');setInspect(true);setDrawingText(match.text);setDrawingSelection(targetLabel);setPinnedLabel(targetLabel);setNotice('Otworzono dokładne oznaczenie z indeksu. Sprawdź jego źródło przed zatwierdzeniem.');}else setNotice('Nie odtworzono dokładnego oznaczenia z indeksu. Sprawdź stronę ręcznie.');}
+   else setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
   catch(e){if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:'Błąd PDF.');}
   finally{if(active.current===controller){active.current=null;setBusy(false);setLoading(false);}}
  }
  function chooseLabelMode(mode:'native'|'ocr'){setLabelMode(mode);setPinnedLabel(null);setDrawingSelection(null);setDrawingText('');}
  async function runOcr(){
-  if(!doc||active.current||busy)return;
+  if(!doc||active.current||busy||batchBusy)return;
   if(ocrResult?.status==='ready'){chooseLabelMode('ocr');setInspect(true);setOcrNotice('Korzystam z wcześniejszego odczytu tej strony i orientacji.');return;}
   chooseLabelMode('ocr');setBusy(true);setOcrBusy(true);setOcrNotice('Rozpoznaję tekst i jego położenie lokalnie (polski + angielski)…');
   const controller=new AbortController();active.current=controller;
@@ -131,9 +138,10 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
  return <div className={s.root}>
  <p className={styles.notice}>Ręczne pomiary na wybranym rysunku PDF. Skala wyłącznie ze wskazanego znanego wymiaru, nie z rozmiaru kartki ani powiększenia. Kalibracja obowiązuje dla jednego widoku o jednakowej skali; zweryfikuj zniekształcenia skanu i rzeczywisty zakres. Wyniki są pomocnicze. Nic nie trafia automatycznie do kosztorysu ani na serwer.</p>
  {requested&&<p className={styles.notice}>Oczekiwany oryginał: {requested.name} · strona {requested.page}/{requested.total} · SHA-256 {requested.sha256}. Wybierz ten sam PDF. {doc&&(doc.sha256!==requested.sha256||doc.page!==requested.page)?'Wybrany dokument lub strona różni się od zapisanego powiązania. Nie pokazujemy starego dowodu jako aktualnego.':''}</p>}
- <div className={s.grid}><label className={styles.field}>PDF (maks. 10 MiB)<input type="file" accept=".pdf,application/pdf" disabled={busy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={styles.field}>Strona (1–200)<input type="number" min={1} max={200} step={1} value={page} disabled={busy} onChange={e=>setPage(e.target.value)}/></label></div>
- <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>void open()} disabled={!file||busy}>Otwórz rysunek do pomiarów</button>{loading&&busy&&<button type="button" onClick={()=>{active.current?.abort();setNotice('Anulowano.');}}>Anuluj</button>}</div>
+ <div className={s.grid}><label className={styles.field}>PDF (maks. 10 MiB)<input type="file" accept=".pdf,application/pdf" disabled={busy||batchBusy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={styles.field}>Strona (1–200)<input type="number" min={1} max={200} step={1} value={page} disabled={busy||batchBusy} onChange={e=>setPage(e.target.value)}/></label></div>
+ <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>void open()} disabled={!file||busy||batchBusy}>Otwórz rysunek do pomiarów</button>{loading&&busy&&<button type="button" onClick={()=>{active.current?.abort();setNotice('Anulowano.');}}>Anuluj</button>}</div>
  {notice&&<p role="status">{notice}</p>}
+ <TenderDrawingBatchIndex doc={doc} file={file} index={index} documentKey={documentKey} map={projectMap} disabled={busy} onBusyChange={setBatchBusy} onOpenPage={(n,sha,key)=>void open(n,sha,key)} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>
  {doc&&<>
   <p className={s.wrap}><strong>{doc.name} · strona {doc.page}/{doc.total}</strong><br/><small>SHA-256: {doc.sha256} · raster {doc.geometry.width} × {doc.geometry.height} px</small></p>
   <div className={s.modes}>{([['calibration','Kalibracja'],['length','Długość'],['area','Powierzchnia'],['count','Licznik symboli']] as const).map(([k,name])=><button type="button" key={k} className={styles.button} aria-pressed={mode===k} style={{borderColor:color(k),background:mode===k?color(k):undefined,color:mode===k?'white':undefined}} disabled={busy} onClick={()=>choose(k)}>{name}</button>)}</div>
@@ -146,8 +154,8 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
    {labels.length>100&&<small>Na rysunku pokazano pierwszych 100 dopasowanych oznaczeń. Dalsze można sprawdzić opisem.</small>}
    <div className={s.card}><h3>OCR skanów i oznaczeń</h3><small>Tekst i położenie linii rozpoznawane przez Tesseract lokalnie z widocznego rastra. Obrót dotyczy tylko odczytu, współrzędne wracają do oryginalnego rysunku. Wynik może mylić oznaczenia; poniżej 60% nie zatwierdzamy powiązania OCR. Nie jest to analiza grafiki ani całego projektu.</small>
     <div className={styles.actions}><button type="button" className={styles.button} aria-pressed={labelMode==='native'} disabled={busy} onClick={()=>chooseLabelMode('native')}>Warstwa tekstowa PDF</button><button type="button" className={styles.button} aria-pressed={labelMode==='ocr'} disabled={busy} onClick={()=>{chooseLabelMode('ocr');setInspect(true);}}>Oznaczenia OCR ({availableOcr.length})</button></div>
-    <label className={styles.field}>Obrót do odczytu OCR<select value={rotation} disabled={busy} onChange={e=>{const n=Number(e.target.value);if(validOcrRotation(n)){setRotation(n);chooseLabelMode('ocr');setOcrNotice('');}}}>{[0,90,180,270].map(n=><option key={n} value={n}>{n}° zgodnie z ruchem wskazówek</option>)}</select></label>
-    <div className={styles.actions}><button type="button" className={styles.primary} disabled={busy} onClick={()=>void runOcr()}>{ocrResult?.status==='ready'?'Pokaż wcześniejszy odczyt OCR':'Odczytaj lokalnie OCR'}</button>{ocrBusy&&<button type="button" className={styles.button} onClick={()=>{active.current?.abort();setOcrNotice('Anulowano odczyt OCR.');}}>Anuluj OCR</button>}</div>
+    <label className={styles.field}>Obrót do odczytu OCR<select value={rotation} disabled={busy||batchBusy} onChange={e=>{const n=Number(e.target.value);if(validOcrRotation(n)){setRotation(n);chooseLabelMode('ocr');setOcrNotice('');}}}>{[0,90,180,270].map(n=><option key={n} value={n}>{n}° zgodnie z ruchem wskazówek</option>)}</select></label>
+    <div className={styles.actions}><button type="button" className={styles.primary} disabled={busy||batchBusy} onClick={()=>void runOcr()}>{ocrResult?.status==='ready'?'Pokaż wcześniejszy odczyt OCR':'Odczytaj lokalnie OCR'}</button>{ocrBusy&&<button type="button" className={styles.button} onClick={()=>{active.current?.abort();setOcrNotice('Anulowano odczyt OCR.');}}>Anuluj OCR</button>}</div>
     {ocrNotice&&<p role="status">{ocrNotice}</p>}
     {ocrResult?.status==='partial'&&<small>Wynik częściowy: nie pokazujemy wszystkich linii. Sprawdź źródło.</small>}
     {savedOcr.length>0&&<p>{savedOcr.length} zapisanych oznaczeń OCR tego oryginału przywrócono według SHA i geometrii bez ponownego rozpoznawania.</p>}

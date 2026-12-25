@@ -1,7 +1,8 @@
 // A disposable dedicated worker; no PDF URLs, document viewer, script engine, form initialization or network uploads.
 import { PDFiumLibrary } from './pdfium-browser.mjs';
 import { extractPdfLabels } from './pdf-labels.mjs';
-const MAX_INPUT=10*1024*1024,MAX_PAGES=200,MAX_PIXELS=4_000_000,MAX_IMAGE=2*1024*1024;
+import { pdfRasterGeometry } from './pdf-geometry.mjs';
+const MAX_INPUT=10*1024*1024,MAX_PAGES=200,MAX_IMAGE=2*1024*1024;
 let started=false;
 self.onmessage=async({data})=>{
  if(started)return;
@@ -27,11 +28,7 @@ self.onmessage=async({data})=>{
   }
   if(pageNumber>pageCount)throw Error('page');
   page=doc.getPage(pageNumber-1);
-  const {originalWidth:w,originalHeight:h}=page.getOriginalSize();
-  if(!Number.isFinite(w)||!Number.isFinite(h)||w<1||h<1||w>20000||h>20000)throw Error('geometry');
-  const scale=Math.min(3,4096/w,4096/h,Math.sqrt(MAX_PIXELS/(w*h)));
-  const width=Math.floor(w*scale),height=Math.floor(h*scale);
-  if(width<1||height<1||width*height>MAX_PIXELS||width>4096||height>4096)throw Error('geometry');
+  const {originalWidth:w,originalHeight:h,width,height}=pdfRasterGeometry(page);
   const raw=await page.render({width,height,scale:1,renderFormFields:false,transparent:false,colorSpace:'RGBA'});
   if(raw.width!==width||raw.height!==height||raw.data.byteLength!==width*height*4)throw Error('geometry');
   canvas=new OffscreenCanvas(width,height);
