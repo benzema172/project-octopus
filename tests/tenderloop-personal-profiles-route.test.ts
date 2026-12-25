@@ -35,3 +35,10 @@ test("rejects foreign origin, user-id injection, invalid profiles and conflicts;
  expect(m.rpc).toHaveBeenCalledWith("save_tender_personal_profiles",{p_workspace:ws,p_user:user,p_expected_revision:0,p_profiles:[profile]});
  m.rpc.mockResolvedValueOnce({data:null,error:null});expect((await POST(req({workspaceId:ws,revision:0,profiles:[profile]}))).status).toBe(409);
 });
+test("advanced CPV rules use shared full index pages and never map rows without codes",async()=>{
+ const advanced={...profile,rules:{scopeMode:"and",keywordMode:"or",cpvMode:"or",groups:[{label:"Sieci",codes:["4523"]}],excludeCpv:[],excludeKeywords:[]}};
+ stored={revision:1,profiles:[advanced]};
+ const r=(i:number)=>({id:`10000000-0000-4000-8000-${String(i).padStart(12,"0")}`,title:"Budowa sieci kanalizacji w Łeknie",work_location:"Łekno",status:"new",offer_deadline:"2099-01-01T10:00:00Z",location_bucket:"inside",source:"bzp",source_revision_published_at:null,original_cpv_codes:["45231300"],created_at:"2026-12-24T00:00:00Z"});
+ m.rpc.mockResolvedValueOnce({data:{total:101,tenders:Array.from({length:101},(_,i)=>r(i+1))},error:null}).mockResolvedValueOnce({data:{total:101,tenders:[r(101)]},error:null});
+ const result=await GET(new Request(url+"?workspaceId="+ws));expect(result.status).toBe(200);expect(await result.json()).toMatchObject({preview:{checked:101,total:101,truncated:false,matches:[{matchedCount:101,unknownCount:0}]}});expect(m.rpc).toHaveBeenCalledTimes(2);expect(m.rpc).toHaveBeenNthCalledWith(1,"read_tender_index",expect.objectContaining({p_map:false,p_limit:100,p_workspace:ws}));expect(m.rpc).toHaveBeenNthCalledWith(2,"read_tender_index",expect.objectContaining({p_after_id:r(100).id}));
+});

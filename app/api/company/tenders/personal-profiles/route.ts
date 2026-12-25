@@ -4,7 +4,7 @@ import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {hasDomainAccess} from "@/lib/authorization";
 import {createServiceSupabaseClient} from "@/lib/supabase/service";
 import {parsePersonalProfiles,parsePersonalProfileState,personalProfileMatches,PROFILE_PREVIEW_LIMIT} from "@/lib/tenders/personal-profiles";
-import {parseIndexQuery,indexRpcArgs} from "@/lib/tenders/tender-index";
+import {parseIndexQuery,indexRpcArgs,indexCursor} from "@/lib/tenders/tender-index";
 import {capWagrowiecScope} from "@/lib/tenders/wagrowiec-source-scope";
 import {defaults} from "@/lib/tenders/policy";
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -26,11 +26,20 @@ export async function GET(req:Request){try{
  const settings=await db.from("tender_settings").select("center_lat,center_lon,radius_km").eq("workspace_id",workspaceId).maybeSingle();
  if(settings.error)throw Error();
  const geometry=capWagrowiecScope({...defaults,...settings.data});
- const now=new Date(),q=parseIndexQuery(new URLSearchParams({format:"map",phase:"active",deadline:"open",location:"local",limit:String(PROFILE_PREVIEW_LIMIT),radius:String(geometry.radius_km)}),workspaceId,geometry,now);
- const result=await db.rpc("read_tender_index",indexRpcArgs(q));if(result.error||!result.data||!Number.isSafeInteger(result.data.total)||result.data.total<0)throw Error();
- const matches=personalProfileMatches(state.profiles,result.data.tenders,now);
- if(matches.checked>result.data.total)throw Error();
- return reply({state,preview:{...matches,total:result.data.total,radius:q.radius,asOf:q.asOf,truncated:matches.checked<result.data.total}});
+ const now=new Date(),advanced=state.profiles.some(p=>p.rules&&(p.rules.groups.length>0||p.rules.excludeCpv.length>0));
+ // Read one bounded shared set, never one query per profile. Index rows carry original CPV; map rows do not.
+ const indexParams=new URLSearchParams({format:advanced?"index":"map",phase:"active",deadline:"open",location:"local",limit:String(advanced?100:PROFILE_PREVIEW_LIMIT),radius:String(geometry.radius_km)});
+ let q=parseIndexQuery(indexParams,workspaceId,geometry,now),total:number|null=null;const rows:unknown[]=[];
+ for(let page=0;page<(advanced?3:1);page++){
+  const result=await db.rpc("read_tender_index",indexRpcArgs(q));if(result.error||!result.data||!Number.isSafeInteger(result.data.total)||result.data.total<0||!Array.isArray(result.data.tenders))throw Error();
+  if(total!==null&&result.data.total!==total)throw Error();total=result.data.total;
+  const more=result.data.tenders.length>q.limit,items=result.data.tenders.slice(0,q.limit);rows.push(...items.slice(0,PROFILE_PREVIEW_LIMIT-rows.length));
+  if(!advanced||!more||rows.length===PROFILE_PREVIEW_LIMIT)break;
+  const last=items.at(-1);if(!last||typeof last.id!=="string"||typeof last.created_at!=="string")throw Error();indexParams.set("cursor",indexCursor(q,last));q=parseIndexQuery(indexParams,workspaceId,geometry,now);
+ }
+ const matches=personalProfileMatches(state.profiles,rows,now);
+ if(total===null||matches.checked>total)throw Error();
+ return reply({state,preview:{...matches,total,radius:q.radius,asOf:q.asOf,truncated:matches.checked<total}});
  }catch{return reply({error:"Nie udało się odczytać profili lub podglądu."},500);}}
 export async function POST(req:Request){try{
  if(req.headers.get("sec-fetch-site")==="cross-site"||req.headers.get("origin")&&req.headers.get("origin")!==new URL(req.url).origin)return reply({error:"Żądanie spoza aplikacji."},403);
