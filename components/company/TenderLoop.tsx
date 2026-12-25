@@ -53,6 +53,7 @@ import TenderFileIntake from "./TenderFileIntake";
 import TenderPackageIntake from "./TenderPackageIntake";
 import TenderScanOcr from "./TenderScanOcr";
 import TenderLocalOcr from "./TenderLocalOcr";
+import TenderOcrQueue from "./TenderOcrQueue";
 import TenderDocumentChat from "./TenderDocumentChat";
 import TenderLocalDocumentSearch from "./TenderLocalDocumentSearch";
 import TenderCompare from "./TenderCompare";
@@ -259,7 +260,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
   </form>;
 }
 
-function DocumentRevisions({ workspaceId, detail, canWrite, busy, mutate }: { workspaceId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
+function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
@@ -267,6 +268,7 @@ function DocumentRevisions({ workspaceId, detail, canWrite, busy, mutate }: { wo
     {canWrite&&<TenderFileIntake key={"file:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
     {canWrite&&<TenderPackageIntake key={"package:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
     {canWrite&&<TenderLocalOcr key={"localocr:"+detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR lokalny.")}/>}
+    {canWrite&&["detailed","priced"].includes(detail.tender.status)&&<TenderOcrQueue key={`ocr-queue:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowaną stronę OCR.")}/>}
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
     <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
     <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
@@ -598,7 +600,7 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
     <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
-    <DocumentRevisions workspaceId={workspaceId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
+    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
     </>}
     {view==="questions"&&<Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} tenderId={tender.id}
