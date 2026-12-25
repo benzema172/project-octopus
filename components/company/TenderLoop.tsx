@@ -68,6 +68,7 @@ import TenderPfuPreflight from "./TenderPfuPreflight";
 import {originalScope} from "@/lib/tenders/local-originals";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderResultWatch from "./TenderResultWatch";
+import TenderPlatformMessages from "./TenderPlatformMessages";
 import TenderPreparationTasks from "./TenderPreparationTasks";
 import TenderChangeFeed from "./TenderChangeFeed";
 import intelligenceStyles from "./TenderIntelligence.module.css";
@@ -564,6 +565,7 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
     </>}
     {view==="documents"&&<>
+    <TenderPlatformMessages key={workspaceId+":"+userId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} tender={tender} canWrite={canWrite}/>
     <section className={styles.panel}>
       <h3>Zmiany opublikowane w źródłach</h3>
       {(detail.events ?? []).some((event) => event.kind === "source_change") ? <ul>
