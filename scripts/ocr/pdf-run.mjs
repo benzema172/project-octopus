@@ -7,7 +7,7 @@ self.onmessage=async({data})=>{
  started=true;
  let library,doc,page,canvas,ocrWorker;
  try{
-  const {bytes,pageNumber}=data??{};
+  const {bytes,pageNumber,previewOnly}=data??{};
   if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<8||bytes.byteLength>MAX_INPUT||!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>MAX_PAGES)throw Error('input');
   const prefix=new Uint8Array(bytes,0,5);
   if(prefix.some((x,i)=>x!==[37,80,68,70,45][i]))throw Error('input');
@@ -35,6 +35,7 @@ self.onmessage=async({data})=>{
   const image=await encoded.arrayBuffer();
   // Destroy PDF state before loading OCR to reduce overlapping working sets.
   page.close();page=null;doc.destroy();doc=null;library.destroy();library=null;canvas.width=1;canvas.height=1;
+  if(previewOnly===true){self.postMessage({image,pageCount},[image]);return;}
   ocrWorker=new Worker(new URL('./run.js',import.meta.url));
   const result=await new Promise((resolve,reject)=>{
    ocrWorker.onerror=()=>reject(Error('ocr'));
