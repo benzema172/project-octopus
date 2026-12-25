@@ -1,4 +1,5 @@
 import "server-only";
+import type {NexusSnapshot} from "./source-history";
 import {captureUnmatchedUpdate,unmatchedReason,unmatchedLedger,UNMATCHED_UPDATE_LIMIT,type UnmatchedObservation} from "./unmatched-updates";
 import {normalizeOriginalCpv} from "./saved-filters";
 import { captureDailyOpenNexus } from "./open-nexus-daily";
@@ -42,7 +43,7 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>;localScope?:LocalSourceScope;loadLocalBips?:()=>Promise<LocalBipRun>}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>;localScope?:LocalSourceScope;loadLocalBips?:()=>Promise<LocalBipRun>;loadNexusHistory?:()=>Promise<NexusSnapshot|null>}) {
   const {workspaceId, mode} = input;
   const settings=capWagrowiecScope(input.settings);
   const localScope=input.localScope??(mode==="daily"||mode==="manual"?wagrowiecSourceScope([settings]):null);
@@ -379,10 +380,11 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   }catch{status="error";}
  const openNexusDaily=dailyCsv?await dailyCsv:undefined;
   if(status==="ok"&&openNexusDaily&&(openNexusDaily.state!=="finished"&&openNexusDaily.state!=="duplicate"||!("status" in openNexusDaily)||openNexusDaily.status!=="ok"))status="partial";
+  const sourceHistoryNexus=mode==="daily"&&input.loadNexusHistory?await input.loadNexusHistory().catch(()=>null):null;
   const planDiscovery=await planDiscoveryPromise;
   const planForecast=await planForecastPromise;
   const localBipIndexes=await localBipPromise;
-  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={...(sourceHistoryNexus&&{sourceHistoryNexus}),scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
