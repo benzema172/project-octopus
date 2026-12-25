@@ -53,6 +53,7 @@ import TenderFitScore from "./TenderFitScore";
 import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
 import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
+import TenderCompanyEvidence from "./TenderCompanyEvidence";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderResultWatch from "./TenderResultWatch";
@@ -968,6 +969,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<TenderBzpRecovery key={workspaceId+"-bzp-recovery"} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           {canWrite&&profile.enabled&&profile.sources.includes("ted")&&<TenderTedRecovery key={workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          {canSettings&&<TenderCompanyEvidence key={"company-evidence-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
