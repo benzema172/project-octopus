@@ -1,3 +1,4 @@
+import {PROJECT_LINK_KIND,PROJECT_UNLINK_KIND} from "../../../../lib/tenders/reviewed-project-links";
 import {reviewPlatformNotice,platformCaseFields,platformIdentityPatterns,canonicalPlatformCard} from "../../../../lib/tenders/platform-manual";
 import {reviewBkNotice,bkCaseFields} from "../../../../lib/tenders/bk-manual";
 import {parseQualificationMatrix} from "@/lib/tenders/qualification-matrix";
@@ -198,7 +199,7 @@ export async function GET(request:Request){
       const [docs,questions,events,estimateRef,pendingClarifications,siteSettings]=await Promise.all([
         db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75),
         db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).limit(150),
-        db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(50),
+        db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).not("kind","in",`(${PROJECT_LINK_KIND},${PROJECT_UNLINK_KIND})`).order("created_at",{ascending:false}).limit(50),
         db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle(),
         pendingClarificationsForCase(db,workspaceId,tenderId),
         parseWorksiteSet(tender.worksite_set)?db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle():Promise.resolve({data:null,error:null}),
