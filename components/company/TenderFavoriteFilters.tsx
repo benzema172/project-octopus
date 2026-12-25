@@ -12,7 +12,7 @@ export default function TenderFavoriteFilters({workspaceId,current,onApply}:{wor
   try{const r=await fetch("/api/company/tenders/favorite-filters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspaceId,revision:state.revision,filters})});const b=await r.json();if(!r.ok)throw Error(b.error??"Błąd zapisu.");const parsed=parseFavoriteState(b.state);if(!parsed)throw Error("Nieprawidłowa odpowiedź.");setState(parsed);setName("");}catch(e){setError(e instanceof Error?e.message:"Błąd zapisu.");}finally{setBusy(false);}
  }
  return <details className={s.panel} onToggle={e=>setOpen(e.currentTarget.open)}><summary className={s.summary}><span><b>Ulubione zestawy filtrów</b><small>Prywatne, niezależne od profilu skanera</small></span><strong>{state?state.filters.length+" / "+MAX_FAVORITE_FILTERS:"Moje"}</strong></summary>
- <p className={s.muted}>Zapisuje etap, termin, miejsce, tekst, podgląd promienia, CPV i zapisaną kwotę wadium. Stosuje zestaw do całej listy i mapy, nie zmienia skanera.</p>
+ <p className={s.muted}>Zapisuje etap, termin, miejsce, tekst, podgląd promienia, CPV i filtr wadium (dowód BZP albo zapisana kwota). Stosuje zestaw do całej listy i mapy, nie zmienia skanera.</p>
  {error&&<p role="alert" className={s.error}>{error}<button type="button" className={s.button} disabled={busy} onClick={()=>setGeneration(n=>n+1)}>Odśwież</button></p>}
  {open&&!state&&!error&&<small>Wczytuję…</small>}
  {state&&<>

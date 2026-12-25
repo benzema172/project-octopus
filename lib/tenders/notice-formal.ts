@@ -5,6 +5,8 @@ export type NoticeFlag="yes"|"no"|"unknown";
 export type NoticeExcerpt={field:"5.4"|"5.7"|"5.11"|"6.4.1"|"4.2.2"|"3.6";text:string;fragment:boolean};
 export type NoticeFormalEvidence={
   wadium:NoticeFlag;wadiumAmount:number|null;wadiumQuote:NoticeExcerpt|null;
+  /** Full, uniquely labelled 6.4 response, not an inference from a null/zero amount. */
+  wadiumNoQuote?:string;
   participation:NoticeFlag;security:NoticeFlag;lots:NoticeFlag;
   qualifications:NoticeExcerpt[];visit:NoticeExcerpt|null;
 };
@@ -32,6 +34,7 @@ function yesNo(fields:Map<string,string[]>,key:string,heading:RegExp):NoticeFlag
  const x=body(fields,key,heading);
  return /^Tak\b/iu.test(x??"")?"yes":/^Nie\b/iu.test(x??"")&&!/^Nie\s+dotyczy\b/iu.test(x??"")?"no":"unknown";
 }
+const exactNoWadium=/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*Nie[.]?$/iu;
 const privateCoordinates=/(?:@|\b(?:telefon|tel(?:\.|\s|:)|e-mail|email|rachun(?:ek|ku|kiem) bankow|numer rachunku|nr rachunku)|\b\d{2}(?:\s?\d{4}){6}\b|\b\d{3}[- ]\d{3}[- ]\d{3}\b)/iu;
 const quote=(field:NoticeExcerpt["field"],text:string,keyword:RegExp,max=360):NoticeExcerpt|null=>{
  const match=keyword.exec(text);if(!match)return null;
@@ -83,7 +86,10 @@ export function extractBzpFormalEvidence(normalizedText:string):NoticeFormalEvid
    ["4.2.2",body(f,"4.2.2",/^Krótki opis przedmiotu zamówienia\s*[:.]?\s*/iu)],
    ["3.6",body(f,"3.6",/^Wymagania techniczne i organizacyjne dotyczące korespondencji elektronicznej\s*[:.]?\s*/iu)]
  ] as const).map(([field,s])=>s?quote(field,s,visitTerm,280):null).find(Boolean)??null;
- const result={wadium,wadiumAmount,wadiumQuote,participation,security,lots,qualifications,visit};
+ // Only a complete, unique exact response, with no contradictory 6.4 subfield.
+ const noField=f.get("6.4");
+ const wadiumNoQuote=wadium==="no"&&noField?.length===1&&exactNoWadium.test(noField[0])&&![...f.keys()].some(k=>k.startsWith("6.4."))?noField[0]:null;
+ const result={wadium,wadiumAmount,wadiumQuote,...(wadiumNoQuote&&{wadiumNoQuote}),participation,security,lots,qualifications,visit};
  return [wadium,participation,security,lots].some(x=>x!=="unknown")||qualifications.length||visit?result:null;
 }
 export function readNoticeFormalEvidence(raw:unknown):NoticeFormalEvidence|null{
@@ -97,6 +103,7 @@ export function readNoticeFormalEvidence(raw:unknown):NoticeFormalEvidence|null{
  const quoteAmounts=wadiumQuote?[...wadiumQuote.text.matchAll(currency)].map(money):[];
  const amount=wadium==="yes"&&lots==="no"&&wadiumQuote&&typeof v.wadiumAmount==="number"&&v.wadiumAmount>0&&v.wadiumAmount<=100_000_000_000&&Number.isFinite(v.wadiumAmount)&&quoteAmounts.length===1&&quoteAmounts[0]===v.wadiumAmount?v.wadiumAmount:null;
  const qualifications=Array.isArray(v.qualifications)?v.qualifications.slice(0,3).map(x=>readQuote(x,["5.4","5.7"])).filter((x):x is NoticeExcerpt=>x!==null):[];
- const result={wadium,lots,wadiumAmount:amount,wadiumQuote:amount!==null?wadiumQuote:null,participation:flag(v.participation),security:flag(v.security),qualifications,visit:readQuote(v.visit,["5.11","4.2.2","3.6"])};
+ const wadiumNoQuote=wadium==="no"&&v.wadiumAmount===null&&v.wadiumQuote===null&&typeof v.wadiumNoQuote==="string"&&v.wadiumNoQuote.length<=100&&exactNoWadium.test(v.wadiumNoQuote)?v.wadiumNoQuote:null;
+ const result={wadium,lots,wadiumAmount:amount,wadiumQuote:amount!==null?wadiumQuote:null,...(wadiumNoQuote&&{wadiumNoQuote}),participation:flag(v.participation),security:flag(v.security),qualifications,visit:readQuote(v.visit,["5.11","4.2.2","3.6"])};
  return [result.wadium,result.participation,result.security,result.lots].some(x=>x!=="unknown")||qualifications.length||result.visit?result:null;
 }

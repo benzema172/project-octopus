@@ -34,3 +34,15 @@ describe("formal hints from official original BZP fields",()=>{
   expect(readNoticeFormalEvidence({wadium:"yes",lots:"no",wadiumAmount:10000,wadiumQuote:{field:"6.4.1",text:"kontakt: a@b.pl",fragment:true}})?.wadiumAmount).toBeNull();
  });
 });
+it("only certifies a unique complete literal 6.4 negative without contradictory subfields",()=>{
+ const no="6.4.) Zamawiający wymaga wniesienia wadium: Nie 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak";
+ const result=extract(prefix+no);
+ expect(result?.wadiumNoQuote).toBe("Zamawiający wymaga wniesienia wadium: Nie");
+ expect(readNoticeFormalEvidence(result)?.wadiumNoQuote).toBe(result?.wadiumNoQuote);
+ for(const ambiguous of [no.replace("Nie 6.5","Nie dotyczy 6.5"),no.replace("Nie 6.5","Nie, z wyjątkiem części 1. 6.5"),no.replace("Nie 6.5","Nie 6.4.1.) Informacje dotyczące wadium: 100 zł 6.5"),no+" 6.4.) Zamawiający wymaga wadium: Tak"]){
+  expect(extract(prefix+ambiguous)?.wadiumNoQuote).toBeUndefined();
+ }
+ expect(readNoticeFormalEvidence({wadium:"no",wadiumAmount:null,wadiumQuote:null})?.wadiumNoQuote).toBeUndefined();
+ expect(readNoticeFormalEvidence({...result,wadiumAmount:123})?.wadiumNoQuote).toBeUndefined();
+ expect(readNoticeFormalEvidence({...result,wadiumNoQuote:"Nie"})?.wadiumNoQuote).toBeUndefined();
+});

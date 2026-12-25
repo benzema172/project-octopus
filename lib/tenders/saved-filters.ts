@@ -2,7 +2,7 @@ import {tenderStatuses} from "./policy";
 export const SAVED_FILTER_PHASES=["all","active","participating","notParticipating",...tenderStatuses] as const;
 export const SAVED_FILTER_DEADLINES=["all","open","expired","unknown"] as const;
 export const SAVED_FILTER_LOCATIONS=["all","local","inside","borderline","mixed","unknown","outside","partial","multi"] as const;
-export const WADIUM_FILTERS={all:"Dowolne",zero:"Zapisane 0 zł",positive:"Zapisane > 0 zł",unknown:"Kwota nieustalona"} as const;
+export const WADIUM_FILTERS={all:"Dowolne",confirmed_no:"Brak wadium — dowód BZP",zero:"Zapisane 0 zł",positive:"Zapisane > 0 zł",unknown:"Kwota nieustalona"} as const;
 export type WadiumFilter=keyof typeof WADIUM_FILTERS;
 export type FavoriteCriteria={phase:string;deadline:typeof SAVED_FILTER_DEADLINES[number];location:typeof SAVED_FILTER_LOCATIONS[number];q:string;radius:number|null;cpv:string;wadium:WadiumFilter};
 export type FavoriteFilter={id:string;name:string;criteria:FavoriteCriteria};
