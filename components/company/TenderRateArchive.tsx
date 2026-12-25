@@ -1,0 +1,21 @@
+"use client";
+import {useEffect,useState} from "react";
+import {ARCHIVE_BASES,RATE_ARCHIVE_BYTES,parseArchiveFile,type ArchiveBatch} from "@/lib/tenders/rate-archive";
+import base from "./TenderLoop.module.css";
+import s from "./TenderEstimate.module.css";
+type Source={caseTitle:string;reference:string;estimateDate:string;sourceFile:string;sourceSheet:string;priceBasis:keyof typeof ARCHIVE_BASES;rows:number};
+type State={sources:Source[];rows:number;totalSources:number;partial:boolean};
+export default function TenderRateArchive({workspaceId,canWrite}:{workspaceId:string;canWrite:boolean}){
+ const [open,setOpen]=useState(false),[history,setHistory]=useState<State|null>(null),[raw,setRaw]=useState<unknown>(null),[batches,setBatches]=useState<ArchiveBatch[]|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[status,setStatus]=useState(""),[retry,setRetry]=useState(0);
+ const endpoint="/api/company/tenders/rate-archive",url=endpoint+"?workspaceId="+encodeURIComponent(workspaceId);
+ useEffect(()=>{if(!open)return;const ctrl=new AbortController();fetch(url,{signal:ctrl.signal,cache:"no-store"}).then(async r=>{const b=await r.json();if(!r.ok||!Array.isArray(b.sources))throw Error(b.error??"Błąd.");if(!ctrl.signal.aborted)setHistory(b);}).catch(e=>{if(!ctrl.signal.aborted)setError(e.message);});return()=>ctrl.abort();},[open,url,retry]);
+ async function select(file:File|undefined){setRaw(null);setBatches(null);setConfirmed(false);setError("");setStatus("");if(!file)return;setBusy(true);try{if(file.size>RATE_ARCHIVE_BYTES||!file.name.endsWith(".json"))throw Error("Wybierz przygotowany plik archiwum JSON do 2 MB.");const data=JSON.parse(await file.text()),parsed=parseArchiveFile(data);if(!parsed)throw Error("Nieprawidłowy manifest lub niespójne ceny w pliku.");setRaw(data);setBatches(parsed);}catch(e){setError(e instanceof Error?e.message:"Błąd odczytu.");}finally{setBusy(false);}}
+ async function save(){if(!confirmed||!batches||!raw||busy)return;setBusy(true);setError("");try{const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspaceId,file:raw,confirmed:true})}),v=await r.json();if(!r.ok)throw Error(v.error??"Błąd zapisu.");setRaw(null);setBatches(null);setConfirmed(false);setStatus("Zapisano "+v.saved+" nowych arkuszy; powtórki "+v.duplicate+". Wyceny nie zmieniły się.");setRetry(n=>n+1);}catch(e){setError(e instanceof Error?e.message:"Błąd zapisu.");}finally{setBusy(false);}}
+ return <details className={s.editor} onToggle={e=>setOpen(e.currentTarget.open)}><summary><strong>Archiwum kosztorysów historycznych</strong>{history?" · "+history.rows+" pozycji":""}</summary>
+ <p className={base.muted}>Archiwum wycen własnych, nie ofert rzeczywiście złożonych. Pozycje są porównywane obok zapisanych kosztorysów. Nie zastępują cen i nie uzupełniają nieznanych kosztów zerami.</p>
+ {history&&<><p>{history.rows} pozycji z {history.sources.length} arkuszy.{history.partial?" Podgląd częściowy.":""}</p>{history.sources.map((v,i)=><div className={s.costTile} key={i} style={{overflowWrap:"anywhere"}}><strong>{v.caseTitle} · {v.reference}</strong><small>{v.estimateDate} · {v.sourceFile} · {v.sourceSheet} · {ARCHIVE_BASES[v.priceBasis]} · {v.rows} pozycji</small></div>)}</>}
+ {canWrite&&<><label className={base.field}>Import przygotowanego archiwum JSON (wymaga administratora)<input type="file" accept=".json,application/json" style={{width:"100%",minWidth:0}} disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value="";void select(file);}}/></label>
+ {batches&&<section className={s.scopeCheck}><h3>Podgląd przed udostępnieniem w tej przestrzeni</h3>{batches.map((b,i)=><p key={i}>{b.caseTitle} · {b.rows.length} pozycji · {ARCHIVE_BASES[b.priceBasis]}</p>)}<label className={s.confirmCosts}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Potwierdzam zapis tych historycznych kalkulacji w firmowej bazie Przetargów, dostępnej użytkownikom z dostępem do modułu. To nie są rzeczywiście złożone oferty.</label><button type="button" className={base.primary} disabled={!confirmed||busy} onClick={()=>void save()}>Zapisz archiwum</button></section>}</>}
+ {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
+ </details>;
+}
