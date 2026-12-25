@@ -13,7 +13,7 @@ export default function TenderTedRecovery({workspaceId,onSelect,onSaved}:{worksp
    if(action==="preview"){setPreview(result);}else{setPreview(null);setConfirmed(false);setMessage("Zapisano oryginał i potwierdzoną historię. Odświeżono rejestr.");onSaved();onSelect(result.id);}
   }catch(e){setMessage(e instanceof Error?e.message:"Błąd odczytu.");}finally{setBusy(false);}
  }
- return <details className={styles.panel}><summary>Odzyskaj pojedyncze ogłoszenie TED z archiwum</summary><div className={styles.stack}>
+ return <details id="tender-ted-recovery" className={styles.panel}><summary>Odzyskaj pojedyncze ogłoszenie TED z archiwum</summary><div className={styles.stack}>
   <p className={styles.muted}>Podaj dokładny numer oryginalnego ogłoszenia i ewentualnie jednej zmiany wskazującej bezpośrednio ten oryginał. Odczyt maksymalnie dwóch oficjalnych XML po 2 MB; bez ponownego skanu Search API. Nie potwierdza kompletności wszystkich zmian.</p>
   <form className={styles.toolbar} onSubmit={e=>{e.preventDefault();void request("preview");}}>
    <label className={styles.field}>Oryginał TED<input required maxLength={14} pattern="[0-9]{1,9}-[0-9]{4}" placeholder="123456-2026" value={originalId} onChange={e=>{setOriginalId(e.target.value);setPreview(null);setConfirmed(false);}} disabled={busy}/></label>

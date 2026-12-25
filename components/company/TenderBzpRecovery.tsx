@@ -28,7 +28,7 @@ export default function TenderBzpRecovery({workspaceId,onSelect,onSaved}:{worksp
   return <><label className={styles.field}>{label} – numer<input required maxLength={24} placeholder="2026/BZP 00582494/01" value={row.number} onChange={e=>update({...row,number:e.target.value})} disabled={busy}/></label>
    <label className={styles.field}>{label} – dzień publikacji<input type="date" required value={row.day} onChange={e=>update({...row,day:e.target.value})} disabled={busy}/></label></>;
  }
- return <details className={styles.panel}><summary>Odzyskaj pojedyncze postępowanie BZP</summary><div className={styles.stack}>
+ return <details id="tender-bzp-recovery" className={styles.panel}><summary>Odzyskaj pojedyncze postępowanie BZP</summary><div className={styles.stack}>
   <p className={styles.muted}>Podaj dokładny numer i dzień publikacji oryginału, do czterech powiązanych zmian oraz opcjonalnie pełny identyfikator działki wskazanej w opisie robót. Sprawdzę ciągłość terminów i rzeczywiste miejsce. Odczyt jest ograniczony do wybranych ogłoszeń; nie uruchamia skanu regionalnego. Nie potwierdza wszystkich zmian pozaterminowych.</p>
   <form className={styles.stack} onSubmit={e=>{e.preventDefault();void request("preview");}}>
    <div className={styles.toolbar}>{fields(original,"Oryginał BZP",v=>{setOriginal(v);changed();})}</div>

@@ -239,6 +239,16 @@ describe("TenderLoop scan entrypoint", () => {
     expect(result).toMatchObject({status:"partial",summary:{updated:0,revisionConflicts:3,unmatchedUpdates:1}});expect(calls).toHaveLength(0);expect(from.mock.calls.filter(([table])=>table==="tender_cases")).toHaveLength(2);
   });
 
+  it("persists exact unmatched BZP/TED observations in the same scan summary, without extra writes",async()=>{
+    const done=query(),calls=[query({id:"run"}),query([]),query([]),query([]),query([]),done],from=vi.fn((table:string)=>{const q=calls.shift();if(!q)throw new Error("unexpected query "+table);return q;});
+    createDb.mockReturnValue({from});
+    const n={source:"bzp",external_id:"2026/BZP 00611217/01",reference:"ocds-148610-281d4877-5efb-4426-9478-aa9b68e03498",title:"Zmiana",buyer:"Gmina",source_url:"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/2026%2FBZP%2000611217%2F01",prior_external_id:"2026/BZP 00582494/01",is_update:true,published_at:"2026-12-21T09:00:00Z"};
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",settings:defaults,mode:"repair",now:new Date("2026-12-25T09:00:00Z"),feeds:{sources:[{source:"bzp",status:"ok"},{source:"ted",status:"ok"}],notices:[n,{...n,source:"ted",external_id:"894683-2026",prior_external_id:"893373-2026",reference:"bf74fb1b-b9d6-4986-b927-c070829cff32",source_url:"https://ted.europa.eu/pl/notice/-/detail/894683-2026"}]}});
+    expect(result.summary).toMatchObject({unmatchedUpdates:2,unmatchedUpdateLedger:{version:1,total:2,omitted:0,items:[{source:"bzp",number:n.external_id,prior:n.prior_external_id,reason:"not_found"},{source:"ted",number:"894683-2026",prior:"893373-2026",reason:"not_found"}]}});
+    expect(done.update).toHaveBeenCalledWith(expect.objectContaining({summary:result.summary}));
+    expect(calls).toHaveLength(0);
+  });
+
   it("a concurrent case change yields partial status without a misleading source-change event",async()=>{
     const base={id:"case",source:"bzp",external_id:"P",reference:"R",revision_key:"V1",status:"formal",offer_deadline:"2027-01-05T08:00:00Z",published_at:"2026-12-10T09:00:00Z"};
     const n={source:"bzp",external_id:"V2",revision_key:"V2",reference:base.reference,buyer:"Gmina",title:"Zmiana",source_url:"https://ezamowienia.gov.pl/test",prior_external_id:base.external_id,is_update:true,published_at:"2026-12-22T09:00:00Z",previous_offer_deadline:base.offer_deadline,offer_deadline:"2027-01-06T08:00:00Z"};
