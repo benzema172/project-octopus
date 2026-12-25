@@ -6,6 +6,7 @@ create table public.tender_company_evidence(
  updated_by uuid references auth.users(id) on delete set null,
  updated_at timestamptz not null default now()
 );
+create index tender_company_evidence_updated_by_idx on public.tender_company_evidence(updated_by);
 alter table public.tender_company_evidence enable row level security;
 revoke all on public.tender_company_evidence from public,anon,authenticated,service_role;
 grant select,insert,update on public.tender_company_evidence to service_role;
