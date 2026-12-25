@@ -8,7 +8,8 @@ type Stored={id:string;detail:ReissueLink;created_at:string;stale:boolean};
 type History={rows:Stored[];partial:boolean;hasPredecessor:boolean};
 const labels:Record<string,string>={official_estimate:"Oficjalne oszacowanie",buyer_budget:"Budżet zamawiającego",manual_verified:"Wartość ręcznie potwierdzona",planned:"Plan zamówień",opening_budget:"Budżet z otwarcia"};
 const fmt=(x:string)=>new Date(x).toLocaleString("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"});
-function Link({url,title}:{url:string;title:string}){try{const u=new URL(url);return u.protocol==="https:"&&!u.username&&!u.password?<a href={u.href} target="_blank" rel="noopener noreferrer">{title} ↗</a>:null;}catch{return null;}}
+function hrefFor(url:string){try{const u=new URL(url);return u.protocol==="https:"&&!u.username&&!u.password?u.href:null;}catch{return null;}}
+function Link({url,title}:{url:string;title:string}){const href=hrefFor(url);return href?<a href={href} target="_blank" rel="noopener noreferrer">{title} ↗</a>:null;}
 function Side({item,title,onSelect}:{item:ReissueSide;title:string;onSelect:(id:string)=>void}){
  return <article className={styles.listItem} style={{minWidth:0,overflowWrap:"anywhere"}}><small>{title}</small><h3>{item.reference}</h3><b>{item.title}</b><p>{item.source} · {item.externalId} · {fmt(item.publishedAt)}</p><p><Link url={item.publicUrl} title="Źródło postępowania"/></p>
  {item.amounts.length?item.amounts.map((v,i)=><p key={i}>{labels[v.label]??v.label}: <strong>{v.amount.toLocaleString("pl-PL",{style:"currency",currency:"PLN"})} {v.basis==="net"?"netto":"brutto"}</strong> · <Link url={v.sourceUrl} title="Źródło kwoty"/></p>):<p className={styles.muted}>Brak udokumentowanej kwoty w zapisie.</p>}
