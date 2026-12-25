@@ -1,4 +1,5 @@
 import "server-only";
+import {captureUnmatchedUpdate,unmatchedReason,unmatchedLedger,UNMATCHED_UPDATE_LIMIT,type UnmatchedObservation} from "./unmatched-updates";
 import {normalizeOriginalCpv} from "./saved-filters";
 import { captureDailyOpenNexus } from "./open-nexus-daily";
 import type {LocalBipRun} from "./local-bip-scan";
@@ -82,6 +83,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let created=0, updated=0, valueUpdated=0, sourceLinksUpdated=0, geolocationUpdated=0, unknown=0, borderline=0, confirmedInside=0, unknownDeferred=0, outside=0, filtered=0, unmatchedUpdates=0, revisionConflicts=0, failed=0, duplicate=0;
   let sourceResults:Feeds["sources"]=[];
   const highlights:DailyHighlight[]=[];
+  const unmatchedObservations:UnmatchedObservation[]=[];
   const noticePlanHints:NoticePlanHint[]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
@@ -210,7 +212,15 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         seen.add(identity);
         if(n.is_update){
           const {candidate:existing,conflict}=linkedCase(n);
-          if(!existing){unmatchedUpdates++;if(conflict||n.deadline_evidence_invalid)revisionConflicts++;continue;}
+          if(!existing){
+            unmatchedUpdates++;if(conflict||n.deadline_evidence_invalid)revisionConflicts++;
+            if(unmatchedObservations.length<UNMATCHED_UPDATE_LIMIT){
+              const ref=n.reference?.trim().slice(0,200),prior=n.prior_external_id?.trim();
+              const row=captureUnmatchedUpdate(n,unmatchedReason({invalidDeadline:n.deadline_evidence_invalid,conflict,ambiguous:Boolean(ref&&trackedByRef.get(`${n.source}:${ref}`)===null),hasLink:Boolean(ref||prior)}));
+              if(row)unmatchedObservations.push(row);
+            }
+            continue;
+          }
           // All original notices are processed before revisions, so this map
           // includes newly admitted cases as well as already tracked records.
           if(!conflictInstants)conflictInstants=conflictingRevisionInstants(sorted.filter(row=>row.is_update),row=>{const {candidate:target}=linkedCase(row);return target?{id:target.id,published_at:row.published_at,offer_deadline:row.offer_deadline}:null;});
@@ -372,7 +382,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const planDiscovery=await planDiscoveryPromise;
   const planForecast=await planForecastPromise;
   const localBipIndexes=await localBipPromise;
-  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

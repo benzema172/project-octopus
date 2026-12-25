@@ -46,6 +46,7 @@ import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
 import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderOfficialNotice from "./TenderOfficialNotice";
 import TenderTedRecovery from "./TenderTedRecovery";
+import TenderUnmatchedUpdates from "./TenderUnmatchedUpdates";
 import TenderBzpRecovery from "./TenderBzpRecovery";
 import TenderFileIntake from "./TenderFileIntake";
 import TenderPackageIntake from "./TenderPackageIntake";
@@ -1004,6 +1005,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             </form>
             <p className={styles.muted}>Między skanami obowiązuje wspólna przerwa co najmniej 2 minut dla tej przestrzeni. Dany przedział i województwo uruchamia się najwyżej raz danego dnia. Wyszukuj kolejne przedziały oddzielnie tego samego dnia; pierwsze starsze okno celowo pokrywa się częściowo z ostatnimi 14 dniami, by uniknąć luk. Nowsze zmiany terminów poza badanym przedziałem mogą wymagać kolejnego skanu; sprawdzaj aktualny termin na oficjalnej karcie zamawiającego. Nie jest to komplet wszystkich platform.</p>
           </div></details>}
+          <TenderUnmatchedUpdates key={`unmatched-${workspaceId}`} runs={activeMetadata?.runs??[]} canBzpRecovery={canWrite&&profile.enabled&&profile.sources.includes("bzp")} canTedRecovery={canWrite&&profile.enabled&&profile.sources.includes("ted")}/>
           {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<TenderBzpRecovery key={workspaceId+"-bzp-recovery"} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           {canWrite&&profile.enabled&&profile.sources.includes("ted")&&<TenderTedRecovery key={workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
