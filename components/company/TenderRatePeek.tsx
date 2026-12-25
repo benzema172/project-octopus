@@ -1,0 +1,49 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+import {createPortal} from "react-dom";
+import type {RatePreview as Match} from "@/lib/tenders/rate-preview";
+import base from "./TenderLoop.module.css";
+import s from "./TenderEstimate.module.css";
+type Result={matches:Match[];matched:number;checkedCases:number;checkedRows:number;totalCases:number;partial:boolean;invalid:number};
+const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
+const today=(v:string)=>new Date(v).toLocaleDateString("pl-PL",{timeZone:"Europe/Warsaw"});
+export default function TenderRatePeek({workspaceId,tenderId,row}:{workspaceId:string;tenderId:string;row:{id:string;label:string;unit:string;quantity:number}}){
+ const anchor=useRef<HTMLSpanElement>(null),[open,setOpen]=useState(false),[pinned,setPinned]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null),[data,setData]=useState<Result|null>(null),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+ const ready=row.label.trim().length>=3&&row.label.length<=250&&row.unit.trim().length>0&&row.unit.length<=24;
+ const popupId="rate-peek-"+row.id;
+ const url="/api/company/tenders/rate-preview?"+new URLSearchParams({workspaceId,tenderId,label:row.label,unit:row.unit});
+ useEffect(()=>{
+  if(!open)return;
+  function place(){const a=anchor.current?.getBoundingClientRect();if(!a)return;const width=Math.min(465,window.innerWidth-16),below=window.innerHeight-a.bottom-12,above=a.top-12;setPos({left:Math.max(8,Math.min(a.left,window.innerWidth-width-8)),...(below>=250||below>=above?{top:a.bottom+6,maxHeight:Math.max(80,below)}:{bottom:window.innerHeight-a.top+6,maxHeight:Math.max(80,above)}),width});}
+  place();window.addEventListener("resize",place);window.addEventListener("scroll",place,true);
+  function escape(e:KeyboardEvent){if(e.key==="Escape"){setOpen(false);setPinned(false);}}
+  window.addEventListener("keydown",escape);
+  return()=>{window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);window.removeEventListener("keydown",escape);};
+ },[open]);
+ useEffect(()=>{
+  if(!open||!ready||data)return;
+  const ctrl=new AbortController(),timer=window.setTimeout(async()=>{try{const r=await fetch(url,{signal:ctrl.signal,cache:"no-store"}),b=await r.json();if(!r.ok||!Array.isArray(b.matches))throw Error(b.error??"Błąd odczytu.");if(!ctrl.signal.aborted){setData(b);setError("");}}catch(e){if(!ctrl.signal.aborted)setError(e instanceof Error?e.message:"Błąd odczytu.");}},250);
+  return()=>{clearTimeout(timer);ctrl.abort();};
+ },[open,ready,url,data,retry]);
+ if(!ready)return <>{row.label}</>;
+ return <><span ref={anchor} className={s.rateAnchor} onPointerEnter={e=>{if(e.pointerType==="mouse")setOpen(true);}} onPointerLeave={()=>{if(!pinned)setOpen(false);}}>
+  <span>{row.label}</span><button type="button" className={s.ratePeekButton} aria-label={"Historia cen: "+row.label} aria-expanded={open} aria-controls={open?popupId:undefined} onFocus={()=>setOpen(true)} onBlur={()=>{if(!pinned)setOpen(false);}} onClick={()=>{if(pinned){setPinned(false);setOpen(false);}else{setPinned(true);setOpen(true);}}}>◷ <span>Historia cen</span></button>
+ </span>{open&&pos&&createPortal(<section id={popupId} role="region" aria-label="Historyczne ceny pozycji" className={s.ratePopover} style={pos}>
+  <header><strong>Historyczne ceny jednostkowe</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd cen" onClick={()=>{setPinned(false);setOpen(false);}}>×</button>}</header>
+  <p>{row.label} · {row.unit}</p>
+  {!pinned&&<small>Kliknij „Historia cen”, aby zatrzymać podgląd.</small>}
+  {!data&&!error&&<p role="status">Szukam podobnych pozycji w zapisanych kosztorysach…</p>}
+  {error&&<p role="alert">{error}{pinned&&<button type="button" className={base.button} onClick={()=>{setError("");setRetry(n=>n+1);}}>Ponów</button>}</p>}
+  {data&&<><small>{data.checkedCases} z {data.totalCases} innych kosztorysów · {data.checkedRows} pozycji sprawdzonych. {data.partial?"Podgląd częściowy. ":""}Najwyżej 5 dopasowań. To historyczny koszt bezpośredni netto, nie cena oferty ani dzisiejsza cena rynkowa.</small>
+   {!data.matches.length?<p>{data.totalCases===0?"Nie zapisano jeszcze innych kosztorysów w TenderLoop. Importuj lub zapisz dawne kosztorysy, aby zbudować historię.":"Brak porównywalnych potwierdzonych pozycji w sprawdzonym zbiorze."}</p>:data.matches.map(m=><article key={m.tenderId+":"+m.rowId} className={s.rateMatch}>
+    <div><small data-kind={m.similarity.kind}>{m.similarity.kind==="exact"?"Dokładny opis":"Podobny opis · "+m.similarity.score+"% zgodności słów"}</small><strong>{money.format(m.direct)} / {m.unit}</strong></div>
+    <p>{m.label}</p><small>{m.tenderTitle} · {today(m.savedAt)} · rew. {m.revision} · ilość {m.quantity.toLocaleString("pl-PL")} {m.unit}</small>
+    <small>Materiał {money.format(m.material)} · R {money.format(m.labor_hours*m.previousLaborRate)} ({money.format(m.previousLaborRate)}/r-g) · sprzęt {money.format(m.equipment)} · transport {money.format(m.transport)} · utylizacja {money.format(m.disposal)} · inne {money.format(m.other)}</small>
+    <small>{m.documentReference?"Pozycja: "+m.documentReference+" · ":""}Źródło ceny: {m.source}</small>
+    {m.similarity.kind==="similar"&&<small className={s.priceMissing}>Sprawdź zakres i technologię przed użyciem.</small>}
+   </article>)}
+   {data.matched>data.matches.length&&<small>Pozostałe dopasowania: {data.matched-data.matches.length}.</small>}
+  </>}
+  <small>Wyłącznie podgląd. Nie zmieniono Twoich cen.</small>
+ </section>,document.body)}</>;
+}
