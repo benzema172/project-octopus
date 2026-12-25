@@ -118,6 +118,15 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     }
     const created = await post("create", { tender: { title: "Syntetyczna sieć wodociągowa" } }, 201);
     tenderId = created.tender.id;
+    const notice={url:"https://bazakonkurencyjnosci.funduszeeuropejskie.gov.pl/ogloszenia/123456",title:"Budowa kanalizacji sanitarnej",buyer:"Syntetyczny nabywca",reference:"BK-fixture",place:"Łekno, powiat wągrowiecki",deadline:"2099-01-11T09:00",evidence:"Syntetyczna karta; Łekno, termin 11.01.2099 09:00.",confirmSource:true};
+    const bk=await post("reviewBkNotice",{notice},200);
+    await post("importBkNotice",{notice,digest:"stale"},409);
+    expect((await db.query("select id from tender_cases where external_id='bk:123456'")).rows).toHaveLength(0);
+    const imported=await post("importBkNotice",{notice,digest:bk.review.digest},201);
+    expect(imported.tender).toMatchObject({source:"manual",external_id:"bk:123456",status:"new",source_url:notice.url});
+    expect((await post("reviewBkNotice",{notice:{...notice,url:notice.url+"/"}},409)).existingId).toBe(imported.tender.id);
+    expect((await post("reviewBkNotice",{notice:{...notice,url:notice.url.replace("123456","123457")}},409)).existingId).toBe(imported.tender.id);
+    expect((await db.query("select id from tender_events where tender_id=$1 and kind='case_created'",[imported.tender.id])).rows).toHaveLength(1);
     const matrixRows=Object.fromEntries(["references","permissions","insurance","personnel","wadium"].map(key=>[key,{requirement:"",source:"",companyEvidence:"",decision:"unknown"}]));
     matrixRows.references={requirement:"Dwie roboty",source:"SWZ pkt 5.2",companyEvidence:"Dwa odnotowane protokoły",decision:"met"};
     await post("saveQualificationMatrix",{rows:matrixRows,caseVersion:"stale"},409);

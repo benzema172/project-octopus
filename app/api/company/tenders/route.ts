@@ -1,3 +1,4 @@
+import {reviewBkNotice,bkCaseFields} from "../../../../lib/tenders/bk-manual";
 import {parseQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {PREPARATION_KEY,updatePreparation,assignPreparation,validAssignee} from "@/lib/tenders/preparation-tasks";
 import { createHash, randomUUID } from "node:crypto";
@@ -348,6 +349,27 @@ export async function POST(request:Request){
       const summary=object(scan.summary);
       const message=("deduplicated" in scan&&scan.deduplicated)?`Ten zakres ma już zapisany skan na dziś (${scan.status}). Wyświetlono poprzedni wynik, bez ponownego pobrania źródeł.`:scan.status==="skipped"?(summary.reason==="daily_window"?"Okno 19:58–20:59 jest zarezerwowane dla skanera dziennego.":summary.reason==="day_mismatch"?"Zmieniła się data w Polsce. Uruchom skan ponownie.":"Skan pominięty: odczekaj co najmniej 2 minuty od ostatniego skanu w tej przestrzeni."):scan.status==="ok"?`Skan ukończony: ${summary.confirmedInside??0} nowych w promieniu, ${summary.borderline??0} na granicy, ${summary.unknown??0} do weryfikacji. Zaktualizowane lokalizacje: ${summary.geolocationUpdated??0}.`:scan.status==="partial"?"Skan częściowy. Nie wszystkie źródła lub rekordy udało się sprawdzić.":"Nie udało się ukończyć skanu. Szczegóły są w historii profilu.";
       return reply({ok:scan.status!=="error",scan:{...scan,message:regional&&isBzpProvince(province)&&isRegionalWindow(regionalWindow)?`Uzupełnienie BZP (${REGIONAL_WINDOWS[regionalWindow].label}, zamawiający: ${BZP_PROVINCES[province]}). ${message}`:message}});
+    }
+    if(action==="reviewBkNotice"||action==="importBkNotice"){
+      const profile=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
+      let review:ReturnType<typeof reviewBkNotice>;
+      try{review=reviewBkNotice(b.notice,profile);}catch(e){throw new InputError(e instanceof Error?e.message:"Nieprawidłowy rekord BK.");}
+      // Canonical identity is stable across repeated manual imports. An existing
+      // exact source card (including legacy manual entries) requires review, not overwrite.
+      const current=()=>db.from("tender_cases").select("id").eq("workspace_id",workspaceId);
+      const urls=[review.source.url,review.source.url+"/"];
+      const found=await Promise.all([
+        current().eq("source","manual").eq("external_id","bk:"+review.source.id).limit(2),
+        current().in("source_url",urls).limit(2),current().in("procedure_url",urls).limit(2),
+        current().eq("reference",review.reference).eq("buyer",review.buyer).limit(2)
+      ]);
+      const existing=[...new Set(found.flatMap(result=>(checked(result)??[]).map(row=>row.id)))];
+      if(existing.length)return reply({error:"Identyfikator, adres lub numer i zamawiający występują w rejestrze. Sprawdź istniejące postępowanie, nie nadpisuj go.",existingId:existing.length===1?existing[0]:null},409);
+      if(action==="reviewBkNotice")return reply({review});
+      if(b.digest!==review.digest)throw new InputError("Dane lub profil zmieniły się od podglądu. Sprawdź ponownie.",409);
+      const row=checked(await db.from("tender_cases").insert({...bkCaseFields(review),workspace_id:workspaceId,location_review_checked_at:new Date().toISOString()}).select("*").single());
+      await insertEvent(db,workspaceId,row.id,user.id,"case_created",{origin:"bk_manual",source_url:review.source.url,obtained_on:review.obtainedOn,digest:review.digest});
+      return reply({ok:true,tender:row},201);
     }
     if(action==="create"){
       const data=normalizePatch(b.tender);
