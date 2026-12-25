@@ -39,7 +39,7 @@ test("whole index/map certifies exact original source only; conflicts, revisions
  async function read(p:URLSearchParams){const q=parseIndexQuery(p,a,profile,now),args=q.exclusions?excludedIndexRpcArgs(q):advancedIndexRpcArgs(q);return {q,...(await db.query<{r:{total:number;workspaceTotal:number;mapTotal:number;excludedTotal?:number;tenders:Row[]}}>("select public."+(q.exclusions?"read_tender_index_excluded":"read_tender_index_filtered")+"("+Object.keys(args).map((k,i)=>k+"=>$"+(i+1)).join(",")+") r",Object.entries(args).map(([k,v])=>k==="p_exclusions"?JSON.stringify(v):v))).rows[0].r};}
  const p=new URLSearchParams("format=index&cpv=45&wadium=confirmed_no&limit=1"),first=await read(p);
  expect(first.total).toBe(2);expect(first.mapTotal).toBe(2);expect(first.tenders.map(r=>r.id).sort()).toEqual([valid,validZero].sort());
- expect(first.tenders.every(r=>r.wadium_no_evidence?.quote===evidence.wadiumNoQuote&&r.wadium_no_evidence.source.startsWith("https://ezamowienia.gov.pl/"))).toBe(true);
+ expect(first.tenders.every(r=>r.wadium_no_evidence?.quote===evidence.wadiumNoQuote&&r.wadium_no_evidence?.source.startsWith("https://ezamowienia.gov.pl/"))).toBe(true);
  p.set("cursor",indexCursor(first.q,first.tenders[0]));expect((await read(p)).tenders.map(x=>x.id)).toEqual([first.tenders[1].id]);
  const map=await read(new URLSearchParams({format:"map",cpv:"4523",wadium:"confirmed_no",exclusions:JSON.stringify({mode:"visible",phrases:["bez montazu"],ids:[],exceptions:[]})}));
  expect(map.total).toBe(1);expect(map.mapTotal).toBe(1);expect(map.excludedTotal).toBe(1);expect(map.tenders[0].id).toBe(valid);
