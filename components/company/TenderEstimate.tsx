@@ -9,6 +9,7 @@ import {reviewScope} from "@/lib/tenders/scope-review";
 import TenderScopeReview from "./TenderScopeReview";
 import {reviewMissingCosts} from "@/lib/tenders/missing-cost-review";
 import TenderMissingCostReview,{estimateRowAnchor} from "./TenderMissingCostReview";
+import TenderSubcontractComparison from "./TenderSubcontractComparison";
 import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderRateHistory from "./TenderRateHistory";
 import TenderPurchaseEvidence from "./TenderPurchaseEvidence";
@@ -134,6 +135,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
     {tab==="full"&&<TenderSubcontractScope input={{rows:draft.rows}}/>}
     {tab==="full"&&<TenderScopeReview checks={scopeChecks} priced={result?.variants.full.rows??[]} editable={canWrite&&!saving} onSave={(key,decision)=>setDraft({...draft,scope_checks:{...draft.scope_checks,[key]:decision}})}/>}
     {tab==="full"&&<TenderMissingCostReview {...missingCosts}/>}
+    {tab==="full"&&working&&result&&<TenderSubcontractComparison input={working} result={result} editable={canWrite&&!saving&&!row} onChange={subcontractor_comparisons=>setDraft({...draft,subcontractor_comparisons})}/>}
     <div className={base.toolbar}><div className={base.actions}>
       {canWrite&&<button type="button" className={base.button} disabled={!!row||saving} onClick={()=>{const source=tab==="full"?"added":tab;setAcceptCosts(false);setRow({id:crypto.randomUUID(),label:"",unit:"",quantity:0,source,applies_to:[tab],...emptyCosts});}}>Dodaj pozycję</button>}
       <button type="button" className={base.button} disabled={!rows.length} onClick={csv}>Pobierz CSV do Excela</button>
