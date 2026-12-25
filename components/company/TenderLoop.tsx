@@ -26,6 +26,8 @@ import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderLocalBipCoverage from "./TenderLocalBipCoverage";
 import TenderPersonalProfiles from "./TenderPersonalProfiles";
 import TenderBkManual from "./TenderBkManual";
+import TenderFavoriteFilters from "./TenderFavoriteFilters";
+import {normalizeCpvFilter,WADIUM_FILTERS,type WadiumFilter,type FavoriteCriteria} from "@/lib/tenders/saved-filters";
 import TenderPlannedInvestments from "./TenderPlannedInvestments";
 import {readForecastResponse} from "./tender-forecast-response";
 import {planPeriodElapsed} from "@/lib/tenders/plan-forecast-period";
@@ -687,6 +689,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [filter, setFilter] = useState("active");
   const [locationFilter, setLocationFilter] = useState<LocationFilter>("local");
   const [deadlineFilter,setDeadlineFilter]=useState<DeadlineFilter>("open");
+  const [cpv,setCpv]=useState(""),[cpvInput,setCpvInput]=useState(""),[cpvError,setCpvError]=useState("");
+  const [wadiumFilter,setWadiumFilter]=useState<WadiumFilter>("all");
   const [previewRadius,setPreviewRadius]=useState<number|null>(null);
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -726,7 +730,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   }, []);
   const stablePhrase=useDebounced(phrase,250),stableRadius=useDebounced(previewRadius,250);
   const agendaView=view==="deadlines"||(view==="detail"&&returnView==="deadlines");
-  const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius};
+  const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius,cpv,wadium:wadiumFilter};
   const pageSize=30;
   const criteria=buildReadQuery("index",filters,pageSize);
   const pagingKey=`${workspaceId}:${reload}:${criteria}`;
@@ -838,10 +842,13 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const currentMapError=!rawPending&&mapError?.key===mapKey?mapError.message:null;
   const pendingIndex=!indexReady&&!currentIndexError;
   const pendingMap=!mapReady&&!currentMapError;
-  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");};
+  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");};
   const changePhase=(phase:string)=>{setPaging(null);setAgendaPaging(null);setFilter(phase);};
   const changeLocation=(location:LocationFilter)=>{setPaging(null);setAgendaPaging(null);setLocationFilter(location);};
   const changeDeadline=(deadline:DeadlineFilter)=>{setPaging(null);setDeadlineFilter(deadline);};
+  const advancedLabel=(cpv?" · CPV "+(cpv==="unknown"?"nieustalone":cpv):"")+(wadiumFilter!=="all"?" · wadium "+WADIUM_FILTERS[wadiumFilter]:"");
+  const currentFavorite:FavoriteCriteria={phase:filter,deadline:deadlineFilter,location:locationFilter,q:phrase,radius:previewRadius,cpv,wadium:wadiumFilter};
+  const applyFavorite=(v:FavoriteCriteria)=>{setPaging(null);setAgendaPaging(null);setFilter(v.phase);setDeadlineFilter(v.deadline);setLocationFilter(v.location);setPhrase(v.q);setPreviewRadius(v.radius===null?null:Math.min(radiusMax,v.radius));setCpv(v.cpv);setCpvInput(v.cpv);setCpvError("");setWadiumFilter(v.wadium);};
   const changePhrase=(value:string)=>{setPaging(null);setAgendaPaging(null);setPhrase(value.slice(0,100));};
   const changeRadius=(km:number)=>{setPaging(null);setAgendaPaging(null);setPreviewRadius(Math.max(1,Math.min(radiusMax,Math.round(km))));};
   const nextPage=()=>{if(indexReady&&index?.index.nextCursor)setPaging({key:pagingKey,cursors:[...pageState.cursors,index.index.nextCursor],startedAt:Date.parse(index.index.asOf)||Date.now()});};
@@ -863,6 +870,9 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     <PhaseSelect value={filter} onChange={changePhase}/>
     <DeadlineSelect value={deadlineFilter} onChange={changeDeadline} counts={countsData?.deadlineCounts}/>
     <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}{countsData&&exactCount(key as LocationFilter)!=null?` (${exactCount(key as LocationFilter)})`:""}</option>)}</select></Field>
+    <div className={styles.field}><span>CPV z pierwotnego ogłoszenia</span><form className={styles.searchControl} onSubmit={e=>{e.preventDefault();const v=normalizeCpvFilter(cpvInput);if(v===null){setCpvError("Podaj 2–8 cyfr lub pełny kod z cyfrą kontrolną.");return;}setCpvError("");setPaging(null);setCpv(v);setCpvInput(v);}}><input aria-label="Kod CPV" value={cpvInput} maxLength={10} placeholder="np. 45 lub 45231300" onChange={e=>setCpvInput(e.target.value)}/><button type="submit" className={styles.button}>Filtruj</button><button type="button" className={styles.button} onClick={()=>{setPaging(null);setCpv("");setCpvInput("");setCpvError("");}}>×</button></form>{cpvError&&<small role="alert">{cpvError}</small>}<button type="button" className={styles.button} onClick={()=>{setPaging(null);setCpv("unknown");setCpvInput("unknown");setCpvError("");}}>Nieustalone CPV</button><small>Aktywny: {cpv==="unknown"?"Nieustalone":cpv||"Dowolny"}; starsze rekordy i sprawy po zmianie bez potwierdzenia CPV są nieustalone.</small></div>
+    <Field label="Wadium (zapisana kwota)"><select value={wadiumFilter} onChange={e=>{setPaging(null);setWadiumFilter(e.target.value as WadiumFilter);}}>{Object.entries(WADIUM_FILTERS).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select><small>0 zł oznacza wpisaną kwotę, nie dowód z aktu zamówienia.</small></Field>
+    <div className={styles.full}><TenderFavoriteFilters key={workspaceId+":"+userId} workspaceId={workspaceId} current={currentFavorite} onApply={applyFavorite}/></div>
     <div className={styles.filterTools}><TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/><small>Wyszukiwanie w ogłoszeniach i do 40 zapisanych wyciągach, nie w całych dokumentach.</small></div>
   </div>;
   const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki…</p>:null;
@@ -892,13 +902,13 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Oferty otwarte</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"} · domyślnie lokalne, aktywne, otwarte.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button></div></div>
-            <details className={styles.mapFilterDisclosure}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
+            <details className={styles.mapFilterDisclosure}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
             {pageStatus}
           </section>
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}${advancedLabel}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
@@ -947,7 +957,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
               <Field label="Liczba dni"><select value={agendaDays} onChange={event=>changeAgendaDays(Number(event.target.value))}>{[1,7,14,30,60,90].map(days=><option key={days} value={days}>{days} {days===1?"dzień":"dni"}</option>)}</select></Field>
             </div>
             <div className={styles.agendaPeriod} aria-label="Okres terminarza"><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="upcoming"} onClick={()=>changeAgendaPeriod("upcoming")}>Nadchodzące</button><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="past"} onClick={()=>changeAgendaPeriod("past")}>Minione</button></div>
-            <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert z rejestru nie ogranicza pytań ani wizji.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>
+            <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert, CPV i wadium z rejestru nie ogranicza tego terminarza.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>
           </section>
           <div className={styles.agendaKinds} aria-label="Rodzaj terminu">{(Object.entries(AGENDA_LABELS) as [AgendaKind,string][]).map(([kind,label])=><button type="button" key={kind} data-kind={kind} aria-pressed={agendaKind===kind} onClick={()=>changeAgendaKind(kind)}><span>{label}</span><strong>{agendaCounts?(kind==="all"?Object.values(agendaCounts.kindCounts).reduce((sum,n)=>sum+n,0):agendaCounts.kindCounts[kind]??0):"…"}</strong></button>)}</div>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">

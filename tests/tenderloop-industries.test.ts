@@ -161,7 +161,7 @@ describe("TenderLoop scan entrypoint", () => {
       feeds: {
         sources: [{ source: "bzp", status: "ok", count: 4 }],
         notices: [
-          { source: "bzp", reference: "", buyer: "Gmina Test", external_id: "2026/BZP 00512345/01", title: "Montaż rozdzielnicy elektrycznej",
+          { source: "bzp", reference: "", buyer: "Gmina Test", external_id: "2026/BZP 00512345/01", title: "Montaż rozdzielnicy elektrycznej", cpv:["45310000-3","45310000"],
             source_url: "https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/2026%2FBZP%2000512345%2F01", official_plan_reference:{ref:"2026/BZP 00021261/12/P",positions:["1.1.7"],positionsIncomplete:false},official_formal_evidence:{wadium:"yes",lots:"no",wadiumAmount:10000,wadiumQuote:{field:"6.4.1",text:"wadium w wysokości 10 000 zł",fragment:true},participation:"yes",security:"unknown",qualifications:[],visit:null}, latitude: 53.365, longitude: 17, location_accuracy_km: 2 },
           { source: "bzp", reference: "", buyer: "", external_id: "NEW-F", title: "Montaż rozdzielnicy elektrycznej",
             source_url: "https://example.test/2", latitude: 53.400, longitude: 17, location_accuracy_km: 2 },
@@ -175,7 +175,7 @@ describe("TenderLoop scan entrypoint", () => {
     });
     expect(info).toMatchObject({ status: "ok", summary: { created: 1, outside: 1, filtered: 1, updated: 1, borderline: 1,noticePlanHints:{total:1,items:[{ref:"2026/BZP 00021261/12/P",location:"borderline"}]},highlights:{total:2,items:[{id:tracked.id,kind:"change",deadline:"2027-01-03T08:00:00.000Z"},{kind:"new",location:"borderline",industries:["Elektryczna"],formal:{wadiumAmount:10000},plan:{ref:"2026/BZP 00021261/12/P"}}]}} });
     expect(current.insert).toHaveBeenCalledWith(expect.objectContaining({
-      external_id: "2026/BZP 00512345/01", latitude: 53.365, longitude: 17, location_accuracy_km: 2, distance_km: null,
+      external_id: "2026/BZP 00512345/01", original_cpv_codes:["45310000"], latitude: 53.365, longitude: 17, location_accuracy_km: 2, distance_km: null,
     }));
     expect(addEvent.insert).toHaveBeenCalledWith(expect.objectContaining({
       kind: "source_added", detail: expect.objectContaining({ location_state: "borderline", location_verified: false,original_formal_evidence:expect.objectContaining({wadiumAmount:10000}) }),
