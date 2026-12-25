@@ -5,7 +5,7 @@ export type LocalPdfPage={name:string;page:number;total:number;sha256:string;geo
 function renderPage(bytes:ArrayBuffer,page:number,signal:AbortSignal,includeLabels:boolean):Promise<PdfPreview&{drawingLabels?:DrawingLabels}>{
  return new Promise((resolve,reject)=>{
   if(signal.aborted){reject(Error('Anulowano.'));return;}
-  const worker=new Worker('/tender-ocr-v7/pdf-run.mjs?geometry=2',{type:'module'});
+  const worker=new Worker('/tender-ocr-v7/pdf-run.mjs?geometry=3',{type:'module'});
   const finish=()=>{clearTimeout(timer);worker.terminate();signal.removeEventListener('abort',cancel);};
   const cancel=()=>{finish();reject(Error('Anulowano.'));};
   const timer=setTimeout(()=>{finish();reject(Error('Przekroczono limit 60 s na stronę.'));},60_000);
