@@ -36,6 +36,11 @@ function latest(rows:ResultWatchEvent[],now:Date,c:ResultWatchCase):{value:Evide
  if(!deadline||((v.outcome!=="cancelled")&&Date.parse(v.publishedAt)<Date.parse(deadline))||(revision&&Date.parse(v.publishedAt)<Date.parse(revision)))return {value:null,uncertain:true};
  return {value:v,uncertain:false};
 }
+/** Same strict chronology rules as the result watch; selected only, never hypothetical prices. */
+export function selectedAwardEvidence(c:ResultWatchCase,rows:ResultWatchEvent[],now:Date){
+ const result=latest(rows.filter(r=>r.kind==="market_award_logged"),now,c);
+ return !result.uncertain&&result.value?.outcome==="selected"?{publishedAt:result.value.publishedAt,sourceUrl:result.value.sourceUrl}:null;
+}
 export function checkScope(c:ResultWatchCase){return {deadline:date(c.offer_deadline),revision:date(c.source_revision_published_at),sourceUrl:caseWatchSource(c)};}
 function checked(rows:ResultWatchEvent[],c:ResultWatchCase,now:Date):Check|null{
  const scope=checkScope(c);
