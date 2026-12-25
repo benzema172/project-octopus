@@ -7,8 +7,10 @@ self.onmessage=async({data})=>{
  started=true;
  let library,doc,page,canvas,ocrWorker;
  try{
-  const {bytes,pageNumber,previewOnly}=data??{};
-  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<8||bytes.byteLength>MAX_INPUT||!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>MAX_PAGES)throw Error('input');
+  const {bytes,pageNumber,previewOnly,scopePages}=data??{};
+  const scope=scopePages!==undefined;
+  if(scope&&(!Array.isArray(scopePages)||scopePages.length<1||scopePages.length>5||new Set(scopePages).size!==scopePages.length||scopePages.some(n=>!Number.isInteger(n)||n<1||n>MAX_PAGES)))throw Error("input");
+  if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<8||bytes.byteLength>MAX_INPUT||(!scope&&(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>MAX_PAGES)))throw Error('input');
   const prefix=new Uint8Array(bytes,0,5);
   if(prefix.some((x,i)=>x!==[37,80,68,70,45][i]))throw Error('input');
   const wasmUrl=new URL('./pdfium-capped.wasm',import.meta.url);
@@ -16,6 +18,12 @@ self.onmessage=async({data})=>{
   doc=await library.loadDocument(new Uint8Array(bytes));
   const pageCount=doc.getPageCount();
   if(!Number.isInteger(pageCount)||pageCount<1||pageCount>MAX_PAGES)throw Error('pages');
+  if(scope){
+   if(scopePages.some(n=>n>pageCount))throw Error('page');
+   const pages=[];
+   for(const n of scopePages){page=doc.getPage(n-1);const text=page.getText();pages.push({page:n,text:text.slice(0,4000),truncated:text.length>4000});page.close();page=null;}
+   self.postMessage({pages,pageCount});return;
+  }
   if(pageNumber>pageCount)throw Error('page');
   page=doc.getPage(pageNumber-1);
   const {originalWidth:w,originalHeight:h}=page.getOriginalSize();

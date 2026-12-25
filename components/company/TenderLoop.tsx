@@ -64,6 +64,7 @@ import TenderCompanyEvidence from "./TenderCompanyEvidence";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import TenderFormDraft from "./TenderFormDraft";
 import TenderLocalOriginals from "./TenderLocalOriginals";
+import TenderPfuPreflight from "./TenderPfuPreflight";
 import {originalScope} from "@/lib/tenders/local-originals";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderResultWatch from "./TenderResultWatch";
@@ -542,6 +543,7 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
       <WorksiteDetails tender={tender} profile={profile}/>
       {tender.notes && <p className={styles.body}>{tender.notes}</p>}
       <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
+      {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={id=>{navigateDetail("documents");setTimeout(()=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},100);}}/>}
       <p className={styles.phase}>Nowe → Bierz 1 (analiza formalna) → Bierz 2 (analiza szczegółowa) → wycena. Obserwacja nie wydaje zgody na analizę.</p>
       {canWrite && <div className={styles.actions}>
         {actions.filter(([to])=>!["detailed","submitted"].includes(to)||canApprove).map(([to,label],i)=><button key={to} className={i===0?styles.primary:styles.button} disabled={busy} onClick={()=>change(to)}>{label}</button>)}
