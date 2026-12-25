@@ -43,7 +43,7 @@ self.onmessage=async({data})=>{
   const image=await encoded.arrayBuffer();
   // Destroy PDF state before loading OCR to reduce overlapping working sets.
   page.close();page=null;doc.destroy();doc=null;library.destroy();library=null;canvas.width=1;canvas.height=1;
-  if(previewOnly===true){self.postMessage({image,pageCount},[image]);return;}
+  if(previewOnly===true){self.postMessage({image,pageCount,geometry:{originalWidth:w,originalHeight:h,width,height}},[image]);return;}
   ocrWorker=new Worker(new URL('./run.js',import.meta.url));
   const result=await new Promise((resolve,reject)=>{
    ocrWorker.onerror=()=>reject(Error('ocr'));
