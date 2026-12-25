@@ -1,0 +1,51 @@
+import {afterEach,beforeEach,expect,test,vi} from "vitest";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),insert:vi.fn(),eq:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));
+vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));
+vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+vi.mock("@/lib/tenders/platform-messages",()=>import("../lib/tenders/platform-messages"));
+vi.mock("@/lib/tenders/market-observation",()=>import("../lib/tenders/market-observation"));
+import {GET,POST} from "../app/api/company/tenders/platform-messages/route";
+const ws="10000000-0000-4000-8000-000000000001",actor="10000000-0000-4000-8000-000000000002",id="10000000-0000-4000-8000-000000000003",url="https://test.local/api/company/tenders/platform-messages";
+const row={id,title:"Gołańcz",reference:"ZP.271.14.2026",procedure_url:"https://platformazakupowa.pl/transakcja/1421769",source_url:null};
+const message={reference:row.reference,sourceUrl:row.procedure_url,type:"opening",receivedAt:"2026-12-23T10:08:00.000Z",digest:"a".repeat(64),confirmed:true};
+const body={workspaceId:ws,tenderId:id,message};
+let storedCase:unknown=row,old:unknown=null,rows:unknown[]=[];
+beforeEach(()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-25T13:00:00Z"));vi.clearAllMocks();storedCase=row;old=null;rows=[];
+ m.user.mockResolvedValue({id:actor});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);m.insert.mockResolvedValue({error:null});
+ m.from.mockImplementation((table:string)=>{const q={select:()=>q,eq:(...args:unknown[])=>{m.eq(...args);return q;},order:()=>q,limit:()=>Promise.resolve({data:rows,error:null}),maybeSingle:()=>Promise.resolve({data:table==="tender_cases"?storedCase:old,error:null}),insert:m.insert};return q;});
+});
+afterEach(()=>vi.useRealTimers());
+const post=(b:unknown,origin="https://test.local")=>new Request(url,{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(b)});
+const get=()=>new Request(url+"?workspaceId="+ws+"&tenderId="+id);
+test("read history is workspace/case authorized, bounded, and omits digest/raw source",async()=>{
+ m.user.mockResolvedValueOnce(null);expect((await GET(get())).status).toBe(401);
+ m.access.mockResolvedValueOnce(false);expect((await GET(get())).status).toBe(403);
+ expect(m.from).not.toHaveBeenCalled();
+ rows=[{id:"event",created_at:"2026-12-25T10:00:00Z",detail:{...message,verification:"manual_unverified"}},{id:"invalid",detail:{}}];
+ const r=await GET(get()),b=await r.json();expect(b).toEqual({rows:[{id:"event",createdAt:"2026-12-25T10:00:00Z",reference:row.reference,type:"opening",receivedAt:message.receivedAt,verification:"manual_unverified"}],partial:false,invalid:1});
+ expect(m.eq.mock.calls.filter(x=>x[0]==="workspace_id")).toEqual([["workspace_id",ws],["workspace_id",ws]]);expect(m.eq).toHaveBeenCalledWith("tender_id",id);
+ expect(m.insert).not.toHaveBeenCalled();
+});
+test("reject unauthorized, stale/other reference, injection and oversized body before any write",async()=>{
+ expect((await POST(post(body,"https://other.invalid"))).status).toBe(403);
+ m.access.mockResolvedValueOnce(false);expect((await POST(post(body))).status).toBe(403);
+ expect((await POST(post({...body,message:{...message,reference:"other"}}))).status).toBe(409);
+ expect((await POST(post({...body,message:{...message,body:"private"}}))).status).toBe(409);
+ expect((await POST(post({...body,extra:"x".repeat(5000)}))).status).toBe(413);
+ expect(m.insert).not.toHaveBeenCalled();
+});
+test("only immutable minimized event is saved; repeat idempotent and conflicting reassignment denied",async()=>{
+ const r=await POST(post(body));expect(await r.json()).toEqual({saved:true,duplicate:false});
+ const inserted=m.insert.mock.calls[0][0];expect(inserted).toMatchObject({workspace_id:ws,tender_id:id,actor_id:actor,kind:"platform_message_logged",detail:{reference:row.reference,sourceUrl:row.procedure_url,type:"opening",receivedAt:message.receivedAt,digest:message.digest,verification:"manual_unverified"}});
+ expect(m.from.mock.calls.map(x=>x[0])).toEqual(["tender_cases","tender_events"]);
+ expect(m.access).toHaveBeenCalledWith(expect.objectContaining({level:"write"}));
+ old={tender_id:id,detail:inserted.detail};
+ m.insert.mockResolvedValueOnce({error:{code:"23505"}});expect(await (await POST(post(body))).json()).toEqual({saved:true,duplicate:true});
+ expect(m.insert.mock.calls[1][0].id).toBe(inserted.id);
+ m.insert.mockResolvedValueOnce({error:{code:"23505"}});expect((await POST(post({...body,message:{...message,type:"award"}}))).status).toBe(409);
+ old={tender_id:"other",detail:inserted.detail};m.insert.mockResolvedValueOnce({error:{code:"23505"}});expect((await POST(post(body))).status).toBe(409);
+ storedCase=null;expect((await POST(post(body))).status).toBe(404);
+});
