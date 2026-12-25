@@ -1,4 +1,5 @@
 import "server-only";
+import {normalizeOriginalCpv} from "./saved-filters";
 import { captureDailyOpenNexus } from "./open-nexus-daily";
 import type {LocalBipRun} from "./local-bip-scan";
 import {capWagrowiecScope,wagrowiecSourceScope,type LocalSourceScope} from "./wagrowiec-source-scope";
@@ -335,7 +336,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         const formal=n.source==="bzp"&&/^\d{4}\/BZP \d{8}\/01$/.test(ext)&&!extended&&!known?.revision_published_at?readNoticeFormalEvidence(n.official_formal_evidence):null;
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
-          external_id:ext,revision_key:n.revision_key??null,work_location:n.work_location?.trim().slice(0,250)||null,
+          external_id:ext,revision_key:n.revision_key??null,...(!queued&&!deadlineRevision&&!extended&&normalizeOriginalCpv(n.cpv)&&{original_cpv_codes:normalizeOriginalCpv(n.cpv)}),work_location:n.work_location?.trim().slice(0,250)||null,
           latitude:!hasMulti&&complete?latitude:null,longitude:!hasMulti&&complete?longitude:null,location_accuracy_km:hasMulti?null:accuracy,distance_km:hasMulti?null:acceptedDistance,offer_deadline:eligibleDue,published_at:asDate(n.published_at),...(deadlineRevision&&{source_revision_published_at:deadlineRevision.publishedAt}),
           status:"new",...reviewPatch(hasMulti?{...n,latitude:undefined,longitude:undefined,location_accuracy_km:undefined,address_query:undefined}:n,now)}).select("id,source,external_id,reference,revision_key,status,offer_deadline,published_at,source_revision_published_at").single<CaseRecord>();
         if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}

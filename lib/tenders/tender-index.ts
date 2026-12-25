@@ -1,3 +1,4 @@
+import {normalizeCpvFilter,WADIUM_FILTERS,type WadiumFilter} from "./saved-filters";
 import {createHash} from "node:crypto";
 import {defaults,tenderStatuses,MAX_RADIUS_KM} from "./policy";
 
@@ -9,7 +10,7 @@ type DeadlineFilter=typeof INDEX_DEADLINES[number];
 type LocationFilter=typeof INDEX_LOCATIONS[number];
 type Geometry={center_lat?:number|null;center_lon?:number|null;radius_km?:number|null};
 export type IndexFormat="index"|"map";
-export type IndexQuery={format:IndexFormat;phase:PhaseFilter;deadline:DeadlineFilter;location:LocationFilter;q:string;radius:number;lat:number;lon:number;limit:number;workspaceId:string;asOf:string;afterCreated:string|null;afterId:string|null;fingerprint:string};
+export type IndexQuery={format:IndexFormat;phase:PhaseFilter;deadline:DeadlineFilter;location:LocationFilter;q:string;cpv:string;wadium:WadiumFilter;radius:number;lat:number;lon:number;limit:number;workspaceId:string;asOf:string;afterCreated:string|null;afterId:string|null;fingerprint:string};
 export type IndexCounts={phaseCounts:Record<string,number>;locationCounts:Record<string,number>;worksiteSubsetCounts:{partial:number;multi:number};deadlineCounts:Record<string,number>;total:number;workspaceTotal:number;mapTotal:number};
 type Cursor={v:1;scope:string;asOf:string;created:string;id:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,7 +29,7 @@ function number(raw:string|null,min:number,max:number,fallback:number,label:stri
  return n;
 }
 export function parseIndexQuery(params:URLSearchParams,workspaceId:string,profile:Geometry,now=new Date()):IndexQuery{
- for(const key of ["format","workspaceId","phase","deadline","location","q","radius","limit","cursor"]){
+ for(const key of ["format","workspaceId","phase","deadline","location","q","radius","limit","cursor","cpv","wadium"]){
   if(params.getAll(key).length>1)throw new TenderIndexInputError("Powtórzony parametr listy.");
  }
  const format=option(params.get("format"),["index","map"] as const,"index","widok");
@@ -37,12 +38,15 @@ export function parseIndexQuery(params:URLSearchParams,workspaceId:string,profil
  const location=option(params.get("location"),INDEX_LOCATIONS,"local","miejsce");
  const q=(params.get("q")??"").trim();
  if(q.length>100||/[\u0000-\u001f]/u.test(q))throw new TenderIndexInputError("Wpisz maksymalnie 100 znaków wyszukiwania.");
+ const cpv=normalizeCpvFilter(params.get("cpv")??"");
+ if(cpv===null)throw new TenderIndexInputError("Nieprawidłowy kod CPV.");
+ const wadium=option(params.get("wadium"),Object.keys(WADIUM_FILTERS) as WadiumFilter[],"all","wadium");
  const initialRadius=Number(profile.radius_km??defaults.radius_km);
  const radius=number(params.get("radius"),1,MAX_RADIUS_KM,Math.max(1,Math.min(MAX_RADIUS_KM,initialRadius)),"promień");
  const lat=Number(profile.center_lat??defaults.center_lat),lon=Number(profile.center_lon??defaults.center_lon);
  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new TenderIndexInputError("Nieprawidłowy środek profilu.");
  const limit=number(params.get("limit"),1,format==="map"?250:100,format==="map"?250:30,"liczba wyników",true);
- const fingerprint=createHash("sha256").update(JSON.stringify([workspaceId,format,phase,deadline,location,q,radius,lat,lon,limit])).digest("hex");
+ const fingerprint=createHash("sha256").update(JSON.stringify([workspaceId,format,phase,deadline,location,q,radius,lat,lon,limit,...(cpv||wadium!=="all"?[cpv,wadium]:[])])).digest("hex");
  let asOf=now.toISOString(),afterCreated:string|null=null,afterId:string|null=null;
  const raw=params.get("cursor");
  if(raw!==null){
@@ -53,7 +57,7 @@ export function parseIndexQuery(params:URLSearchParams,workspaceId:string,profil
    asOf=c.asOf;afterCreated=c.created;afterId=c.id;
   }catch{throw new TenderIndexInputError("Filtry lub dane strony uległy zmianie. Zacznij listę od początku.");}
  }
- return {format,phase,deadline,location,q,radius,lat,lon,limit,workspaceId,asOf,afterCreated,afterId,fingerprint};
+ return {format,phase,deadline,location,q,cpv,wadium,radius,lat,lon,limit,workspaceId,asOf,afterCreated,afterId,fingerprint};
 }
 export function indexCursor(query:IndexQuery,row:{created_at:string;id:string}){
  const c:Cursor={v:1,scope:query.fingerprint,asOf:query.asOf,created:row.created_at,id:row.id};
@@ -62,3 +66,6 @@ export function indexCursor(query:IndexQuery,row:{created_at:string;id:string}){
 export function indexRpcArgs(q:IndexQuery){
  return {p_workspace:q.workspaceId,p_phase:q.phase,p_deadline:q.deadline,p_location:q.location,p_query:q.q,p_lat:q.lat,p_lon:q.lon,p_radius:q.radius,p_as_of:q.asOf,p_limit:q.limit,p_after_created:q.afterCreated,p_after_id:q.afterId,p_map:q.format==="map"};
 }
+
+export function advancedIndex(q:IndexQuery){return Boolean(q.cpv||q.wadium!=="all");}
+export function advancedIndexRpcArgs(q:IndexQuery){return {...indexRpcArgs(q),p_cpv:q.cpv,p_wadium:q.wadium};}
