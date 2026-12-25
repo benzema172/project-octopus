@@ -1,0 +1,28 @@
+import {beforeEach,expect,test,vi} from "vitest";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),insert:vi.fn(),eq:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));
+vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));
+vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));
+vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+vi.mock("@/lib/tenders/rate-archive",()=>import("../lib/tenders/rate-archive"));
+vi.mock("@/lib/tenders/market-observation",()=>import("../lib/tenders/market-observation"));
+import {GET,POST} from "../app/api/company/tenders/rate-archive/route";
+const ws="10000000-0000-4000-8000-000000000001",url="https://test.local/api/company/tenders/rate-archive";
+const source={caseTitle:"Test",reference:"REF",estimateDate:"2025-01-01",sourceFile:"test.xlsx",sourceSha256:"a".repeat(64),sourceSheet:"FULL",priceBasis:"materials_labor_only"};
+const line={...source,sourceRow:1,positionId:"P1",label:"Kostka brukowa",unit:"m2",quantity:10,unitPriceNet:130,linePriceNet:1300,material:100,laborHours:1,laborRate:30,specialistHours:null,specialistRate:null,equipment:null,transport:null,disposal:null,other:null,sourceReference:"P1",notes:"",status:"historical_estimate_not_offer"};
+const file={schema:"tenderloop-historical-estimates-v1",sources:[{...source,accepted:1}],rows:[line]},body={workspaceId:ws,file,confirmed:true};
+let rows:unknown[]=[];
+beforeEach(()=>{vi.clearAllMocks();rows=[];m.user.mockResolvedValue({id:"actor"});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);m.insert.mockResolvedValue({error:null});m.from.mockImplementation(()=>{const q={select:()=>q,eq:(...x:unknown[])=>{m.eq(...x);return q;},is:()=>q,order:()=>q,limit:()=>Promise.resolve({data:rows,count:rows.length,error:null}),insert:m.insert};return q;});});
+const post=(b:unknown,origin="https://test.local")=>new Request(url,{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(b)});
+test("admin confirmation and isolated append-only batch; repeat deduplicated and conflict rejected",async()=>{
+ m.user.mockResolvedValueOnce(null);expect((await GET(new Request(url+"?workspaceId="+ws))).status).toBe(401);
+ m.access.mockResolvedValueOnce(false);expect((await POST(post(body))).status).toBe(403);
+ expect((await POST(post(body,"https://other.invalid"))).status).toBe(403);
+ expect((await POST(post({...body,confirmed:false}))).status).toBe(400);expect(m.insert).not.toHaveBeenCalled();
+ expect(await (await POST(post(body))).json()).toEqual({saved:1,duplicate:0,rows:1});
+ expect(m.access).toHaveBeenCalledWith(expect.objectContaining({level:"admin",workspaceId:ws}));
+ const event=m.insert.mock.calls[0][0][0];expect(event).toMatchObject({workspace_id:ws,tender_id:null,actor_id:"actor",kind:"historical_rate_archive_imported",detail:{reference:"REF",rows:[{equipment:null}]}});
+ rows=[{id:event.id,detail:event.detail}];expect(await (await POST(post(body))).json()).toEqual({saved:0,duplicate:1,rows:1});
+ expect((await POST(post({...body,file:{...file,rows:[{...line,notes:"other"}]}}))).status).toBe(409);
+ const h=await (await GET(new Request(url+"?workspaceId="+ws))).json();expect(h.rows).toBe(1);expect(h.sources[0]).toMatchObject({reference:"REF",rows:1});expect(h.sources[0]).not.toHaveProperty("notes");expect(m.eq).toHaveBeenCalledWith("workspace_id",ws);
+});

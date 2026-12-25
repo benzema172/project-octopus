@@ -4,7 +4,7 @@ const fields=["material","labor_hours","equipment","transport","disposal","other
 const obj=(x:unknown):Record<string,unknown>=>x&&typeof x==="object"&&!Array.isArray(x)?x as Record<string,unknown>:{};
 const normalized=(x:string)=>x.normalize("NFC").trim().toLocaleLowerCase("pl-PL").replace(/\s+/gu," ");
 const fold=(x:string)=>normalized(x).normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
-const unitKey=(x:string)=>fold(x).replace(/^m(?:²|\^2)$/u,"m2").replace(/^m(?:³|\^3)$/u,"m3");
+const unitKey=(x:string)=>fold(x).replace(/^m(?:²|\^2)$/u,"m2").replace(/^m(?:³|\^3)$/u,"m3").replace(/^(szt|kpl|mb|kg|t|h|r-g)\.$/u,"$1");
 const good=(x:unknown):x is number=>typeof x==="number"&&Number.isFinite(x)&&x>=0;
 const tokens=(x:string)=>fold(x).match(/[a-z]+\d*|\d+(?:[.,]\d+)?/g)??[];
 const spec=(x:string)=>tokens(x).filter(t=>/\d/.test(t)).map(t=>t.replace(",",".")).sort().join("|");
