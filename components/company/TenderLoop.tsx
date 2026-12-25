@@ -26,6 +26,8 @@ import TenderOpenNexusCandidates from "./TenderOpenNexusCandidates";
 import TenderLocalBipCoverage from "./TenderLocalBipCoverage";
 import TenderPersonalProfiles from "./TenderPersonalProfiles";
 import TenderBkManual from "./TenderBkManual";
+import {TenderExclusions,TenderExclusionAction,useTenderExclusions,type ExclusionView} from "./TenderExclusions";
+import {toExclusionQuery,exclusionReason} from "@/lib/tenders/exclusions";
 import TenderFavoriteFilters from "./TenderFavoriteFilters";
 import {normalizeCpvFilter,WADIUM_FILTERS,type WadiumFilter,type FavoriteCriteria} from "@/lib/tenders/saved-filters";
 import TenderPlannedInvestments from "./TenderPlannedInvestments";
@@ -86,7 +88,7 @@ type Tender = {
   latitude?: number | null; longitude?: number | null; distance_km?: number | null; location_accuracy_km?: number | null; source?: string | null;
   source_url?: string | null; procedure_url?: string | null; revision_key?:string|null; status: Phase; offer_deadline?: string | null;
   questions_deadline?: string | null; site_visit_at?: string | null; wadium?: number | string | null;
-  search_reason?: string | null; notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
+  search_reason?: string | null; exclusion_reason?:string|null; notes?: string | null; formal_checklist?: unknown; updated_at?: string | null;
 } & TenderValue & PlannedTenderValue & GeoReviewFields & WorksiteFields;
 type Settings = { enabled: boolean; radius_km: number; center_lat: number | null; center_lon: number | null; area_label: string; keywords: string[]; sources: string[]; industries: Industry[] } & StoredValueThresholds;
 type Run = { run_key?:string; id?: string; status?: string; started_at?: string; finished_at?: string; created_at?: string; error?: string | null; message?: string | null; details?: unknown; summary?: unknown };
@@ -615,7 +617,7 @@ function TenderQuickFacts({tender}:{tender:Tender}){
     <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
   </dl>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare}: {tenders:Tender[];compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare,exclusionControls}: {tenders:Tender[];exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
@@ -623,6 +625,7 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
+    {exclusionControls?.(tender)}
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
       {onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}
@@ -691,6 +694,12 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [deadlineFilter,setDeadlineFilter]=useState<DeadlineFilter>("open");
   const [cpv,setCpv]=useState(""),[cpvInput,setCpvInput]=useState(""),[cpvError,setCpvError]=useState("");
   const [wadiumFilter,setWadiumFilter]=useState<WadiumFilter>("all");
+  const exclusion=useTenderExclusions(workspaceId,userId);
+  const exclusionScope=workspaceId+":"+userId;
+  const [exclusionView,setExclusionView]=useState<{scope:string;mode:ExclusionView}>({scope:exclusionScope,mode:"visible"});
+  const exclusionMode=exclusionView.scope===exclusionScope?exclusionView.mode:"visible";
+  const setExclusionMode=(mode:ExclusionView)=>setExclusionView({scope:exclusionScope,mode});
+  const exclusionQuery=exclusionMode==="all"?null:toExclusionQuery(exclusion.state,exclusionMode);
   const [previewRadius,setPreviewRadius]=useState<number|null>(null);
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -730,7 +739,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   }, []);
   const stablePhrase=useDebounced(phrase,250),stableRadius=useDebounced(previewRadius,250);
   const agendaView=view==="deadlines"||(view==="detail"&&returnView==="deadlines");
-  const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius,cpv,wadium:wadiumFilter};
+  const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius,cpv,wadium:wadiumFilter,exclusions:exclusionQuery};
   const pageSize=30;
   const criteria=buildReadQuery("index",filters,pageSize);
   const pagingKey=`${workspaceId}:${reload}:${criteria}`;
@@ -842,11 +851,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const currentMapError=!rawPending&&mapError?.key===mapKey?mapError.message:null;
   const pendingIndex=!indexReady&&!currentIndexError;
   const pendingMap=!mapReady&&!currentMapError;
-  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");};
-  const changePhase=(phase:string)=>{setPaging(null);setAgendaPaging(null);setFilter(phase);};
+  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");setExclusionMode("visible");};
+  const changePhase=(phase:string)=>{setPaging(null);setAgendaPaging(null);setExclusionMode("visible");setFilter(phase);};
   const changeLocation=(location:LocationFilter)=>{setPaging(null);setAgendaPaging(null);setLocationFilter(location);};
   const changeDeadline=(deadline:DeadlineFilter)=>{setPaging(null);setDeadlineFilter(deadline);};
-  const advancedLabel=(cpv?" · CPV "+(cpv==="unknown"?"nieustalone":cpv):"")+(wadiumFilter!=="all"?" · wadium "+WADIUM_FILTERS[wadiumFilter]:"");
+  const advancedLabel=(exclusionQuery?" · "+(exclusionMode==="hidden"?"Ukryte":"Wykluczenia aktywne"):"")+(cpv?" · CPV "+(cpv==="unknown"?"nieustalone":cpv):"")+(wadiumFilter!=="all"?" · wadium "+WADIUM_FILTERS[wadiumFilter]:"");
   const currentFavorite:FavoriteCriteria={phase:filter,deadline:deadlineFilter,location:locationFilter,q:phrase,radius:previewRadius,cpv,wadium:wadiumFilter};
   const applyFavorite=(v:FavoriteCriteria)=>{setPaging(null);setAgendaPaging(null);setFilter(v.phase);setDeadlineFilter(v.deadline);setLocationFilter(v.location);setPhrase(v.q);setPreviewRadius(v.radius===null?null:Math.min(radiusMax,v.radius));setCpv(v.cpv);setCpvInput(v.cpv);setCpvError("");setWadiumFilter(v.wadium);};
   const changePhrase=(value:string)=>{setPaging(null);setAgendaPaging(null);setPhrase(value.slice(0,100));};
@@ -873,14 +882,15 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     <div className={styles.field}><span>CPV z pierwotnego ogłoszenia</span><form className={styles.searchControl} onSubmit={e=>{e.preventDefault();const v=normalizeCpvFilter(cpvInput);if(v===null){setCpvError("Podaj 2–8 cyfr lub pełny kod z cyfrą kontrolną.");return;}setCpvError("");setPaging(null);setCpv(v);setCpvInput(v);}}><input aria-label="Kod CPV" value={cpvInput} maxLength={10} placeholder="np. 45 lub 45231300" onChange={e=>setCpvInput(e.target.value)}/><button type="submit" className={styles.button}>Filtruj</button><button type="button" className={styles.button} onClick={()=>{setPaging(null);setCpv("");setCpvInput("");setCpvError("");}}>×</button></form>{cpvError&&<small role="alert">{cpvError}</small>}<button type="button" className={styles.button} onClick={()=>{setPaging(null);setCpv("unknown");setCpvInput("unknown");setCpvError("");}}>Nieustalone CPV</button><small>Aktywny: {cpv==="unknown"?"Nieustalone":cpv||"Dowolny"}; starsze rekordy i sprawy po zmianie bez potwierdzenia CPV są nieustalone.</small></div>
     <Field label="Wadium (zapisana kwota)"><select value={wadiumFilter} onChange={e=>{setPaging(null);setWadiumFilter(e.target.value as WadiumFilter);}}>{Object.entries(WADIUM_FILTERS).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select><small>0 zł oznacza wpisaną kwotę, nie dowód z aktu zamówienia.</small></Field>
     <div className={styles.full}><TenderFavoriteFilters key={workspaceId+":"+userId} workspaceId={workspaceId} current={currentFavorite} onApply={applyFavorite}/></div>
+    <div className={styles.full}><TenderExclusions key={workspaceId+":"+userId} {...exclusion} mode={exclusionMode==="all"?"all":exclusionQuery?exclusionMode:"visible"} count={countsData?.excludedTotal} onMode={mode=>{setPaging(null);setExclusionMode(mode);}}/></div>
     <div className={styles.filterTools}><TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/><small>Wyszukiwanie w ogłoszeniach i do 40 zapisanych wyciągach, nie w całych dokumentach.</small></div>
   </div>;
   const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki…</p>:null;
   const quickChange=(tender:Tender,status:Phase)=>{
     void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano etap: ${PHASES[status].toLowerCase()}.`).then(ok=>{if(ok&&status==="formal")selectTender(tender.id);});
   };
-  const cardProps={profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange};
-  const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setFilter(phase);setLocationFilter(location);navigate("cases");};
+  const cardProps={profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
+  const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
   return <main className={`co-page ${styles.shell}`}>
     <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
