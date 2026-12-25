@@ -1,0 +1,12 @@
+.root{display:grid;gap:12px;min-width:0;max-width:100%}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.card{margin:0;padding:12px;min-width:0;max-width:100%;border:1px solid rgba(127,140,160,.28);border-radius:12px;display:grid;gap:9px;overflow-wrap:anywhere;box-sizing:border-box}
+.card h3{margin:0;font-size:1rem}
+.card p{margin:0}
+.card input{min-width:0;max-width:100%;box-sizing:border-box}
+.wrap{overflow-wrap:anywhere;word-break:break-word}
+.scroll{overflow:auto;max-height:520px;min-width:0;max-width:100%;border:1px solid rgba(127,140,160,.3);background:#fff;border-radius:6px;overscroll-behavior:contain}
+.scroll img{display:block}
+.check{display:flex;align-items:flex-start;gap:8px;line-height:1.4}
+.check input{flex:0 0 auto;margin-top:3px}
+@media(max-width:650px){.grid{grid-template-columns:minmax(0,1fr)}.card{padding:9px}}
