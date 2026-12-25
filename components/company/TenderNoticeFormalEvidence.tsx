@@ -24,7 +24,7 @@ export function NoticeFormalFacts({evidence}:{evidence:NoticeFormalEvidence}){
 }
 export function NoticeFormalExcerpts({evidence}:{evidence:NoticeFormalEvidence}){
  const excerpts=[...(evidence.wadiumQuote?[evidence.wadiumQuote]:[]),...evidence.qualifications,...(evidence.visit?[evidence.visit]:[])];
- return excerpts.length?<div className={styles.noticeFormalExcerpts}>{excerpts.map((e,i)=><div key={e.field+"-"+i}><small>BZP {e.field} · {e.fragment?"fragment":"odczyt pola"}</small><p>{e.text}</p></div>)}</div>:<p className={styles.muted}>Nie znaleziono wystarczająco jednoznacznego fragmentu. Sprawdź ogłoszenie i SWZ.</p>;
+ return excerpts.length||evidence.wadiumNoQuote?<div className={styles.noticeFormalExcerpts}>{evidence.wadiumNoQuote&&<div><small>BZP 6.4 · odczyt pola</small><p>{evidence.wadiumNoQuote}</p></div>}{excerpts.map((e,i)=><div key={e.field+"-"+i}><small>BZP {e.field} · {e.fragment?"fragment":"odczyt pola"}</small><p>{e.text}</p></div>)}</div>:<p className={styles.muted}>Nie znaleziono wystarczająco jednoznacznego fragmentu. Sprawdź ogłoszenie i SWZ.</p>;
 }
 export default function TenderNoticeFormalEvidence({events,changed}:{events:readonly NoticeEvent[];changed:boolean}){
  const row=originalFormalEvent(events);if(!row)return null;

@@ -55,6 +55,13 @@ describe("TenderLoop official scanner", () => {
     expect(result.notices.find(n=>n.external_id.endsWith("/01"))?.official_formal_evidence).toMatchObject({wadium:"yes",wadiumAmount:12000,security:"no"});
     expect(result.notices.find(n=>n.external_id.endsWith("/02"))?.official_formal_evidence).toBeUndefined();
   });
+  it("captures exact no-wadium quote only from visible original BZP field",async()=>{
+    const no="<p>6.4.) Zamawiający wymaga wadium: Nie</p><p>6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Nie</p>";
+    const rows=[bzpRow({htmlBody:no}),bzpRow({noticeNumber:"2025/BZP 00512346/01",htmlBody:"<script>"+no+"</script>"}),bzpRow({noticeNumber:"2025/BZP 00512347/02",htmlBody:no})];
+    const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?rows:[])))});
+    expect(result.notices.find(n=>n.external_id==="2025/BZP 00512345/01")?.official_formal_evidence?.wadiumNoQuote).toBe("Zamawiający wymaga wadium: Nie");
+    expect(result.notices.filter(n=>n.official_formal_evidence?.wadiumNoQuote)).toHaveLength(1);
+  });
   it("discards conflicting formal snapshots for duplicate exact original notice identities",async()=>{
     const yes="<p>6.4.) Zamawiający wymaga wadium: Tak</p>",no="<p>6.4.) Zamawiający wymaga wadium: Nie</p>";
     const result=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:typed(vi.fn(async(input:URL)=>Response.json(input.searchParams.get("OrderType")==="Works"?[bzpRow({htmlBody:yes}),bzpRow({htmlBody:no})]:[])))});
