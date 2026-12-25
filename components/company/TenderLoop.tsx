@@ -56,6 +56,8 @@ import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderCompanyEvidence from "./TenderCompanyEvidence";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
 import TenderFormDraft from "./TenderFormDraft";
+import TenderLocalOriginals from "./TenderLocalOriginals";
+import {originalScope} from "@/lib/tenders/local-originals";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderResultWatch from "./TenderResultWatch";
 import TenderPreparationTasks from "./TenderPreparationTasks";
@@ -493,7 +495,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
     </form>
   </details>;
 }
-function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit }: { now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canApprove, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit }: { now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>("decision");
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
@@ -580,6 +582,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
     </section>
     <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
+    {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
     <DocumentRevisions workspaceId={workspaceId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
     </>}
     {view==="questions"&&<Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
@@ -660,7 +663,7 @@ function AgendaRows({rows,onSelect,reference}:{rows:AgendaRow[];onSelect:(id:str
   </section>)}</div>;
 }
 
-export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: { workspaceId: string; canWrite: boolean; canApprove: boolean; canSettings: boolean }) {
+export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSettings }: { workspaceId: string; userId:string; canWrite: boolean; canApprove: boolean; canSettings: boolean }) {
   const [indexResult,setIndexResult]=useState<ReadResult|null>(null);
   const [mapResult,setMapResult]=useState<ReadResult|null>(null);
   const [metadata,setMetadata]=useState<{workspaceId:string;settings?:Partial<Settings>|null;runs:Run[]}|null>(null);
@@ -981,7 +984,7 @@ export function TenderLoop({ workspaceId, canWrite, canApprove, canSettings }: {
           <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
           <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail now={now} key={selected} workspaceId={workspaceId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
   </main>;
