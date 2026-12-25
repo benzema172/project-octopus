@@ -8,6 +8,7 @@ import {DrawingHotspot,DrawingMatchRows,DrawingMeasurementLinks,drawingCompariso
 import {drawingLabelCitation,drawingLabelKey,OCR_MIN_REVIEW_CONFIDENCE,validOcrRotation,type OcrRotation} from '@/lib/tenders/drawing-ocr-layout';
 import {readLocalDrawingOcr} from '@/lib/tenders/local-drawing-ocr';
 import TenderDrawingBatchIndex from './TenderDrawingBatchIndex';
+import type {DrawingBatch} from '@/lib/tenders/drawing-batch-index';
 import {readLocalPdfPage,type LocalPdfPage} from '@/lib/tenders/local-pdf-preview';
 import {calibrate,makeTakeoffRow,manualCorrection,measure,normalizedClick,validatePoint,quantityNumber,MAX_POINTS,MAX_ROWS,type Calibration,type MeasureKind,type Point,type TakeoffRow} from '@/lib/tenders/pdf-takeoff';
 import styles from './TenderLoop.module.css';
@@ -25,8 +26,8 @@ function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;
   {id!==undefined&&p[0]&&<text x={p[0].x+marker*1.6} y={Math.max(marker*4,p[0].y-marker*1.5)} fontSize={marker*3.3} fill={color(kind)} stroke="#fff" strokeWidth={marker*.26} paintOrder="stroke">{id}</text>}
  </g>;
 }
-type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
-function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence}:Props){
+type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;cachedLibrary?:DrawingBatch[];onLibraryChange?:(library:DrawingBatch[])=>void;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
+function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence,cachedLibrary,onLibraryChange}:Props){
  const [file,setFile]=useState<File|null>(null),[page,setPage]=useState(String(requested?.page??1)),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
  const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<string|null>(null),[pinnedLabel,setPinnedLabel]=useState<string|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
  const [batchBusy,setBatchBusy]=useState(false);
@@ -140,7 +141,7 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
  <div className={s.grid}><label className={styles.field}>PDF (maks. 10 MiB)<input type="file" accept=".pdf,application/pdf" disabled={busy||batchBusy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);}}/></label><label className={styles.field}>Strona (1–200)<input type="number" min={1} max={200} step={1} value={page} disabled={busy||batchBusy} onChange={e=>setPage(e.target.value)}/></label></div>
  <div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>void open()} disabled={!file||busy||batchBusy}>Otwórz rysunek do pomiarów</button>{loading&&busy&&<button type="button" onClick={()=>{active.current?.abort();setNotice('Anulowano.');}}>Anuluj</button>}</div>
  {notice&&<p role="status">{notice}</p>}
- <TenderDrawingBatchIndex doc={doc} file={file} index={index} documentKey={documentKey} map={projectMap} disabled={busy} onBusyChange={setBatchBusy} onOpenPage={(n,sha,key)=>void open(n,sha,key)}/>
+ <TenderDrawingBatchIndex doc={doc} file={file} index={index} documentKey={documentKey} map={projectMap} disabled={busy} onBusyChange={setBatchBusy} onOpenPage={(n,sha,key)=>void open(n,sha,key)} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>
  {doc&&<>
   <p className={s.wrap}><strong>{doc.name} · strona {doc.page}/{doc.total}</strong><br/><small>SHA-256: {doc.sha256} · raster {doc.geometry.width} × {doc.geometry.height} px</small></p>
   <div className={s.modes}>{([['calibration','Kalibracja'],['length','Długość'],['area','Powierzchnia'],['count','Licznik symboli']] as const).map(([k,name])=><button type="button" key={k} className={styles.button} aria-pressed={mode===k} style={{borderColor:color(k),background:mode===k?color(k):undefined,color:mode===k?'white':undefined}} disabled={busy} onClick={()=>choose(k)}>{name}</button>)}</div>
