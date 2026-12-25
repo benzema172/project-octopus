@@ -55,6 +55,7 @@ import TenderClarificationImpact from "./TenderClarificationImpact";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderCompanyEvidence from "./TenderCompanyEvidence";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
+import TenderFormDraft from "./TenderFormDraft";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderResultWatch from "./TenderResultWatch";
 import TenderPreparationTasks from "./TenderPreparationTasks";
@@ -546,6 +547,7 @@ function TenderDetail({ workspaceId, detail, profile, canWrite, canApprove, busy
       {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
     <TenderQualificationMatrix key={`matrix-${tender.id}-${tender.updated_at??""}`} checklist={tender.formal_checklist} wadium={tender.wadium} canWrite={canWrite} busy={busy} pendingClarifications={detail.pendingClarifications?.length??0} onSave={rows=>mutate("saveQualificationMatrix",{tenderId:tender.id,caseVersion:tender.updated_at,rows},"Zapisano macierz kwalifikacji.")}/>
+    {canApprove&&["detailed","priced"].includes(tender.status)&&<TenderFormDraft key={`form-draft-${workspaceId}-${tender.id}-${tender.updated_at??""}-${detail.pendingClarifications?.length??0}`} tender={{...tender,pending:detail.pendingClarifications?.length??0}}/>}
     <TenderSubcontractScope input={{documents:detail.documents,notes:tender.notes}}/>
     <TenderBuyerHistory key={tender.id+":"+(tender.updated_at??"")} workspaceId={workspaceId} tenderId={tender.id} buyer={tender.buyer}/>
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
