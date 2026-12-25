@@ -42,6 +42,7 @@ import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderPdfCompare from "./TenderPdfCompare";
 import TenderPdfTakeoff from "./TenderPdfTakeoff";
+import {upsertDrawingEvidence,type DrawingPageEvidence} from "@/lib/tenders/drawing-estimate-links";
 import TenderTechnicalContradictions from "./TenderTechnicalContradictions";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
@@ -262,7 +263,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
   </form>;
 }
 
-function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate }) {
+function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void }) {
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
@@ -274,7 +275,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
     <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}`}/>}
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence}/>}
     <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
@@ -516,6 +517,11 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
 function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canApprove, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit,onSelect }: { onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>("decision");
+  const [drawingPages,setDrawingPages]=useState<DrawingPageEvidence[]>([]);
+  const documentKey=detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|");
+  const onDrawingEvidence=useCallback((page:DrawingPageEvidence)=>setDrawingPages(old=>upsertDrawingEvidence(old,page)),[]);
+  const documentTarget=useRef<string|null>(null);
+  useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist);
   const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(view==="estimate"&&!confirmExit())return;setView(next);};
@@ -604,11 +610,11 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
     <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
-    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} />
+    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} />
     </>}
     {view==="questions"&&<Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} tenderId={tender.id}
-      key={tender.id} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved} onDraftChange={onDraftChange}/>:<section className={`${styles.panel} ${styles.stack}`}><h3>Kosztorys po decyzji Bierz 2</h3><p className={styles.muted}>Najpierw potwierdź dopuszczenie do analizy formalnej i szczegółowej w zakładce Status i decyzja. Samo obserwowanie przetargu nie uruchamia wyceny.</p><div><button type="button" className={styles.button} onClick={()=>setView("decision")}>Przejdź do statusu i decyzji</button></div></section>)}
+      key={tender.id} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved} onDraftChange={onDraftChange} drawingPages={drawingPages} documentKey={documentKey} documents={detail.documents} onDocument={id=>{if(!confirmExit())return;documentTarget.current=id;setView("documents");}}/>:<section className={`${styles.panel} ${styles.stack}`}><h3>Kosztorys po decyzji Bierz 2</h3><p className={styles.muted}>Najpierw potwierdź dopuszczenie do analizy formalnej i szczegółowej w zakładce Status i decyzja. Samo obserwowanie przetargu nie uruchamia wyceny.</p><div><button type="button" className={styles.button} onClick={()=>setView("decision")}>Przejdź do statusu i decyzji</button></div></section>)}
     {view==="market"&&<TenderMarketComparison key={tender.id} workspaceId={workspaceId} tenderId={tender.id} revision={detail.estimates?.revision??0} canFreeze={canApprove&&["detailed","priced"].includes(tender.status)&&!!tender.offer_deadline&&deadlineInfo(tender.offer_deadline).state!=="past"} canWrite={canWrite} busy={busy} mutate={mutate}/>}
   </div>;
 }

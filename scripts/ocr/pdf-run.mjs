@@ -1,5 +1,6 @@
 // A disposable dedicated worker; no PDF URLs, document viewer, script engine, form initialization or network uploads.
 import { PDFiumLibrary } from './pdfium-browser.mjs';
+import { extractPdfLabels } from './pdf-labels.mjs';
 const MAX_INPUT=10*1024*1024,MAX_PAGES=200,MAX_PIXELS=4_000_000,MAX_IMAGE=2*1024*1024;
 let started=false;
 self.onmessage=async({data})=>{
@@ -7,7 +8,7 @@ self.onmessage=async({data})=>{
  started=true;
  let library,doc,page,canvas,ocrWorker;
  try{
-  const {bytes,pageNumber,previewOnly,scopePages}=data??{};
+  const {bytes,pageNumber,previewOnly,scopePages,includeLabels}=data??{};
   const scope=scopePages!==undefined;
   if(scope&&(!Array.isArray(scopePages)||scopePages.length<1||scopePages.length>5||new Set(scopePages).size!==scopePages.length||scopePages.some(n=>!Number.isInteger(n)||n<1||n>MAX_PAGES)))throw Error("input");
   if(!(bytes instanceof ArrayBuffer)||bytes.byteLength<8||bytes.byteLength>MAX_INPUT||(!scope&&(!Number.isInteger(pageNumber)||pageNumber<1||pageNumber>MAX_PAGES)))throw Error('input');
@@ -41,9 +42,10 @@ self.onmessage=async({data})=>{
   if(encoded.size>MAX_IMAGE)encoded=await canvas.convertToBlob({type:'image/jpeg',quality:0.72});
   if(encoded.size>MAX_IMAGE||encoded.size<=0)throw Error('image');
   const image=await encoded.arrayBuffer();
+  const labels=previewOnly===true&&includeLabels===true?extractPdfLabels(page,width,height):undefined;
   // Destroy PDF state before loading OCR to reduce overlapping working sets.
   page.close();page=null;doc.destroy();doc=null;library.destroy();library=null;canvas.width=1;canvas.height=1;
-  if(previewOnly===true){self.postMessage({image,pageCount,geometry:{originalWidth:w,originalHeight:h,width,height}},[image]);return;}
+  if(previewOnly===true){self.postMessage({image,pageCount,geometry:{originalWidth:w,originalHeight:h,width,height},...(labels?{drawingLabels:labels}:{})},[image]);return;}
   ocrWorker=new Worker(new URL('./run.js',import.meta.url));
   const result=await new Promise((resolve,reject)=>{
    ocrWorker.onerror=()=>reject(Error('ocr'));
