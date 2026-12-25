@@ -72,3 +72,13 @@ export function buildResultWatch(cases:ResultWatchCase[],events:ResultWatchEvent
  }).sort((a,b)=>Number(b.dueToday)-Number(a.dueToday)||Date.parse(a.deadline)-Date.parse(b.deadline)||a.id.localeCompare(b.id));
  return {asOf:now.toISOString(),checkedCases:scoped.length,total,eventTruncated,caseTruncated:scoped.length<total,rows,totals:{awaiting:rows.filter(r=>!["selected","cancelled"].includes(r.status)).length,selected:rows.filter(r=>r.status==="selected").length,cancelled:rows.filter(r=>r.status==="cancelled").length}};
 }
+
+/** Strict cancellation, scoped to a complete history for one case. */
+export function cancelledAwardEvidence(c:ResultWatchCase,rows:ResultWatchEvent[],now:Date){
+ const awards=rows.filter(r=>r.kind==="market_award_logged");
+ const result=latest(awards,now,c);
+ if(result.uncertain||result.value?.outcome!=="cancelled")return null;
+ const matches=awards.filter(r=>{const e=evidence(r,now);return e?.publishedAt===result.value?.publishedAt&&e?.outcome==="cancelled";});
+ if(matches.length!==1)return null;
+ return {eventId:matches[0].id,publishedAt:result.value.publishedAt,sourceUrl:result.value.sourceUrl};
+}
