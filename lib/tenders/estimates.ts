@@ -1,3 +1,4 @@
+import {validSubcontractPackages,type SubcontractPackage} from "./subcontractor-comparison";
 import {costRecipeMatches,describeCostRecipe,type CostRecipe} from "./cost-recipe";
 import {materialPurchaseBasisMatches,describeMaterialPurchaseBasis,type MaterialPurchaseBasis} from "./material-purchase-basis";
 import {dewateringPlanMatches,describeDewateringPlan,duplicateDewateringRows,type DewateringPlan} from "./dewatering-plan";
@@ -54,6 +55,8 @@ export interface EstimateInput {
   revision?: number;
   /** Explicit review decisions for relevant construction cost groups. */
   scope_checks?: ScopeDecisions;
+  /** Private offer comparisons, never included in direct costs automatically. */
+  subcontractor_comparisons?: SubcontractPackage[];
 }
 export interface EstimateIssue {
   severity: "error" | "warning";
@@ -119,6 +122,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
     report("invalid_value", "revision", "Numer rewizji musi być nieujemną liczbą całkowitą.");
   }
   if (cfg.scope_checks!==undefined&&!validScopeDecisions(cfg.scope_checks)) report("invalid_value","scope_checks","Nieprawidłowe rozstrzygnięcia kontroli zakresu.");
+  if(cfg.subcontractor_comparisons!==undefined&&!validSubcontractPackages(cfg.subcontractor_comparisons))report("invalid_value","subcontractor_comparisons","Nieprawidłowe dane porównania ofert podwykonawców.");
   if (!Array.isArray(cfg.rows)) report("invalid_input", "rows", "Podaj tablicę pozycji.");
   const valid: EstimateRow[] = [];
   const pending: EstimateRow[] = [];

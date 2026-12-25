@@ -476,7 +476,7 @@ export async function POST(request:Request){
         const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","material_purchase_basis","cost_recipe","labor_hours","equipment","equipment_plan","dewatering_plan","transport","transport_plan","soil_balance","disposal","other","note","pricing_state","document_revision","price_reference","full_scope_note"];
         return Object.fromEntries(keys.filter(k=>k in x).map(k=>[k,x[k]]));
       };
-      const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate,scope_checks:data.scope_checks??{}};
+      const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate,scope_checks:data.scope_checks??{},...(data.subcontractor_comparisons===undefined?{}:{subcontractor_comparisons:data.subcontractor_comparisons})};
       const issues=validateEstimate(snapshot);
       if(tender.status==="priced"&&issues.some(x=>x.severity==="error"))
         throw new InputError("Wróć do analizy szczegółowej, aby zapisać niekompletną rewizję.",409);
