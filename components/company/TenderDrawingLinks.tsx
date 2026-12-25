@@ -1,0 +1,59 @@
+"use client";
+import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {canCompareQuantity,type DrawingLabel,type DrawingMatch,type DrawingCostRow} from '@/lib/tenders/drawing-estimate-links';
+import type {TakeoffRow} from '@/lib/tenders/pdf-takeoff';
+import s from './TenderPdfTakeoff.module.css';
+import base from './TenderLoop.module.css';
+const money=new Intl.NumberFormat('pl-PL',{style:'currency',currency:'PLN'});
+const number=(n:number)=>n.toLocaleString('pl-PL',{maximumFractionDigits:4});
+const origin={boq:'Przedmiar',design:'Projekt',added:'Uzupełnienie'};
+const kinds={exact_text:'Zgodny opis',material_context:'Materiał + kontekst',material_uncertain:'Niejednoznaczne',symbol_reference:'Oznaczenie w odwołaniu',related_layer:'Możliwa warstwa powiązana'};
+
+export function DrawingMatchRows({matches,revision,compact=false}:{matches:DrawingMatch[];revision:number;compact?:boolean}){
+ return <><small>Rewizja kosztorysu: {revision||'brak'} · do 12 kandydatów, nie automatyczne przypisanie.</small>
+ {!matches.length?<p>Nie znaleziono wystarczającego dopasowania w zapisanej wycenie. Sprawdź legendę lub doprecyzuj opis.</p>:matches.slice(0,compact?4:12).map(m=><article key={m.row.id} className={s.matchRow}>
+  <strong>{m.row.label}</strong><small className={s.matchBadge} data-kind={m.kind}>{kinds[m.kind]} · {origin[m.row.origin]}</small>
+  <span>{number(m.row.quantity)} {m.row.unit} · {m.row.unitCost===null?'Cena niepotwierdzona':money.format(m.row.unitCost)+' / '+m.row.unit}{m.row.lineCost!==null?' · '+money.format(m.row.lineCost)+' netto':''}</span>
+  <small>{m.row.reference||'Bez odwołania'}{m.row.documentRevision?' · '+m.row.documentRevision:''} · {m.row.variants.map(v=>v==='boq'?'przedmiar':v==='design'?'projekt':'FULL').join(', ')||'brak wariantu'}</small><small>{m.why}</small>
+ </article>)}{compact&&matches.length>4&&<small>Jeszcze {matches.length-4} kandydatów w panelu poniżej.</small>}</>;
+}
+export type LabelWithMatches={label:DrawingLabel;matches:DrawingMatch[]};
+// SVG interaction is isolated from measurement clicks. No network request on hover.
+export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClose}:{entry:LabelWithMatches;revision:number;pinned:boolean;otherPinned:boolean;onSelect:()=>void;onClose:()=>void}){
+ const ref=useRef<SVGRectElement>(null),[hover,setHover]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null);
+ const open=pinned||hover&&!otherPinned;
+ useEffect(()=>{
+  if(!open)return;
+  function place(){const a=ref.current?.getBoundingClientRect();if(!a)return;const w=Math.min(440,window.innerWidth-16),below=window.innerHeight-a.bottom-12,above=a.top-12;
+   setPos({left:Math.max(8,Math.min(a.left,window.innerWidth-w-8)),...(below>=240||below>=above?{top:a.bottom+5,maxHeight:Math.max(60,below)}:{bottom:window.innerHeight-a.top+5,maxHeight:Math.max(60,above)}),width:w});}
+  place();window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
+  function close(e:KeyboardEvent){if(e.key==='Escape'){setHover(false);onClose();}}
+  window.addEventListener('keydown',close);
+  return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);window.removeEventListener('keydown',close);};
+ },[open,onClose]);
+ const l=entry.label;
+ const select=()=>{if(pinned){setHover(false);onClose();}else onSelect();};
+ return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
+  <title>{l.text}</title>
+ </rect>{open&&pos&&createPortal(<section className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
+  <header><strong>{l.text}</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>{setHover(false);onClose();}}>×</button>}</header>
+  <DrawingMatchRows matches={entry.matches} revision={revision} compact/>
+ </section>,document.body)}</>;
+}
+export type ConfirmedDrawingComparison={revision:number;measurementId:number;measurementLabel:string;measurementValue:number;unit:string;row:DrawingCostRow;delta:number;scope:'user_confirmed_whole_row'};
+export function drawingComparison(measurement:TakeoffRow,row:DrawingCostRow,revision:number,confirmed:boolean):ConfirmedDrawingComparison|null{
+ const value=measurement.correction?.value??measurement.calculated;
+ if(!revision||!canCompareQuantity(row,measurement.unit,value,confirmed))return null;
+ return {revision,measurementId:measurement.id,measurementLabel:measurement.label,measurementValue:value,unit:measurement.unit,row,delta:value-row.quantity,scope:'user_confirmed_whole_row'};
+}
+export function DrawingMeasurementLinks({measurement,matches,revision,selection,onSelection}:{measurement:TakeoffRow;matches:DrawingMatch[];revision:number;selection:{rowId:string;confirmed:boolean}|undefined;onSelection:(x:{rowId:string;confirmed:boolean})=>void}){
+ const chosen=matches.find(m=>m.row.id===selection?.rowId),comparison=chosen?drawingComparison(measurement,chosen.row,revision,selection?.confirmed===true):null;
+ return <details className={s.card}><summary>Porównaj z kosztorysem · {matches.length} kandydatów</summary><DrawingMatchRows matches={matches} revision={revision}/>
+ {matches.length>0&&<><label className={base.field}>Wybierz pozycję do ręcznego porównania<select aria-label={'Pozycja do porównania pomiaru '+measurement.id} value={chosen?.row.id??''} onChange={e=>onSelection({rowId:e.target.value,confirmed:false})}><option value="">Wybierz pozycję</option>{matches.map(m=><option key={m.row.id} value={m.row.id}>{m.row.label} · {m.row.quantity} {m.row.unit}</option>)}</select></label>
+ {chosen&&<><p>Pomiar: {number(measurement.correction?.value??measurement.calculated)} {measurement.unit} · cała pozycja: {number(chosen.row.quantity)} {chosen.row.unit}.</p>
+ <label className={base.check}><input type="checkbox" checked={selection?.confirmed===true} onChange={e=>onSelection({rowId:chosen.row.id,confirmed:e.target.checked})}/> Potwierdzam, że pomiar i pozycja obejmują identyczny, cały zakres, nie tylko fragment.</label>
+ {comparison?<p role="status"><strong>Różnica ilości (pomiar − kosztorys): {comparison.delta>0?'+':''}{number(comparison.delta)} {comparison.unit}</strong>. To porównanie ręczne, bez zmiany kosztorysu.</p>:<small>Bez potwierdzenia pełnego zakresu nie liczymy różnicy.</small>}</>}
+ </>}
+ </details>;
+}

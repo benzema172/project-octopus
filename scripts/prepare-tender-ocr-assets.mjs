@@ -29,7 +29,7 @@ console.log("Tender OCR: zasoby lokalne",total,"B");
 const {readFile,writeFile}=await import('node:fs/promises');
 const {capPdfiumMemory}=await import('./ocr/cap-pdfium-memory.mjs');
 const pdfium=path.dirname(require.resolve('@hyzyla/pdfium/package.json'));
-const pdfFiles=[['pdfium-browser.mjs',path.join(pdfium,'dist/index.esm.browser.js')],['pdfium.LICENSE.txt',path.join(pdfium,'LICENSE.md')],['pdfium.THIRD_PARTY_NOTICES.txt',path.join(pdfium,'THIRD_PARTY_NOTICES.md')],['pdf-run.mjs',path.join(process.cwd(),'scripts/ocr/pdf-run.mjs')]];
+const pdfFiles=[['pdfium-browser.mjs',path.join(pdfium,'dist/index.esm.browser.js')],['pdfium.LICENSE.txt',path.join(pdfium,'LICENSE.md')],['pdfium.THIRD_PARTY_NOTICES.txt',path.join(pdfium,'THIRD_PARTY_NOTICES.md')],['pdf-run.mjs',path.join(process.cwd(),'scripts/ocr/pdf-run.mjs')],['pdf-labels.mjs',path.join(process.cwd(),'scripts/ocr/pdf-labels.mjs')]];
 const capped=capPdfiumMemory(await readFile(path.join(pdfium,'dist/pdfium.wasm')));
 let pdfTotal=capped.length;
 for(const [,source] of pdfFiles)pdfTotal+=(await stat(source)).size;
