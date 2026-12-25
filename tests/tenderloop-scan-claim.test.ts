@@ -32,6 +32,14 @@ describe("daily scan claim before shared feed",()=>{
     await runTenderScan({workspaceId,settings,mode:"daily",now,loadFeeds});expect(rpc).not.toHaveBeenCalled();
     service(false,rpc);await runTenderScan({workspaceId,settings,mode:"manual",now,loadFeeds:async()=>{throw Error("fixture");}});expect(rpc).not.toHaveBeenCalled();
   });
+  it("stores only the supplied read-only history snapshot after a normal daily claim, never on a manual or repeated run",async()=>{
+    const snapshot={version:1 as const,asOf:now.toISOString(),days:[]};
+    const db=service(false),loadNexusHistory=vi.fn(async()=>snapshot),loadFeeds=vi.fn(async()=>{throw Error("fixture");});
+    const result=await runTenderScan({workspaceId,settings:emptyScanSettings(workspaceId),mode:"daily",now,loadFeeds,loadNexusHistory});
+    expect(result.summary).toMatchObject({sourceHistoryNexus:snapshot});expect(db.updates).toMatchObject([{summary:{sourceHistoryNexus:snapshot}}]);expect(loadNexusHistory).toHaveBeenCalledTimes(1);
+    service(true);await runTenderScan({workspaceId,settings:emptyScanSettings(workspaceId),mode:"daily",now,loadFeeds,loadNexusHistory});
+    service(false);await runTenderScan({workspaceId,settings:emptyScanSettings(workspaceId),mode:"manual",now,loadFeeds,loadNexusHistory});expect(loadNexusHistory).toHaveBeenCalledTimes(1);
+  });
   it("does not consume provider allowance on a duplicate daily run",async()=>{
     service(true);const loadFeeds=vi.fn();
     expect(await runTenderScan({workspaceId,settings:emptyScanSettings(workspaceId),mode:"daily",now,loadFeeds})).toMatchObject({status:"ok",deduplicated:true});

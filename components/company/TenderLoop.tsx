@@ -11,6 +11,7 @@ import TenderRadiusMap from "./TenderRadiusMap";
 import TenderRotationSettings from "./TenderRotationSettings";
 import TenderDeferredReview from "./TenderDeferredReview";
 import TenderSourceHealth from "./TenderSourceHealth";
+import TenderSourceHistory from "./TenderSourceHistory";
 import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
 import TenderNoticeFormalEvidence,{TenderNoticePlanEvidence} from "./TenderNoticeFormalEvidence";
 import TenderWadiumFilter,{TenderWadiumProof,type NoWadiumEvidence} from "./TenderWadiumFilter";
@@ -1013,6 +1014,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
+          <TenderSourceHistory key={`source-history-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
           <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
           <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
