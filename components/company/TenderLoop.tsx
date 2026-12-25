@@ -48,6 +48,7 @@ import {useReviewedProjectLinks,type ProjectLinkController} from "./useReviewedP
 import {ReviewedProjectMap,ReviewedDocumentRows,type RowNavigation} from "./TenderReviewedProjectLinks";
 import {upsertDrawingEvidence,type DrawingPageEvidence} from "@/lib/tenders/drawing-estimate-links";
 import TenderTechnicalContradictions from "./TenderTechnicalContradictions";
+import TenderTechnicalParameters from "./TenderTechnicalParameters";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
@@ -281,6 +282,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
     <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>}
     <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
