@@ -25,7 +25,7 @@ import { emptyScanSettings, runTenderScan, type ScanSettings } from "@/lib/tende
 import { parsePlannedValue,withPlannedValueTier,EMPTY_PLANNED_VALUE,PLANNED_VALUE_FIELDS,type PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { parseTenderValue,parseValueThresholds,valueThresholds,withTenderValueTier,type TenderValue } from "@/lib/tenders/value";
 
-import { parseIndexQuery,indexRpcArgs,advancedIndex,advancedIndexRpcArgs,indexCursor,TenderIndexInputError,type IndexCounts } from "@/lib/tenders/tender-index";
+import { parseIndexQuery,indexRpcArgs,advancedIndex,advancedIndexRpcArgs,excludedIndexRpcArgs,indexCursor,TenderIndexInputError,type IndexCounts } from "@/lib/tenders/tender-index";
 
 import {parseAgendaQuery,agendaRpcArgs,agendaCursor,type AgendaItem} from "@/lib/tenders/tender-agenda";
 
@@ -250,7 +250,7 @@ export async function GET(request:Request){
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle());
       const profile=settings??emptyScanSettings(workspaceId),thresholds=valueThresholds(profile);
       const q=parseIndexQuery(params,workspaceId,profile);
-      const raw=checked(await db.rpc(advancedIndex(q)?"read_tender_index_filtered":"read_tender_index",advancedIndex(q)?advancedIndexRpcArgs(q):indexRpcArgs(q))) as IndexCounts & {tenders:Array<{id:string;created_at:string} & TenderValue & Record<string,unknown>>};
+      const raw=checked(await db.rpc(q.exclusions?"read_tender_index_excluded":advancedIndex(q)?"read_tender_index_filtered":"read_tender_index",q.exclusions?excludedIndexRpcArgs(q):advancedIndex(q)?advancedIndexRpcArgs(q):indexRpcArgs(q))) as IndexCounts & {tenders:Array<{id:string;created_at:string} & TenderValue & Record<string,unknown>>};
       if(!raw||!Array.isArray(raw.tenders))throw new Error("Missing tender index result");
       const {tenders:rows,...counts}=raw;
       const hasMore=rows.length>q.limit,page=rows.slice(0,q.limit);
