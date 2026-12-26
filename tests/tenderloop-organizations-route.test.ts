@@ -45,3 +45,17 @@ test("writes only reviewed book under exact case version CAS, rejects duplicate 
  expect(m.update.mock.calls[1][0].formal_checklist.organization_book.events[1]).toMatchObject({kind:"revoke",target:link.id});
  storedCase=row;updated=null;expect((await POST(post(body))).status).toBe(409);
 });
+
+test("profile never queries external sources or accepts arbitrary organization identifiers",async()=>{
+ const p=(key:string)=>new Request(url+"?workspaceId="+ws+"&tenderId="+id+"&profile="+encodeURIComponent(key));
+ expect((await GET(p("unknown"))).status).toBe(409);
+ m.access.mockResolvedValueOnce(false);expect((await GET(p("unknown"))).status).toBe(403);
+ const r=await POST(post(body));expect(r.status).toBe(201);
+ const saved=m.update.mock.calls[0][0];storedCase={...row,book:saved.formal_checklist.organization_book};
+ rows=[{id,title:row.title,updated_at:version,book:saved.formal_checklist.organization_book}];
+ const reg=await (await GET(get())).json(),key=reg.registry.groups[0].key;
+ const profile=await (await GET(p(key))).json();
+ expect(profile.profile).toMatchObject({key,linkedCases:0,checked:0,wins:0,losses:0});
+ expect(m.update).toHaveBeenCalledTimes(1);
+ expect(m.eq).toHaveBeenCalledWith("workspace_id",ws);
+});

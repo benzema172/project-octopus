@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import {organizationCandidateKey,organizationNip,organizationRegon,type OrganizationCandidate,type OrganizationLink,type OrganizationRevoke} from "@/lib/tenders/organization-register";
+import TenderCompetitorProfile from "./TenderCompetitorProfile";
 import styles from "./TenderLoop.module.css";
 type Member={caseId:string;title:string;role:OrganizationCandidate["role"];observedName:string;registeredName:string;sourceUrl:string;sourceDay:string;linkId:string;caseCurrent:boolean|null};
 type Group={key:string;nip:string|null;regon:string|null;names:string[];members:Member[];conflict:boolean};
@@ -32,6 +33,7 @@ function OrganizationGroup({g,props}:{g:Group;props:Props}){
  const [open,setOpen]=useState(false),[page,setPage]=useState(0);
  return <details className={styles.listItem} onToggle={e=>setOpen(e.currentTarget.open)}><summary><strong>{g.names[0]}</strong> · {g.conflict?"Konflikt ID — nie łączymy":g.regon?.length===14?"Jednostka lokalna":"Dokładne identyfikatory"} · {g.members.length} dowodów</summary>{open&&<><p>NIP: {g.nip??"nieustalony"} · REGON: {g.regon??"nieustalony"}</p>{g.names.length>1&&<p>Potwierdzone warianty nazw: {g.names.join(" · ")}</p>}
  {g.members.slice(page*20,(page+1)*20).map(m=><div key={m.linkId} className={styles.listItem}><strong>{m.title} · {roleNames[m.role]}</strong><p>{m.observedName} → {m.registeredName}</p><small>{m.caseCurrent===true?"Aktualne źródło":m.caseCurrent===false?"Historyczne źródło":"Źródło innej sprawy — aktualność nieustalona"}</small><div className={styles.actions}><a href={m.sourceUrl} target="_blank" rel="noreferrer">Dowód {m.sourceDay}</a>{m.caseId!==props.tenderId&&<button type="button" className={styles.button} onClick={()=>props.onSelect(m.caseId)}>Otwórz sprawę</button>}</div></div>)}
+ {!g.conflict&&g.members.some(m=>m.role!=="buyer")&&<TenderCompetitorProfile key={props.version+g.key} workspaceId={props.workspaceId} tenderId={props.tenderId} groupKey={g.key} version={props.version} onSelect={props.onSelect}/>}
  {g.members.length>20&&<div className={styles.actions}><button type="button" className={styles.button} disabled={!page} onClick={()=>setPage(page-1)}>← Dowody</button><span>{page+1}/{Math.ceil(g.members.length/20)}</span><button type="button" className={styles.button} disabled={(page+1)*20>=g.members.length} onClick={()=>setPage(page+1)}>Dowody →</button></div>}</>}</details>;
 }
 function Register({data,props,loading,onAction}:{data:Data;props:Props;loading:boolean;onAction:(action:string,review:unknown)=>void}){
