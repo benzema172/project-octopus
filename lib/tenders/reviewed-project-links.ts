@@ -24,7 +24,7 @@ export function projectDocumentKey(documents:readonly DocVersion[]):string|null{
 }
 export type LinkRow=Pick<DrawingCostRow,'id'|'label'|'reference'|'documentRevision'|'unit'|'quantity'|'origin'|'variants'>;
 export function linkRow(row:DrawingCostRow):LinkRow{return {id:row.id,label:row.label,reference:row.reference,documentRevision:row.documentRevision,unit:row.unit,quantity:row.quantity,origin:row.origin,variants:[...row.variants].sort()};}
-function readRow(x:unknown):LinkRow|null{
+export function readLinkRow(x:unknown):LinkRow|null{
  if(!object(x)||!exact(x,['id','label','reference','documentRevision','unit','quantity','origin','variants'])||!text(x.id,1,128)||!text(x.label,1,250)||!(x.reference===null||text(x.reference,0,500))||!(x.documentRevision===null||text(x.documentRevision,0,500))||
   !text(x.unit,1,24)||!number(x.quantity,0,1e12)||!['boq','design','added'].includes(String(x.origin))||!Array.isArray(x.variants)||!x.variants.length||x.variants.length>3||new Set(x.variants).size!==x.variants.length||!x.variants.every(v=>['boq','design','full'].includes(v)))return null;
  return {id:x.id,label:x.label,reference:x.reference as string|null,documentRevision:x.documentRevision as string|null,unit:x.unit,quantity:x.quantity,origin:x.origin as LinkRow['origin'],variants:[...x.variants].sort()};
@@ -62,14 +62,14 @@ export function readProjectLinkSource(raw:unknown):ProjectLinkSource|null{
 export type ReviewedProjectLink={schema:1;revision:number;documentDigest:string;row:LinkRow;source:ProjectLinkSource;verification:'user_reviewed'};
 export function readReviewedProjectLink(x:unknown):ReviewedProjectLink|null{
  if(!object(x)||!exact(x,['schema','revision','documentDigest','row','source','verification'])||x.schema!==1||!integer(x.revision,1,1e9)||!hex(x.documentDigest)||x.verification!=='user_reviewed')return null;
- const row=readRow(x.row),source=readProjectLinkSource(x.source);if(!row||!source)return null;
+ const row=readLinkRow(x.row),source=readProjectLinkSource(x.source);if(!row||!source)return null;
  return {schema:1,revision:x.revision,documentDigest:x.documentDigest,row,source,verification:'user_reviewed'};
 }
 /** The drawing text is locally attested by the reviewer, never advertised as independently verified by the server.
  * Stored excerpt is checked against the exact currently available quoted passage. */
 export function reviewProjectLink(proposal:unknown,index:DrawingEstimateIndex,documentKey:string|null,documentDigest:string,passages:readonly LocalDocumentPassage[]):ReviewedProjectLink|null{
  if(!object(proposal)||!exact(proposal,['revision','documentKey','row','source','confirmed'])||!documentKey||proposal.documentKey!==documentKey||!hex(documentDigest)||proposal.confirmed!==true||!index.valid||!index.revision||proposal.revision!==index.revision)return null;
- const supplied=readRow(proposal.row),source=readProjectLinkSource(proposal.source);
+ const supplied=readLinkRow(proposal.row),source=readProjectLinkSource(proposal.source);
  const row=supplied&&index.rows.find(r=>r.id===supplied.id);
  if(!supplied||!source||!row||!sameLinkRow(supplied,row))return null;
  if(source.kind==='stored_excerpt'&&!passages.some(p=>JSON.stringify(excerptLinkSource(p))===JSON.stringify(source)))return null;
