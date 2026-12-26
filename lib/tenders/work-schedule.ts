@@ -75,7 +75,7 @@ function workingDates(c:Calendar,count:number):string[]|null{
  return days.length===count?days:null;
 }
 export function solveWorkPlan(p:Pick<WorkPlan,"start"|"target"|"weekdays"|"excluded"|"capacity"|"tasks"|"fullRowCount">):WorkResult|Failure{
- if(!validCalendar(p)||!int(p.fullRowCount,0,750)||!Array.isArray(p.tasks)||!p.tasks.length||p.tasks.length>WORK_TASK_LIMIT)return fail("Uzupełnij poprawny kalendarz i co najmniej jedną aktywność.");
+ if(!validCalendar(p)||!int(p.fullRowCount,1,750)||!Array.isArray(p.tasks)||!p.tasks.length||p.tasks.length>WORK_TASK_LIMIT)return fail("Uzupełnij poprawny kalendarz i co najmniej jedną aktywność.");
  const ids=new Map<string,WorkTask>(),usedRows=new Set<string>(),durations=new Map<string,NonNullable<ReturnType<typeof workTaskDuration>>>();
  for(const t of p.tasks){
   if(!obj(t)||!exact(t,[...taskKeys,"sources"]))return fail("Nieprawidłowa aktywność.");
@@ -85,6 +85,7 @@ export function solveWorkPlan(p:Pick<WorkPlan,"start"|"target"|"weekdays"|"exclu
   const duration=workTaskDuration(t);if(!duration)return fail("Brak potwierdzonego czasu lub wydajności dla: "+task.name);
   ids.set(task.id,t);durations.set(task.id,duration);
  }
+ if(usedRows.size===0)return fail("Powiąż przynajmniej jedną pozycję zapisanego FULL. Czynności pomocnicze mogą mieć pusty zakres.");
  if(usedRows.size>p.fullRowCount)return fail("Zakres wykracza poza zapisane pozycje FULL.");
  const followers=new Map<string,string[]>(),indegree=new Map<string,number>();
  for(const t of p.tasks){followers.set(t.id,[]);indegree.set(t.id,t.after.length);}
@@ -126,7 +127,7 @@ export function readWorkBook(checklist:unknown):WorkBook|null{
  const b=checklist[WORK_SCHEDULE_KEY];if(!obj(b)||!exact(b,["schema","plans"])||b.schema!==1||!Array.isArray(b.plans)||b.plans.length>WORK_PLAN_LIMIT)return null;
  const ids=new Set<string>();
  for(const p of b.plans){
-  if(!obj(p)||!exact(p,[...calendarKeys,"schema","id","revision","documentKey","recordedAt","recordedBy","fullRowCount"])||p.schema!==1||!uuid(p.id)||ids.has(p.id)||!txt(p.name,150)||!int(p.revision,1,1e6)||!txt(p.documentKey,24000)||!stamp(p.recordedAt)||!uuid(p.recordedBy)||!validCalendar(p)||!int(p.fullRowCount,0,750)||!Array.isArray(p.tasks)||!solveWorkPlan(p as WorkPlan).ok)return null;
+  if(!obj(p)||!exact(p,[...calendarKeys,"schema","id","revision","documentKey","recordedAt","recordedBy","fullRowCount"])||p.schema!==1||!uuid(p.id)||ids.has(p.id)||!txt(p.name,150)||!int(p.revision,1,1e6)||!txt(p.documentKey,24000)||!stamp(p.recordedAt)||!uuid(p.recordedBy)||!validCalendar(p)||!int(p.fullRowCount,1,750)||!Array.isArray(p.tasks)||!solveWorkPlan(p as WorkPlan).ok)return null;
   ids.add(p.id);
  }
  return b as WorkBook;

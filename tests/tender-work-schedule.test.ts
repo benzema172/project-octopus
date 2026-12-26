@@ -18,7 +18,7 @@ describe("work schedule from saved FULL",()=>{
  expect(workPlanCurrent(plan,7,"[]",0)).toBe(true);expect(workPlanCurrent(plan,8,"[]",0)).toBe(false);expect(workPlanCurrent(plan,7,"[]",1)).toBe(false);
  });
  it("rejects cycles, missing predecessor, duplicate row, unconfirmed hours, zero crew/rate and weekends",()=>{
- const bad=[{...review,tasks:[{...tasks[0],after:[id(3)]},tasks[1],tasks[2]]},{...review,tasks:[{...tasks[0],after:[id(55)]},tasks[1],tasks[2]]},{...review,tasks:[tasks[0],{...tasks[1],rowIds:["A"]},tasks[2]]},{...review,tasks:[{...tasks[0],rowIds:["B"]},tasks[1]]},{...review,tasks:[{...tasks[0],crew:0,hours:0}]},{...review,tasks:[{...tasks[1],rate:0}]},{...review,start:"2027-01-03"},{...review,excluded:["2027-01-04"]},{...review,revision:8},{...review,documentKey:"wrong"},{...review,weekdays:[]},{...review,confirmed:false}];
+ const bad=[{...review,tasks:[{...tasks[0],after:[id(3)]},tasks[1],tasks[2]]},{...review,tasks:[{...tasks[0],after:[id(55)]},tasks[1],tasks[2]]},{...review,tasks:[tasks[0],{...tasks[1],rowIds:["A"]},tasks[2]]},{...review,tasks:[{...tasks[0],rowIds:["B"]},tasks[1]]},{...review,tasks:[{...tasks[0],crew:0,hours:0}]},{...review,tasks:[{...tasks[1],rate:0}]},{...review,start:"2027-01-03"},{...review,excluded:["2027-01-04"]},{...review,revision:8},{...review,documentKey:"wrong"},{...review,weekdays:[]},{...review,tasks:[task(8,{days:2,crew:0,hours:0})]},{...review,confirmed:false}];
  for(const x of bad)expect(buildWorkPlan(x,input,"[]",actor,at,id(100)).ok).toBe(false);
  expect(attachWorkTask(task(5,{rowIds:["nonexistent"]}),input)).toBeNull();
  });
@@ -28,6 +28,6 @@ describe("work schedule from saved FULL",()=>{
  const forged={...built.plan,tasks:[{...built.plan.tasks[0],sources:[{...built.plan.tasks[0].sources[0],laborHours:null}]},...built.plan.tasks.slice(1)]};
  expect(solveWorkPlan(forged).ok).toBe(false);expect(readWorkBook({[WORK_SCHEDULE_KEY]:{schema:1,plans:[forged]}})).toBeNull();
  expect(readWorkBook({[WORK_SCHEDULE_KEY]:{schema:1,plans:Array(6).fill(built.plan)}})).toBeNull();
- const long=buildWorkPlan({...review,tasks:[task(1,{days:1500}),task(2,{days:1,after:[id(1)]})]},input,"[]",actor,at,id(100));expect(long.ok).toBe(false);
+ const long=buildWorkPlan({...review,tasks:[task(1,{days:1500,rowIds:["A"]}),task(2,{days:1,after:[id(1)]})]},input,"[]",actor,at,id(100));expect(long.ok).toBe(false);
  });
 });
