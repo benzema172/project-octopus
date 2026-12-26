@@ -4,7 +4,7 @@ import {updatePreparation} from "../lib/tenders/preparation-tasks";
 const actor="10000000-0000-4000-8000-000000000001",id=(n:number)=>"custom:10000000-0000-4000-8000-"+String(n).padStart(12,"0"),at="2026-12-26T08:00:00Z";
 const base={status:"formal",offer_deadline:"2027-01-04T23:30:00Z",revision_key:"v1",formal_checklist:{safe:true,swz_document_tasks:{x:true}} as Record<string,unknown>};
 const draft=(label:string,after:string[]=[])=>({label,after,due:"2027-01-05",minutes:90,assignee:null});
-function apply(t:typeof base,op:unknown,n=1){const next=changeCustomTask(t,op,actor,at,id(n));expect(next).not.toBeNull();return {...t,formal_checklist:{...t.formal_checklist,[CUSTOM_PREP_KEY]:next!.book}};}
+function apply(t:typeof base,op:unknown,n=1):typeof base{const next=changeCustomTask(t,op,actor,at,id(n));expect(next).not.toBeNull();return {...t,formal_checklist:{...t.formal_checklist,[CUSTOM_PREP_KEY]:next!.book}};}
 describe("internal dependent preparation tasks",()=>{
  it("validates graph, real Warsaw dates, workload, cycles, duplicate IDs and dependency order",()=>{
   const a=apply(base,{kind:"create",task:draft("A",["formal"])});
