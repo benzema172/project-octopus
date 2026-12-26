@@ -5,6 +5,7 @@ import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {hasDomainAccess} from "@/lib/authorization";
 import {createServiceSupabaseClient} from "@/lib/supabase/service";
 import {ORGANIZATION_KEY,ORGANIZATION_CASE_LIMIT,readOrganizationBook,organizationCandidates,organizationCandidateKey,activeOrganizationLinks,appendOrganizationLink,revokeOrganizationLink,organizationRegistry,type OrganizationCase,type OrganizationObservation} from "../../../../../lib/tenders/organization-register";
+import {COMPETITOR_CASE_LIMIT,competitorCaseIds,competitorProfile,type CompetitorInput} from "../../../../../lib/tenders/competitor-profile";
 import {MARKET_HISTORY_LIMIT} from "../../../../../lib/tenders/market-chronology";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const validId=(x:unknown):x is string=>typeof x==="string"&&uuid.test(x);
@@ -25,16 +26,37 @@ async function candidatesFor(db:Db,w:string,t:string,c:OrganizationCase){
 }
 export async function GET(req:Request){try{
  const p=new URL(req.url).searchParams;
- if(p.getAll("workspaceId").length!==1||p.getAll("tenderId").length!==1)return reply({error:"Nieprawidłowy zakres."},400);
+ if(p.getAll("workspaceId").length!==1||p.getAll("tenderId").length!==1||p.getAll("profile").length>1||(p.get("profile")?.length??0)>160)return reply({error:"Nieprawidłowy zakres."},400);
  const auth=await authorize(req,p.get("workspaceId"),p.get("tenderId"),"read");if(!auth.ok)return auth.response;
  const {w,t}=auth,db=createServiceSupabaseClient(),c=await db.from("tender_cases").select(readFields).eq("workspace_id",w).eq("id",t).maybeSingle();
  if(c.error)throw Error();if(!c.data)return reply({error:"Nie znaleziono sprawy."},404);
  const book=readOrganizationBook(c.data.book===null||c.data.book===undefined?{}:{[ORGANIZATION_KEY]:c.data.book});if(!book)return reply({error:"Historia organizacji wymaga naprawy. Nie zmieniono danych."},409);
- const {candidates,issues}=await candidatesFor(db,w,t,c.data as OrganizationCase);
- const list=await db.from("tender_cases").select("id,title,book:formal_checklist->organization_book",{count:"exact"}).eq("workspace_id",w).not("formal_checklist->organization_book","is",null).order("id",{ascending:true}).limit(ORGANIZATION_CASE_LIMIT+1);
+ const profile=p.get("profile");
+ const list=await db.from("tender_cases").select("id,title,updated_at,book:formal_checklist->organization_book",{count:"exact"}).eq("workspace_id",w).not("formal_checklist->organization_book","is",null).order("id",{ascending:true}).limit(ORGANIZATION_CASE_LIMIT+1);
  if(list.error)throw Error();
- const rows=(list.data??[]) as unknown as {id:string;title:string;book:unknown}[];
+ const rows=(list.data??[]) as unknown as {id:string;title:string;updated_at:string;book:unknown}[];
  const registry=organizationRegistry(rows,list.count===null||list.count!==rows.length);
+ if(profile!==null){
+  const g=registry.groups.find(g=>g.key===profile);
+  if(!g||g.conflict)return reply({error:"Brak jednoznacznego powiązania organizacji."},409);
+  const ids=competitorCaseIds(g).slice(0,COMPETITOR_CASE_LIMIT),inputs:CompetitorInput[]=[];
+  // Bounded exact case reads; never look up names or call external sources.
+  for(let i=0;i<ids.length;i+=4){
+   const batch=await Promise.all(ids.slice(i,i+4).map(async id=>{
+    const row=await db.from("tender_cases").select("id,title,buyer,source_url,procedure_url,published_at,updated_at,source,external_id,source_revision_published_at,offer_deadline,original_cpv_codes,work_location,latitude,longitude,location_accuracy_km,location_review_status,location_review_source,worksite_set").eq("workspace_id",w).eq("id",id).maybeSingle();
+    if(row.error)throw Error();if(!row.data||row.data.updated_at!==rows.find(r=>r.id===id)?.updated_at)return null;
+    const read=(kind:string,limit:number)=>db.from("tender_events").select("id,detail,created_at").eq("workspace_id",w).eq("tender_id",id).eq("kind",kind).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(limit);
+    const [opening,awards,originals]=await Promise.all([read("market_opening_logged",MARKET_HISTORY_LIMIT+1),read("market_award_logged",MARKET_HISTORY_LIMIT+1),read("source_added",2)]);
+    if(opening.error||awards.error||originals.error)throw Error();
+    const after=await db.from("tender_cases").select("id,updated_at").eq("workspace_id",w).eq("id",id).maybeSingle();
+    if(after.error)throw Error();if(!after.data||after.data.updated_at!==row.data.updated_at)return null;
+    return {case:row.data,opening:opening.data??[],awards:awards.data??[],originals:originals.data??[]} as CompetitorInput;
+   }));
+   inputs.push(...batch.filter((x):x is CompetitorInput=>x!==null));
+  }
+  return reply({profile:competitorProfile(registry,profile,inputs,new Date().toISOString())});
+ }
+ const {candidates,issues}=await candidatesFor(db,w,t,c.data as OrganizationCase);
  const active=activeOrganizationLinks(book),keys=new Set(candidates.map(organizationCandidateKey));
  // Actor IDs aren't needed in the user-facing projection. Other cases only
  // show their immutable reviewed evidence, not a claim of current source status.
