@@ -7,9 +7,9 @@ import {DISCUSSION_PAGE,discussionFields,parseDiscussion,parseDiscussionCursor,p
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const uuid=(x:unknown):x is string=>typeof x==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
 async function auth(req:Request,w:unknown,level:"read"|"write"){
- const user=await getRequestUser(req);if(!user)return {response:reply({error:"Brak aktywnej sesji."},401)} as const;
- if(!uuid(w)||!await getWorkspaceRoleForUser(user,w)||!await hasDomainAccess({workspaceId:w,userId:user.id,domain:"investments",level,projectId:null}))return {response:reply({error:"Brak dostępu do Przetargów."},403)} as const;
- return {w,user} as const;
+ const user=await getRequestUser(req);if(!user)return {ok:false,response:reply({error:"Brak aktywnej sesji."},401)} as const;
+ if(!uuid(w)||!await getWorkspaceRoleForUser(user,w)||!await hasDomainAccess({workspaceId:w,userId:user.id,domain:"investments",level,projectId:null}))return {ok:false,response:reply({error:"Brak dostępu do Przetargów."},403)} as const;
+ return {ok:true,w,user} as const;
 }
 type Db=ReturnType<typeof createServiceSupabaseClient>;
 async function foundCase(db:Db,w:string,t:string){
@@ -19,7 +19,7 @@ async function foundCase(db:Db,w:string,t:string){
 export async function GET(req:Request){try{
  const p=new URL(req.url).searchParams;
  if([...p.keys()].some(k=>!["workspaceId","tenderId","view","at","id"].includes(k)||p.getAll(k).length!==1))return reply({error:"Nieprawidłowy zakres."},400);
- const a=await auth(req,p.get("workspaceId"),"read");if("response" in a)return a.response;
+ const a=await auth(req,p.get("workspaceId"),"read");if(!a.ok)return a.response;
  const mode=p.get("view"),t=p.get("tenderId"),cursor=p.has("at")||p.has("id")?parseDiscussionCursor(p.get("at"),p.get("id")):null;
  if(!["team","private","mentions"].includes(mode??"")||mode==="mentions"&&t!==null||mode!=="mentions"&&!uuid(t)||((p.has("at")||p.has("id"))&&!cursor))return reply({error:"Nieprawidłowy zakres."},400);
  const db=createServiceSupabaseClient(),scope=mode==="private"?a.user.id:"team";
@@ -47,7 +47,7 @@ export async function POST(req:Request){try{
   const dec=new TextDecoder();let size=0,s="";try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16000)return reply({error:"Żądanie jest za duże."},413);s+=dec.decode(value,{stream:true});}s+=dec.decode();}finally{await reader.cancel().catch(()=>{});}
   body=JSON.parse(s);if(!body||typeof body!=="object"||Array.isArray(body))throw Error();
  }catch{return reply({error:"Nieprawidłowy JSON."},400);}
- const a=await auth(req,body.workspaceId,body.action==="ack"?"read":"write");if("response" in a)return a.response;
+ const a=await auth(req,body.workspaceId,body.action==="ack"?"read":"write");if(!a.ok)return a.response;
  const db=createServiceSupabaseClient();
  if(body.action==="ack"){
   if(Object.keys(body).some(k=>!["workspaceId","action","id"].includes(k))||!uuid(body.id))return reply({error:"Nieprawidłowa wzmianka."},400);
