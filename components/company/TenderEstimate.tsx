@@ -30,6 +30,7 @@ import TenderEstimateCompletion from "./TenderEstimateCompletion";
 import TenderCostRecipe from "./TenderCostRecipe";
 import TenderSupplyRequests from "./TenderSupplyRequests";
 import TenderMaterialDemand from "./TenderMaterialDemand";
+import TenderWorkSchedule from "./TenderWorkSchedule";
 import {costRecipeMatches,describeCostRecipe} from "@/lib/tenders/cost-recipe";
 import TenderEquipmentPlan from "./TenderEquipmentPlan";
 import TenderDewateringPlan from "./TenderDewateringPlan";
@@ -48,7 +49,7 @@ const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const display=(n:number|null|undefined)=>n==null?"Brak wyceny":money.format(n);
 const signed=(n:number|null)=>n==null?"Nieustalone":(n>0?"+":"")+money.format(n);
 const quantity=(n:number|null,u:string|null)=>n==null?"—":n.toLocaleString("pl-PL")+(u?" "+u:"");
-type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;tenderId:string;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
+type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;canPlan:boolean;onPlan:(review:unknown)=>Promise<boolean>;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;tenderId:string;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
 
 export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,onDraftChange,drawingPages,documentKey,documents,onDocument,projectMap,targetRow,onDrawing,supply}:Props){
   const [draft,setDraft]=useState<EstimateInput|null>(null);
@@ -149,6 +150,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
     {tab==="full"&&<TenderSubcontractScope input={{rows:draft.rows}}/>}
     {tab==="full"&&<TenderScopeReview checks={scopeChecks} priced={result?.variants.full.rows??[]} editable={canWrite&&!saving} onSave={(key,decision)=>setDraft({...draft,scope_checks:{...draft.scope_checks,[key]:decision}})}/>}
     {tab==="full"&&<TenderMissingCostReview {...missingCosts}/>}
+    {tab==="full"&&saved&&supply&&<TenderWorkSchedule input={saved} checklist={supply.checklist} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} current={!unsaved&&!conflict&&!error} canPlan={supply.canPlan} busy={supply.busy||saving} now={supply.now} onSave={supply.onPlan} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
     {tab==="full"&&saved&&supply&&<TenderMaterialDemand input={saved} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} current={saved.revision===supply.revision&&!supply.pending&&!unsaved&&!conflict&&!error&&!supply.busy} now={supply.now} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
     {tab==="full"&&saved&&supply&&<TenderSupplyRequests input={saved} checklist={supply.checklist} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} busy={supply.busy||saving} now={supply.now} canCreate={canWrite&&!unsaved&&!conflict&&!error} canReply={supply.canReply&&!unsaved} onSave={supply.onSave} onReply={supply.onReply}/>}
     {tab==="full"&&working&&result&&<TenderSubcontractComparison input={working} result={result} editable={canWrite&&!saving&&!row} onChange={subcontractor_comparisons=>setDraft({...draft,subcontractor_comparisons})}/>}
