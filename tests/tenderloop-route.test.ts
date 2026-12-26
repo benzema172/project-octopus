@@ -561,3 +561,23 @@ describe("SWZ document task list",()=>{
   mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{swz_document_tasks:true}}}))).status).toBe(400);
  });
 });
+
+describe("custom preparation actions",()=>{
+ const version="2026-12-25T09:00:00Z",row={id:tenderId,status:"formal",updated_at:version,offer_deadline:"2027-01-05T08:00:00Z",formal_checklist:{fit_scope:true,swz_document_tasks:{schema:1}}};
+ const operation={kind:"create",task:{label:"Przygotuj ofertę",after:["formal"],due:"2027-01-04",minutes:120,assignee:eventId}};
+ it("checks scoped member and CAS, preserves checklist and records actor",async()=>{
+  const member=query({user_id:eventId,role:"member"}),u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);
+  const insert=vi.fn().mockResolvedValue({data:null,error:null});
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(member).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+  expect((await POST(post({action:"changeCustomPreparation",caseVersion:version,operation}))).status).toBe(200);
+  expect(member.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(u.eq).toHaveBeenCalledWith("updated_at",version);
+  expect(u.update).toHaveBeenCalledWith({formal_checklist:{...row.formal_checklist,custom_preparation_tasks:expect.objectContaining({tasks:[expect.objectContaining({label:"Przygotuj ofertę",by:actor.id,after:["formal"],status:"open",minutes:120,assignee:eventId})]})}});
+  expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"custom_preparation_changed",actor_id:actor.id}));
+ });
+ it("rejects prior version, before first acceptance, missing assignee, reserved metadata injection",async()=>{
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"changeCustomPreparation",caseVersion:"stale",operation}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query({...row,status:"new"}));expect((await POST(post({action:"changeCustomPreparation",caseVersion:version,operation}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(query(null));expect((await POST(post({action:"changeCustomPreparation",caseVersion:version,operation}))).status).toBe(403);
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{custom_preparation_tasks:true}}}))).status).toBe(400);
+ });
+});

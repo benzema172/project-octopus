@@ -1,3 +1,4 @@
+import {CUSTOM_PREP_KEY,changeCustomTask,invalidateCustomDependencies} from "../../../../lib/tenders/custom-preparation";
 import {PROJECT_LINK_KIND,PROJECT_UNLINK_KIND} from "../../../../lib/tenders/reviewed-project-links";
 import {reviewPlatformNotice,platformCaseFields,platformIdentityPatterns,canonicalPlatformCard} from "../../../../lib/tenders/platform-manual";
 import {reviewBkNotice,bkCaseFields} from "../../../../lib/tenders/bk-manual";
@@ -68,7 +69,7 @@ function normalizePatch(raw:unknown) {
   if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
   if("formal_checklist" in x){
     const rows=Object.entries(object(x.formal_checklist));
-    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY,CUSTOM_PREP_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
     patch.formal_checklist=Object.fromEntries(rows);
   }
   return patch;
@@ -401,10 +402,25 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
+    if(action==="changeCustomPreparation"){
+      if(!["formal","detailed","priced"].includes(tender.status))throw new InputError("Zadania własne dostępne po pierwszej akceptacji.",409);
+      if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      const at=new Date().toISOString(),changed=changeCustomTask(tender,b.operation,user.id,at,"custom:"+randomUUID());
+      if(!changed)throw new InputError("Nieprawidłowe zadanie, cykl zależności, brak poprzednika, termin albo nieukończona zależność.",409);
+      const assigned=changed.book.tasks.find(t=>t.id===changed.changedId)?.assignee;
+      if(assigned&&["create","edit","status"].includes(String(object(b.operation).kind))){
+        const member=checked(await db.from("workspace_members").select("user_id,role").eq("workspace_id",workspaceId).eq("user_id",assigned).maybeSingle());
+        if(!member||member.user_id!==assigned||!["owner","admin","member"].includes(member.role)||!await hasDomainAccess({workspaceId,userId:assigned,domain:"investments",level:"write"}))throw new InputError("Przypisana osoba nie ma aktualnego dostępu do edycji przetargów.",403);
+      }
+      const row=checked(await db.from("tender_cases").update({formal_checklist:{...object(tender.formal_checklist),[CUSTOM_PREP_KEY]:changed.book}}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"custom_preparation_changed",{task:changed.changedId,operation:object(b.operation).kind,count:changed.book.tasks.length});
+      return reply({ok:true,tender:row});
+    }
     if(action==="saveSwzDocumentTasks"){
       if(!["formal","detailed","priced"].includes(tender.status))throw new InputError("Wykaz dokumentów dostępny po pierwszej akceptacji.",409);
       if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
@@ -447,7 +463,7 @@ export async function POST(request:Request){
       }
       const checklist=assignPreparation(tender,b.taskId,b.assignee,user.id,new Date().toISOString());
       if(!checklist)throw new InputError("Nieprawidłowe zadanie lub przypisanie.");
-      const row=checked(await db.from("tender_cases").update({formal_checklist:checklist}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      const row=checked(await db.from("tender_cases").update({formal_checklist:invalidateCustomDependencies(tender,checklist,String(b.taskId),user.id,new Date().toISOString())}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"preparation_task_assignment_changed",{task:b.taskId,assignee:b.assignee});
       return reply({ok:true,tender:row});
@@ -456,7 +472,7 @@ export async function POST(request:Request){
       if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       const checklist=updatePreparation(tender,b.taskId,b.taskStatus);
       if(!checklist)throw new InputError("Nieprawidłowe zadanie lub status.");
-      const row=checked(await db.from("tender_cases").update({formal_checklist:checklist}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      const row=checked(await db.from("tender_cases").update({formal_checklist:invalidateCustomDependencies(tender,checklist,String(b.taskId),user.id,new Date().toISOString())}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"preparation_task_changed",{task:b.taskId,status:b.taskStatus});
       return reply({ok:true,tender:row});
@@ -595,7 +611,7 @@ export async function POST(request:Request){
       if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
-      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{})};}
+      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{}),...(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)?{[CUSTOM_PREP_KEY]:existingChecklist[CUSTOM_PREP_KEY]}:{})};}
       if("status" in x){
         const next=x.status as TenderStatus;
         if(tender.status==="archived"&&next!=="archived"&&hasRecordedTenderOffer(tender.formal_checklist))throw new InputError("Archiwum zawiera potwierdzenie złożonej oferty. Zachowaj historię; nie można ponownie uruchomić analizy tej sprawy.",409);
@@ -620,6 +636,10 @@ export async function POST(request:Request){
           }
         }
         patch.status=next;
+      }
+      if(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)&&["offer_deadline","questions_deadline","site_visit_at"].some(k=>Object.hasOwn(patch,k)&&patch[k]!==tender[k])){
+        const current=object(patch.formal_checklist??existingChecklist);
+        patch.formal_checklist=invalidateCustomDependencies({...tender,...patch,formal_checklist:current},current,"",user.id,new Date().toISOString());
       }
       if(!Object.keys(patch).length)throw new InputError("Brak pól do zapisu.");
       const row=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());

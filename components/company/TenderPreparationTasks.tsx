@@ -1,11 +1,12 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {validAssignee,preparationTasks,type PrepId,type PrepStatus} from "@/lib/tenders/preparation-tasks";
+import TenderCustomPreparation from "./TenderCustomPreparation";
 import styles from "./TenderLoop.module.css";
 type Member={id:string;role:string;self:boolean};
-type Props={workspaceId?:string;tenderId?:string;onAssign?:(id:PrepId,assignee:string|null)=>Promise<boolean>;tender:Parameters<typeof preparationTasks>[0];busy:boolean;canWrite:boolean;onSave:(id:PrepId,status:PrepStatus)=>Promise<boolean>};
+type Props={onCustomChange?:(operation:unknown)=>Promise<boolean>;workspaceId?:string;tenderId?:string;onAssign?:(id:PrepId,assignee:string|null)=>Promise<boolean>;tender:Parameters<typeof preparationTasks>[0]&{updated_at?:string|null;revision_key?:unknown;source_revision_published_at?:unknown};busy:boolean;canWrite:boolean;onSave:(id:PrepId,status:PrepStatus)=>Promise<boolean>};
 const fmt=(value:string)=>new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
-export default function TenderPreparationTasks({workspaceId,tenderId,tender,busy,canWrite,onSave,onAssign}:Props){
+export default function TenderPreparationTasks({workspaceId,tenderId,tender,busy,canWrite,onSave,onAssign,onCustomChange}:Props){
  const [team,setTeam]=useState<Member[]|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState("");
  const controller=useRef<AbortController|null>(null);
  useEffect(()=>()=>controller.current?.abort(),[]);
@@ -30,5 +31,5 @@ export default function TenderPreparationTasks({workspaceId,tenderId,tender,busy
  <p>Odpowiedzialność: {task.assignee?(team?.some(m=>m.id===task.assignee)?(team.find(m=>m.id===task.assignee)?.self?"Ty":task.assignee):"zapisana · "+task.assignee+" (aktualny dostęp niepotwierdzony)"):"Nieprzypisane"}</p>
  {canWrite&&onAssign&&team&&<label>Przypisz / zmień odpowiedzialność <select aria-label={"Przypisz: "+task.label} disabled={busy||loading} value={task.assignee??""} onChange={e=>void onAssign(task.id,e.currentTarget.value||null)}><option value="">Nieprzypisane</option>{task.assignee&&!team.some(m=>m.id===task.assignee)&&<option disabled value={task.assignee}>Dotychczasowe przypisanie (brak potwierdzenia dostępu)</option>}{team.map(m=><option key={m.id} value={m.id}>{m.self?"Ty":m.id} ({m.role})</option>)}</select></label>}
  {canWrite&&onAssign&&task.assignee&&!team&&<button type="button" disabled={busy} onClick={()=>void onAssign(task.id,null)}>Usuń przypisanie</button>}
- </article>)}</details></section>;
+ </article>)}{onCustomChange&&<TenderCustomPreparation key={tender.updated_at??""} tender={tender} busy={busy} canWrite={canWrite} team={team} onChange={onCustomChange}/>}</details></section>;
 }
