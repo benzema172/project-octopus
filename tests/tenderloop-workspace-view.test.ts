@@ -4,8 +4,8 @@ const now=Date.parse("2026-12-22T11:00:00Z");
 const tender=(id:string,title:string,status:"new"|"formal"|"archived"|"observed",data:Record<string,string>={})=>({id,title,status,...data});
 describe("TenderLoop workspace navigation and deadlines",()=>{
   it("keeps independent main tabs and detail sections, with map first",()=>{
-    expect(Object.keys(WORKSPACE_VIEWS)).toEqual(["overview","cases","kanban","deadlines","plans","scanner","detail"]);
-    expect(Object.keys(TENDER_DETAIL_VIEWS)).toEqual(["decision","documents","questions","estimate","market"]);
+    expect(Object.keys(WORKSPACE_VIEWS)).toEqual(["overview","cases","kanban","mentions","deadlines","plans","scanner","detail"]);
+    expect(Object.keys(TENDER_DETAIL_VIEWS)).toEqual(["decision","documents","questions","estimate","market","discussions"]);
   });
   it("sorts offers, questions and site visits by actual recorded dates, without inventing unknown dates",()=>{
     const records=[tender("u","Unknown","new",{offer_deadline:"bad"}),tender("a","A","formal",{offer_deadline:"2026-12-24T11:00:00Z",questions_deadline:"2026-12-22T13:00:00Z",site_visit_at:"2026-12-20T11:00:00Z"}),tender("b","B","observed",{offer_deadline:"2027-01-19T11:00:00Z"}),tender("c","C","archived",{offer_deadline:"2026-12-23T11:00:00Z"})];
