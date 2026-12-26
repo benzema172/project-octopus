@@ -661,3 +661,26 @@ describe("work schedule from tender estimate",()=>{
  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{work_schedule_book:true}}}))).status).toBe(400);
  });
 });
+
+describe("frozen realization basis scoped read",()=>{
+ const record={schema:1,revision:3,documentKey:"[]",offerAnchor:"2027-01-05T08:00:00Z",bookRecordedAt:"2026-12-25T09:00:00Z",recordedAt:"2026-12-26T10:00:00Z",recordedBy:actor.id,zip:{size:101,sha256:"b".repeat(64),members:[{name:"oferta.txt",size:5,sha256:"a".repeat(64)}]},signature:{status:"checked",basis:"Sprawdzono lokalnie"}};
+ const tender={id:tenderId,status:"submitted",formal_checklist:{offer_package_freezes:[record]}};
+ const snapshot={rows:[{id:"A",label:"Malowanie",unit:"m2",quantity:10,source:"boq",applies_to:["boq","design","full"],material:12,labor_hours:1,equipment:0,transport:0,disposal:0,other:0,pricing_state:"confirmed"}],labor_rate:30,overhead:20,profit:25};
+ const request=(patch:Record<string,string>={})=>new Request(url+"?"+new URLSearchParams({workspaceId,tenderId,format:"frozen-cost-basis",revision:"3",zipSha:record.zip.sha256,recordedAt:record.recordedAt,...patch}));
+ it("reads exact frozen historical snapshot, not newest; projection has no full snapshot or private author",async()=>{
+  const t=query(tender),r=query({revision:3,snapshot});mock.from.mockReturnValueOnce(t).mockReturnValueOnce(r);
+  const response=await GET(request());expect(response.status).toBe(200);expect(response.headers.get("cache-control")).toBe("no-store");
+  const data=await response.json();expect(data.basis).toMatchObject({revision:3,zipSha:record.zip.sha256,total:42000,rows:[{id:"A",total:42000}]});
+  expect(data.basis).not.toHaveProperty("recordedBy");expect(data.basis).not.toHaveProperty("snapshot");
+  expect(t.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(t.eq).toHaveBeenCalledWith("id",tenderId);
+  expect(r.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(r.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(r.eq).toHaveBeenCalledWith("revision",3);expect(r.order).not.toHaveBeenCalled();
+ });
+ it("denies missing session/domain/case, not frozen revision, wrong stage or absent snapshot",async()=>{
+  mock.user.mockResolvedValueOnce(null);expect((await GET(request())).status).toBe(401);expect(mock.from).not.toHaveBeenCalled();
+  mock.access.mockResolvedValueOnce(false);expect((await GET(request())).status).toBe(403);expect(mock.from).not.toHaveBeenCalled();
+  mock.from.mockReturnValueOnce(query(null));expect((await GET(request())).status).toBe(404);
+  mock.from.mockReturnValueOnce(query(tender));expect((await GET(request({revision:"4"}))).status).toBe(404);
+  mock.from.mockReturnValueOnce(query({...tender,status:"priced"}));expect((await GET(request())).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(tender)).mockReturnValueOnce(query(null));expect((await GET(request())).status).toBe(409);
+ });
+});

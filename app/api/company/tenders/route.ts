@@ -1,6 +1,7 @@
 import {WORK_SCHEDULE_KEY,WORK_PLAN_LIMIT,readWorkBook,buildWorkPlan,duplicateWorkPlan} from "../../../../lib/tenders/work-schedule";
 import {SUPPLY_REQUEST_KEY,SUPPLY_PACK_LIMIT,readSupplyBook,buildSupplyPack,duplicateSupplyPack,appendSupplyReply} from "../../../../lib/tenders/supply-requests";
 import {localWarsawDate} from "../../../../lib/tenders/subcontractor-comparison";
+import {frozenRealizationRecord,projectRealizationBasis,realizationStatus} from "../../../../lib/tenders/realization-review";
 import {PACKAGE_FREEZE_KEY,buildFreezeRecord,readFreezeHistory} from "../../../../lib/tenders/offer-package-freeze";
 import {projectDocumentKey} from "../../../../lib/tenders/reviewed-project-links";
 import {swzBookCurrent} from "../../../../lib/tenders/swz-document-tasks";
@@ -188,6 +189,15 @@ export async function GET(request:Request){
         const [benchmark,openingRows,awardRows]=await Promise.all([events("hypothetical_price_frozen").limit(1).maybeSingle(),events("market_opening_logged").limit(MARKET_HISTORY_LIMIT+1),events("market_award_logged").limit(MARKET_HISTORY_LIMIT+1)]);
         const opening=marketHistory(checked(openingRows)??[]),award=marketHistory(checked(awardRows)??[]);
         return reply({benchmark:checked(benchmark),opening:opening.latest,award:award.latest,history:{opening:opening.history,award:award.history,limit:MARKET_HISTORY_LIMIT,truncated:opening.truncated||award.truncated}});
+      }
+      if(format==="frozen-cost-basis"){
+        if(!realizationStatus(tender.status))throw new InputError("Porównanie po złożeniu oferty lub archiwizacji, z ręcznym potwierdzeniem umowy.",409);
+        const version=params.get("revision"),record=typeof version==="string"&&/^[1-9]\d{0,6}$/.test(version)?frozenRealizationRecord(tender.formal_checklist,Number(version),params.get("zipSha"),params.get("recordedAt")):null;
+        if(!record)throw new InputError("Nie znaleziono dokładnego zapisanego protokołu paczki ofertowej.",404);
+        const snapshot=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("revision",record.revision).maybeSingle());
+        const basis=snapshot&&snapshot.revision===record.revision?projectRealizationBasis({...snapshot.snapshot,revision:snapshot.revision},record):null;
+        if(!basis)throw new InputError("Nie udało się potwierdzić kompletnego zamrożonego kosztorysu FULL.",409);
+        return reply({basis});
       }
       if(format==="estimate"||format==="xlsx"){
         const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)
