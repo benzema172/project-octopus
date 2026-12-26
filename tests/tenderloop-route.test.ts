@@ -533,3 +533,31 @@ describe("preparation team responsibility",()=>{
    expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"preparation_task_assignment_changed",actor_id:actor.id,detail:{task:"formal",assignee}}));
  });
 });
+
+describe("SWZ document task list",()=>{
+ const version="2026-12-25T09:00:00Z",deadline="2027-01-05T08:00:00.000Z",docId="00000000-0000-4000-8000-000000000009";
+ const row={id:tenderId,status:"formal",updated_at:version,offer_deadline:deadline,formal_checklist:{fit_scope:true,preparation_tasks:{formal:{status:"done"}},qualification_matrix:{safe:true}}};
+ const doc={id:docId,title:"SWZ.pdf",version:1,created_at:version,source_url:null,content_excerpt:"Do oferty należy dołączyć formularz ofertowy."};
+ const key=JSON.stringify([[docId,1,new Date(version).toISOString()]]);
+ const candidate={id:docId+":0:offer_form",label:"Formularz ofertowy",stage:"offer",assignee:eventId,internalDue:"2027-01-04",status:"ready"};
+ const review={documentKey:key,offerAnchor:deadline,confirmed:true,tasks:[candidate]};
+ function docs(count=1){const q=query(null);q.limit.mockResolvedValueOnce({data:[doc],count,error:null});return q;}
+ function pending(){const q=query(null);q.limit.mockResolvedValueOnce({data:[],error:null});return q;}
+ function members(data:unknown){const q=query(null);Object.assign(q,{in:vi.fn().mockReturnValue(q)});q.limit.mockResolvedValueOnce({data,error:null});return q;}
+ it("validates current scoped source, team membership, exact CAS and preserves prior checklist",async()=>{
+  const d=docs(),m=members([{user_id:eventId,role:"member"}]),u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);
+  const insert=vi.fn().mockResolvedValue({data:null,error:null});
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(d).mockReturnValueOnce(pending()).mockReturnValueOnce(m).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+  const response=await POST(post({action:"saveSwzDocumentTasks",caseVersion:version,review}));expect(response.status).toBe(200);
+  expect(d.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(d.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(m.eq).toHaveBeenCalledWith("workspace_id",workspaceId);
+  expect(u.eq).toHaveBeenCalledWith("updated_at",version);expect(u.update).toHaveBeenCalledWith({formal_checklist:{...row.formal_checklist,swz_document_tasks:expect.objectContaining({tasks:[expect.objectContaining({id:candidate.id,source:expect.objectContaining({documentId:docId,version:1,quote:doc.content_excerpt})})]})}});
+  expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"swz_document_tasks_reviewed",actor_id:actor.id}));
+ });
+ it("rejects stale case, truncated docs, forged source and foreign assignee before mutation",async()=>{
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"saveSwzDocumentTasks",caseVersion:"stale",review}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs(76));expect((await POST(post({action:"saveSwzDocumentTasks",caseVersion:version,review}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs());expect((await POST(post({action:"saveSwzDocumentTasks",caseVersion:version,review:{...review,tasks:[{...candidate,id:"forged"}]}}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs()).mockReturnValueOnce(pending()).mockReturnValueOnce(members([]));expect((await POST(post({action:"saveSwzDocumentTasks",caseVersion:version,review}))).status).toBe(403);
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{swz_document_tasks:true}}}))).status).toBe(400);
+ });
+});
