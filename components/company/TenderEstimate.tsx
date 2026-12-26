@@ -32,6 +32,7 @@ import TenderSupplyRequests from "./TenderSupplyRequests";
 import TenderMaterialDemand from "./TenderMaterialDemand";
 import TenderWorkSchedule from "./TenderWorkSchedule";
 import TenderCashFlow from "./TenderCashFlow";
+import TenderCostSensitivity from "./TenderCostSensitivity";
 import {costRecipeMatches,describeCostRecipe} from "@/lib/tenders/cost-recipe";
 import TenderEquipmentPlan from "./TenderEquipmentPlan";
 import TenderDewateringPlan from "./TenderDewateringPlan";
@@ -152,6 +153,7 @@ export default function TenderEstimate({workspaceId,tenderId,canWrite,onSaved,on
     {tab==="full"&&<TenderScopeReview checks={scopeChecks} priced={result?.variants.full.rows??[]} editable={canWrite&&!saving} onSave={(key,decision)=>setDraft({...draft,scope_checks:{...draft.scope_checks,[key]:decision}})}/>}
     {tab==="full"&&<TenderMissingCostReview {...missingCosts}/>}
     {tab==="full"&&saved&&supply&&<TenderWorkSchedule input={saved} checklist={supply.checklist} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} current={!unsaved&&!conflict&&!error} canPlan={supply.canPlan} busy={supply.busy||saving} now={supply.now} onSave={supply.onPlan} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
+    {tab==="full"&&saved&&supply&&<TenderCostSensitivity input={saved} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} current={!unsaved&&!conflict&&!error&&!supply.busy} now={supply.now} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
     {tab==="full"&&saved&&supply&&<TenderCashFlow input={saved} checklist={supply.checklist} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} current={!unsaved&&!conflict&&!error&&!supply.busy} now={supply.now} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
     {tab==="full"&&saved&&supply&&<TenderMaterialDemand input={saved} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} current={saved.revision===supply.revision&&!supply.pending&&!unsaved&&!conflict&&!error&&!supply.busy} now={supply.now} onRow={id=>{const el=document.getElementById(estimateRowAnchor(id));el?.scrollIntoView({block:"start"});el?.focus({preventScroll:true});}}/>}
     {tab==="full"&&saved&&supply&&<TenderSupplyRequests input={saved} checklist={supply.checklist} documentKey={documentKey&&!documentKey.startsWith("unknown:")?documentKey:null} revision={supply.revision} pending={supply.pending} busy={supply.busy||saving} now={supply.now} canCreate={canWrite&&!unsaved&&!conflict&&!error} canReply={supply.canReply&&!unsaved} onSave={supply.onSave} onReply={supply.onReply}/>}
