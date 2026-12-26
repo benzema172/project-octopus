@@ -11,7 +11,7 @@ test("normalizes explicit units and exact rounded line, rejects uncorroborated n
  expect(marketUnit("m2")).toBe("m²");expect(marketUnit("m")).toBe("mb");expect(marketUnit("m3")).toBe("m³");expect(marketUnit("kg")).toBeNull();
  expect(unitLineCents(1.125,10.01)).toBe(1126);expect(unitLineCents(1.1234,10)).toBeNull();
  const r=fixture(),book=bind(r);expect(activeMarketRates(book)).toHaveLength(1);
- for(const bad of [{...r,lineTotal:1499},{...r,quantity:21},{...r,basis:"gross"},{...r,dimensions:"6 cm"},{...r,evidence:{...r.evidence,quote:r.evidence.quote.replace("75","76")}},{...r,evidence:{...r.evidence,sourceUrl:"https://other.example/offer"}},{...r,evidence:{...r.evidence,sourceDay:"2027-01-01"}}]){
+ for(const bad of [{...r,lineTotal:1499},{...r,quantity:21},{...r,basis:"gross"},{...r,dimensions:"6 cm"},{...r,evidence:{...r.evidence,quote:r.evidence.quote.replace("75","76")}},{...r,evidence:{...r.evidence,sourceUrl:"https://other.example/offer"}},{...r,evidence:{...r.evidence,sourceUrl:null}},{...r,evidence:{...r.evidence,sourceDay:"2027-01-01"}}]){
   expect(appendMarketRate(empty,{rate:bad,confirmed:true},c,anchors,[],id(11),actor,now)).toBeNull();
  }
  expect(appendMarketRate(book,{rate:r,confirmed:true},c,anchors,[],id(12),actor,now)).toBeNull();

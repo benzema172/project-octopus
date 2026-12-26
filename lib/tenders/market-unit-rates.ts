@@ -43,12 +43,12 @@ export type MarketRateBook={schema:1;events:(RateRecord|Revoke)[]};
 const rateKeys=["anchor","caseRef","part","position","label","technology","material","dimensions","scope","unit","quantity","unitPrice","lineTotal","basis","coverage","evidence"];
 const fields=["caseRef","part","position","label","technology","material","dimensions","scope"] as const;
 function readAnchor(x:unknown):RateAnchor|null{
- if(!obj(x)||!exact(x,["role","name","sourceUrl","eventId","publishedAt"])||!(x.role==="opening"||x.role==="award")||!text(x.name,250)||url(x.sourceUrl)!==x.sourceUrl||!id(x.eventId)||!stamp(x.publishedAt))return null;return x as RateAnchor;
+ if(!obj(x)||!exact(x,["role","name","sourceUrl","eventId","publishedAt"])||!(x.role==="opening"||x.role==="award")||!text(x.name,250)||typeof x.sourceUrl!=="string"||url(x.sourceUrl)!==x.sourceUrl||!id(x.eventId)||!stamp(x.publishedAt))return null;return x as RateAnchor;
 }
 function readRate(x:unknown):MarketRate|null{
  if(!obj(x)||!exact(x,rateKeys)||!fields.every(k=>text(x[k],k==="label"?250:180))||!fields.filter(k=>!["caseRef","part","position"].includes(k)).every(k=>knownSpec(x[k] as string))||!Object.hasOwn(MARKET_RATE_BASES,String(x.basis))||!Object.hasOwn(MARKET_RATE_COVERAGE,String(x.coverage)))return null;
  const a=readAnchor(x.anchor),unit=marketUnit(x.unit),qty=numeric(x.quantity,1000,1e9),p=money(x.unitPrice),total=money(x.lineTotal),calc=unitLineCents(x.quantity,x.unitPrice),e=x.evidence;
- if(!a||unit===null||unit!==x.unit||qty===null||p===null||p<=0||total===null||total<=0||calc===null||Math.abs(total-calc)>1||!obj(e)||!exact(e,["sourceUrl","sourceDay","locator","column","quote","documentId","documentVersion"])||url(e.sourceUrl)!==e.sourceUrl||!day(e.sourceDay)||e.sourceDay<localDay(a.publishedAt)||!text(e.locator,120)||!text(e.column,120)||!text(e.quote,2000,12)||/@|\b(?:PESEL|telefon|e-mail|rachunek bankowy)\b/i.test(e.quote))return null;
+ if(!a||unit===null||unit!==x.unit||qty===null||p===null||p<=0||total===null||total<=0||calc===null||Math.abs(total-calc)>1||!obj(e)||!exact(e,["sourceUrl","sourceDay","locator","column","quote","documentId","documentVersion"])||typeof e.sourceUrl!=="string"||url(e.sourceUrl)!==e.sourceUrl||!day(e.sourceDay)||e.sourceDay<localDay(a.publishedAt)||!text(e.locator,120)||!text(e.column,120)||!text(e.quote,2000,12)||/@|\b(?:PESEL|telefon|e-mail|rachunek bankowy)\b/i.test(e.quote))return null;
  if(!((e.documentId===null&&e.documentVersion===null)||(id(e.documentId)&&Number.isSafeInteger(e.documentVersion)&&Number(e.documentVersion)>0)))return null;
  const q=e.quote,nums=numbers(q);
  if(![...fields.map(k=>x[k] as string),a.name,e.column].every(v=>has(q,v))||!quantityQuoted(q,x.quantity as number,unit)||!nums.includes(x.unitPrice as number)||!nums.includes(x.lineTotal as number))return null;
