@@ -23,6 +23,7 @@ import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
 import TenderLocalAi from "./TenderLocalAi";
+import TenderAiQuality from "./TenderAiQuality";
 import TenderDecisionLearning from "./TenderDecisionLearning";
 import TenderSemanticSearch from "./TenderSemanticSearch";
 import {SEMANTIC_MAX_ITEMS} from "@/lib/tenders/local-semantic";
@@ -1070,6 +1071,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           {canSettings&&<TenderCompanyEvidence key={"company-evidence-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
+          {canSettings&&<TenderAiQuality key={`ai-quality-${workspaceId}-${userId}`} workspaceId={workspaceId} userId={userId}/>}
           <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
           <TenderSourceHistory key={`source-history-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
