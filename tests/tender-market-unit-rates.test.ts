@@ -27,9 +27,10 @@ test("exact document excerpt version, no stale selection or revision",()=>{
  expect(marketRateAnchors(c,[o,{...o,id:id(24)}],[],now)).toEqual([]);
 });
 test("strict like-for-like samples only; no mixed basis, scope, technology or duplicate positions",()=>{
- const r=fixture(),a1=activeMarketRates(bind(r))[0],a2=activeMarketRates(bind(fixture(90,1800),12))[0],rows=[{caseId:c.id,title:c.title,record:a1},{caseId:id(20),title:"Inna sprawa",record:a2}];
+ const r=fixture(),a1=activeMarketRates(bind(r))[0],a2=activeMarketRates(bind(fixture(90,1800),12))[0];const secondUrl="https://platformazakupowa.pl/transakcja/234567";a2.rate={...a2.rate,caseRef:"ZP.TEST2/26",anchor:{...a2.rate.anchor,sourceUrl:secondUrl},evidence:{...a2.rate.evidence,sourceUrl:secondUrl,quote:a2.rate.evidence.quote.replace("ZP.TEST/26","ZP.TEST2/26")}};const rows=[{caseId:c.id,title:c.title,record:a1},{caseId:id(20),title:"Inna sprawa",record:a2}];
  expect(compareUnitRates(r,rows,false)).toMatchObject({matched:2,distinctCases:2,stats:{min:75,median:82.5,max:90},partial:false});
  for(const change of [{basis:"gross"},{coverage:"materials_labor"},{dimensions:"6 cm"},{scope:"Bez podsypki"},{material:"Granit"},{unit:"mb"}])expect(comparableRateKey({...r,...change} as MarketRate)).not.toBe(comparableRateKey(r));
+ expect(compareUnitRates(r,[...rows,{...rows[0],caseId:id(40)}],false)).toMatchObject({matched:1,partial:true,stats:null});
  expect(compareUnitRates(r,[...rows,rows[0]],false)).toMatchObject({matched:1,partial:true,stats:null});
  expect(compareUnitRates(r,rows,true).stats).toBeNull();
  expect(compareUnitRates({...r,basis:"unknown"},rows,false)).toMatchObject({matched:0,stats:null});

@@ -102,7 +102,10 @@ export type RateSample={caseId:string;title:string;record:RateRecord};
 export function compareUnitRates(target:MarketRate,rows:RateSample[],partial:boolean){
  const key=comparableRateKey(target),matching=key===null?[]:rows.filter(x=>comparableRateKey(x.record.rate)===key),groups=new Map<string,RateSample[]>();
  for(const x of matching){const k=JSON.stringify([x.caseId,rateLineIdentity(x.record.rate)]),list=groups.get(k)??[];list.push(x);groups.set(k,list);}
- const valid=[...groups.values()].filter(x=>x.length===1).map(x=>x[0]),values=valid.map(x=>money(x.record.rate.unitPrice)!).sort((a,b)=>a-b);
+ const uniqueCase=[...groups.values()].filter(x=>x.length===1).map(x=>x[0]),sourceGroups=new Map<string,RateSample[]>();
+ for(const x of uniqueCase){const r=x.record.rate,k=JSON.stringify([r.evidence.sourceUrl,fold(r.caseRef),rateLineIdentity(r)]),list=sourceGroups.get(k)??[];list.push(x);sourceGroups.set(k,list);}
+ // A duplicated case import or duplicate public document cannot increase the sample.
+ const valid=[...sourceGroups.values()].filter(x=>x.length===1).map(x=>x[0]),values=valid.map(x=>money(x.record.rate.unitPrice)!).sort((a,b)=>a-b);
  const n=values.length,median=n?n%2?values[Math.floor(n/2)]:(values[n/2-1]+values[n/2])/2:null;
  return {rows:valid,matched:n,partial:partial||valid.length!==matching.length,distinctCases:new Set(valid.map(x=>x.caseId)).size,stats:n>=2&&!partial&&valid.length===matching.length?{min:values[0]/100,median:median!/100,max:values[n-1]/100}:null};
 }
