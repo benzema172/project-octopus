@@ -50,6 +50,8 @@ import {upsertDrawingEvidence,type DrawingPageEvidence} from "@/lib/tenders/draw
 import TenderTechnicalContradictions from "./TenderTechnicalContradictions";
 import TenderTechnicalParameters from "./TenderTechnicalParameters";
 import TenderTradeDependencies from "./TenderTradeDependencies";
+import TenderPageAnnotations from "./TenderPageAnnotations";
+import type {QuestionSnapshot} from "@/lib/tenders/page-annotations";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
@@ -269,7 +271,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
   </form>;
 }
 
-function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,onDrawing,onRow,onDocument,cachedLibrary,onLibraryChange }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void }) {
+function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,onDrawing,onRow,onDocument,onQuestion,cachedLibrary,onLibraryChange }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void }) {
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2><ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onDocument={onDocument}/>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
@@ -285,6 +287,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>}
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderPageAnnotations key={`${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} questions={detail.questions} onDocument={onDocument} onRow={onRow} onQuestion={onQuestion}/>}
     <TenderContractRisk documents={detail.documents}/>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
@@ -537,6 +540,9 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
   const openRow=(id:string,variants:string[])=>{if(view==="estimate"&&!confirmExit())return;setEstimateTarget({id,variants});setView("estimate");};
   const openDocument=(id:string)=>{if(view==="estimate"&&!confirmExit())return;if(view==="documents"){const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});return;}documentTarget.current=id;setView("documents");};
   useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},[view]);
+  const annotationQuestionTarget=useRef<string|null>(null);
+  const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(view==="estimate"&&!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
+  useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist);
   const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(view==="estimate"&&!confirmExit())return;if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setView(next);};
@@ -625,7 +631,7 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
     <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
-    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} onDrawing={openDrawing} onRow={openRow} onDocument={openDocument} cachedLibrary={drawingLibrary} onLibraryChange={setDrawingLibrary} />
+    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} onDrawing={openDrawing} onRow={openRow} onDocument={openDocument} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} onLibraryChange={setDrawingLibrary} />
     </>}
     {view==="questions"&&<Questions key={tender.id} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} tenderId={tender.id}
