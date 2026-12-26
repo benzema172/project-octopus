@@ -217,3 +217,7 @@
 .marketPanel { color:#2b2530; }
 .marketReview { display:flex; align-items:flex-start; gap:9px; color:#39264e; background:#f7f1fb; border:1px solid #e6d9f0; border-radius:9px; padding:10px; font-size:.88rem; line-height:1.45; }
 .marketReview input { flex:0 0 auto; margin:3px 0 0; accent-color:#603987; }
+
+.publicAccessChoices { max-height: 20rem; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px 0; margin-bottom: 12px; }
+.publicAccessChoices input[type="checkbox"] { flex: 0 0 auto; margin-top: 3px; }
+.publicAccessChoices span { min-width: 0; }

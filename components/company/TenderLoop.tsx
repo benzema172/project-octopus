@@ -90,6 +90,7 @@ import TenderPfuPreflight from "./TenderPfuPreflight";
 import {originalScope} from "@/lib/tenders/local-originals";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
 import TenderBidFunnelCase,{TenderBidFunnelReport} from "./TenderBidFunnel";
+import TenderPublicAccess from "./TenderPublicAccess";
 import TenderResultWatch from "./TenderResultWatch";
 import TenderCompetitorWatch from "./TenderCompetitorWatch";
 import TenderPlatformMessages from "./TenderPlatformMessages";
@@ -1067,6 +1068,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           {canWrite&&profile.enabled&&profile.sources.includes("ted")&&<TenderTedRecovery key={workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
           {canSettings&&<TenderCompanyEvidence key={"company-evidence-"+workspaceId} workspaceId={workspaceId}/>}
+          {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
