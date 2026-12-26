@@ -5,6 +5,7 @@ export const WORKSPACE_VIEWS = {
   overview: { label: "Przegląd i mapa", description: "Gdzie są inwestycje" },
   cases: { label: "Postępowania", description: "Wybór i decyzje" },
   kanban: { label: "Kanban ofert", description: "Portfel według etapów" },
+  mentions: { label: "Wzmianki", description: "Powiadomienia wewnętrzne" },
   deadlines: { label: "Terminy", description: "Oferty, pytania, wizje" },
   plans: { label: "Planowane inwestycje", description: "Radar przyszłych zamówień" },
   scanner: { label: "Skaner i ustawienia", description: "Źródła i promień" },
@@ -17,6 +18,7 @@ export const TENDER_DETAIL_VIEWS = {
   questions: "Pytania",
   estimate: "Kosztorys",
   market: "Porównanie ofert",
+  discussions: "Uzgodnienia",
 } as const;
 export type TenderDetailView = keyof typeof TENDER_DETAIL_VIEWS;
 export const isOpenTender = (status: Phase) => !["rejected", "archived"].includes(status);
