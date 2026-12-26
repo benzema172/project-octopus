@@ -54,6 +54,7 @@ import TenderPageAnnotations from "./TenderPageAnnotations";
 import type {QuestionSnapshot} from "@/lib/tenders/page-annotations";
 import TenderContractRisk from "./TenderContractRisk";
 import TenderDocumentInventory from "./TenderDocumentInventory";
+import TenderAnalysisCompleteness from "./TenderAnalysisCompleteness";
 import TenderQuestionReview,{questionAnchor} from "./TenderQuestionReview";
 import TenderSubcontractScope from "./TenderSubcontractScope";
 import TenderOfficialNotice from "./TenderOfficialNotice";
@@ -275,6 +276,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2><ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onDocument={onDocument}/>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
     {canWrite&&detail.tender.source==="bzp"&&<TenderOfficialNotice key={"official:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano oficjalny wyciąg ogłoszenia BZP.")}/>}
     {canWrite&&<TenderFileIntake key={"file:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
     {canWrite&&<TenderPackageIntake key={"package:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}

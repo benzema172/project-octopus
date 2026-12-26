@@ -1,0 +1,64 @@
+import {describe,it,expect} from "vitest";
+import {createProtocol,emptyProtocol,protocolSummary,registerPdf,reviewPage,reviewOther,pageExtraction,readProtocol,protocolKey,sealProtocol,unsealProtocol,parseManifest} from "../lib/tenders/analysis-completeness";
+import type {LocalPdfPage} from "../lib/tenders/local-pdf-preview";
+import {createOcrQueue,queueBegin,queueFinish,queueDocument} from "../lib/tenders/ocr-queue";
+const key="[]",sha="a".repeat(64),sha2="b".repeat(64),source="https://example.test/notice",at="2026-12-26T01:00:00Z";
+const scope="12345678-1234-1234-1234-123456789012/12345678-1234-1234-1234-123456789013/12345678-1234-1234-1234-123456789014";
+const pdf=(page=1,hash=sha):LocalPdfPage=>({name:"Rzut.pdf",sha256:hash,page,total:2,geometry:{width:100,height:100,originalWidth:100,originalHeight:100},blob:new Blob(),drawingLabels:{status:page===1?"ready":"empty",labels:[]}});
+const make=()=>createProtocol(source,key,"Projekt.zip/Rzut.pdf\nPrzedmiar.xlsx",true,at);
+describe("protokół kompletności dokumentacji",()=>{
+ it("requires a declared exact current manifest, prevents duplicate, archive-only and unsafe paths",()=>{
+  expect(protocolSummary(emptyProtocol(),key).complete).toBe(false);
+  for(const list of ["","A.zip","a.pdf\nA.pdf","../a.pdf","a//b.pdf","x\\y.pdf"])expect(()=>parseManifest(list)).toThrow();
+  expect(()=>createProtocol(source,key,"A.pdf",false,at)).toThrow();
+  expect(()=>createProtocol(source,"unknown:[]","A.pdf",true,at)).toThrow();
+  expect(()=>createProtocol("javascript:alert(1)",key,"A.pdf",true,at)).toThrow();
+  expect(protocolSummary(make(),key)).toMatchObject({complete:false,missing:2});
+ });
+ it("tracks actual rendered pages independently; skipped drawing and unreadable table block complete",()=>{
+  let p=registerPdf(make(),key,"Projekt.zip/Rzut.pdf",pdf(),false,at);
+  expect(protocolSummary(p,key)).toMatchObject({rendered:1,nativeReady:1,reviewed:0,pending:2,missing:1,complete:false});
+  expect(()=>reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(),"tabela","unreadable","",true,at)).toThrow();
+  expect(()=>reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(),"tabela","reviewed","",false,at)).toThrow();
+  expect(()=>reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(2),"rysunek","reviewed","",true,at)).toThrow();
+  p=reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(),"tabela","unreadable","brak wymiarów",true,at);
+  p=registerPdf(p,key,"Projekt.zip/Rzut.pdf",pdf(2),false,at);
+  p=reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(2),"rysunek","skipped","nie zbadano",true,at);
+  expect(protocolSummary(p,key)).toMatchObject({total:2,rendered:2,unreadable:1,skipped:1,pending:0,complete:false});
+  expect(protocolSummary(p,key).gaps.join()).toContain("tabela / nieczytelna");
+  expect(protocolSummary(p,key).gaps.join()).toContain("rysunek / pominięta");
+  p=reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(),"tabela","reviewed","",true,at);
+  p=reviewPage(p,key,"Projekt.zip/Rzut.pdf",pdf(2),"rysunek","reviewed","",true,at);
+  expect(protocolSummary(p,key).complete).toBe(false);
+  p=reviewOther(p,key,"Przedmiar.xlsx","Przedmiar.xlsx",sha2,"reviewed","sprawdzono arkusze lokalnie",true,false,at);
+  expect(protocolSummary(p,key)).toMatchObject({complete:true,reviewed:2,otherReviewed:1,gaps:[]});
+  expect(protocolSummary(p,"[[1]]").complete).toBe(false);
+  expect(()=>registerPdf(p,"[[1]]","Projekt.zip/Rzut.pdf",pdf())).toThrow();
+  expect(()=>registerPdf(p,key,"Projekt.zip/Rzut.pdf",pdf(1,sha2))).toThrow();
+  p=registerPdf(p,key,"Projekt.zip/Rzut.pdf",pdf(1,sha2),true,at);
+  expect(protocolSummary(p,key)).toMatchObject({complete:false,reviewed:0,rendered:1});
+ });
+ it("OCR saved extraction and native batch status do not certify complete review",()=>{
+  const p=registerPdf(make(),key,"Projekt.zip/Rzut.pdf",pdf());
+  const f=p.manifest!.entries[0].file;if(f?.kind!=="pdf")throw Error();
+  const q=queueFinish(queueBegin(createOcrQueue(sha,12,"Rzut.pdf",2),2),2,{text:"fragment",truncated:true,pageCount:2});
+  const d={id:"1",version:1,...queueDocument(q,2)};
+  const batch={name:"Rzut.pdf",sha256:sha,total:2,pages:[{page:2,status:"empty" as const,geometry:null,labels:[]}]};
+  expect(pageExtraction(f,[batch],[d],2)).toEqual({native:"empty",ocr:"truncated"});
+  expect(pageExtraction(f,[{...batch,sha256:sha2}],[{...d,version:null}],2)).toEqual({native:null,ocr:null});
+  expect(protocolSummary(p,key).complete).toBe(false);
+ });
+ it("encrypts exact scope/revision, rejects wrong password and inconsistent review records",async()=>{
+  const p=registerPdf(make(),key,"Projekt.zip/Rzut.pdf",pdf());
+  const salt=crypto.getRandomValues(new Uint8Array(16)).buffer,k=await protocolKey("DlugieHaslo123",salt);
+  const rec=await sealProtocol(scope,p,1,salt,k);
+  expect(await unsealProtocol(rec,scope,k)).toEqual(p);
+  expect(new TextDecoder().decode(rec.cipher)).not.toContain("Rzut.pdf");
+  await expect(unsealProtocol({...rec,rev:2},scope,k)).rejects.toThrow();
+  await expect(unsealProtocol(rec,scope.replace(/014$/,"015"),k)).rejects.toThrow();
+  await expect(unsealProtocol(rec,scope,await protocolKey("InneHaslo1234",salt))).rejects.toThrow();
+  const raw=structuredClone(p);const f=raw.manifest!.entries[0].file;if(f?.kind!=="pdf")throw Error();
+  f.pages.push({page:2,kind:"rysunek",outcome:"reviewed",native:"ready",note:"",at});
+  expect(readProtocol(raw)).toBeNull();
+ });
+});
