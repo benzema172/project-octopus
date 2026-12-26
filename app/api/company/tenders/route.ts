@@ -1,3 +1,6 @@
+import {PACKAGE_FREEZE_KEY,buildFreezeRecord,readFreezeHistory} from "../../../../lib/tenders/offer-package-freeze";
+import {projectDocumentKey} from "../../../../lib/tenders/reviewed-project-links";
+import {swzBookCurrent} from "../../../../lib/tenders/swz-document-tasks";
 import {CUSTOM_PREP_KEY,changeCustomTask,invalidateCustomDependencies} from "../../../../lib/tenders/custom-preparation";
 import {PROJECT_LINK_KIND,PROJECT_UNLINK_KIND} from "../../../../lib/tenders/reviewed-project-links";
 import {reviewPlatformNotice,platformCaseFields,platformIdentityPatterns,canonicalPlatformCard} from "../../../../lib/tenders/platform-manual";
@@ -69,7 +72,7 @@ function normalizePatch(raw:unknown) {
   if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
   if("formal_checklist" in x){
     const rows=Object.entries(object(x.formal_checklist));
-    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY,CUSTOM_PREP_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY,CUSTOM_PREP_KEY,PACKAGE_FREEZE_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
     patch.formal_checklist=Object.fromEntries(rows);
   }
   return patch;
@@ -287,7 +290,7 @@ export async function POST(request:Request){
     catch(e){if(e instanceof InputError)throw e;throw new InputError("Nieprawidłowy JSON.");}
     const workspaceId=uuid(b.workspaceId,"firma");
     const action=trim(b.action,35);
-    const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
+    const approvalAction=["approveQuestion","recordQuestionSent","resolveClarification","freezeHypotheticalPrice","freezeOfferPackage"].includes(action) || (action==="update" && ["detailed","submitted"].includes(trim(object(b.patch).status)));
     const user=await auth(request,workspaceId,approvalAction?"approve":["settings","valueThresholds","rotationSettings","openNexusDaily","openNexusHourly"].includes(action)?"admin":"write");
     const db=createServiceSupabaseClient();
     if(action==="openNexusDaily"||action==="openNexusHourly"){
@@ -402,7 +405,7 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation","freezeOfferPackage"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
@@ -420,6 +423,24 @@ export async function POST(request:Request){
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"custom_preparation_changed",{task:changed.changedId,operation:object(b.operation).kind,count:changed.book.tasks.length});
       return reply({ok:true,tender:row});
+    }
+    if(action==="freezeOfferPackage"){
+      if(!["detailed","priced"].includes(tender.status)||!tender.offer_deadline||Date.parse(tender.offer_deadline)<=Date.now())throw new InputError("Wymagana analiza szczegółowa i aktualny przyszły termin ofert.",409);
+      if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      const book=readSwzTaskBook(tender.formal_checklist),history=readFreezeHistory(tender.formal_checklist);
+      if(!book||!history||history.length>=10)throw new InputError("Brak aktualnego wykazu SWZ lub osiągnięto limit 10 protokołów. Nie nadpisano historii.",409);
+      const docs=await db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75);
+      if(docs.error)throw docs.error;
+      if(docs.count===null||docs.count!==(docs.data??[]).length||docs.count>=75||!swzBookCurrent(book,projectDocumentKey((docs.data??[]) as SwzDoc[]),tender.offer_deadline))throw new InputError("Niepełna lub zmieniona lista źródeł SWZ.",409);
+      const latest=checked(await db.from("tender_estimate_revisions").select("snapshot,revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+      if(!latest||validateEstimate({...latest.snapshot,scope_checks:latest.snapshot.scope_checks??{}}).some(issue=>issue.severity==="error")||(await pendingClarificationsForCase(db,workspaceId,tenderId)).length)throw new InputError("Wymagany aktualny kompletny kosztorys i rozpatrzone wyjaśnienia.",409);
+      const record=buildFreezeRecord(b.review,book,latest.revision,user.id,new Date().toISOString());
+      if(!record)throw new InputError("Niezgodna rewizja, manifest ZIP lub nieukończona lokalna kontrola dokumentów i podpisów.",409);
+      if(history.some(r=>r.revision===record.revision&&r.bookRecordedAt===record.bookRecordedAt&&r.zip.sha256===record.zip.sha256&&r.offerAnchor===record.offerAnchor))throw new InputError("Ta paczka i rewizja są już zapisane. Porównaj plik z historią.",409);
+      const row=checked(await db.from("tender_cases").update({formal_checklist:{...object(tender.formal_checklist),[PACKAGE_FREEZE_KEY]:[...history,record]}}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,"offer_package_frozen",{revision:record.revision,zip_sha256:record.zip.sha256,files:record.zip.members.length});
+      return reply({ok:true,tender:row},201);
     }
     if(action==="saveSwzDocumentTasks"){
       if(!["formal","detailed","priced"].includes(tender.status))throw new InputError("Wykaz dokumentów dostępny po pierwszej akceptacji.",409);
@@ -611,7 +632,7 @@ export async function POST(request:Request){
       if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
-      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{}),...(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)?{[CUSTOM_PREP_KEY]:existingChecklist[CUSTOM_PREP_KEY]}:{})};}
+      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{}),...(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)?{[CUSTOM_PREP_KEY]:existingChecklist[CUSTOM_PREP_KEY]}:{}),...(Object.hasOwn(existingChecklist,PACKAGE_FREEZE_KEY)?{[PACKAGE_FREEZE_KEY]:existingChecklist[PACKAGE_FREEZE_KEY]}:{})};}
       if("status" in x){
         const next=x.status as TenderStatus;
         if(tender.status==="archived"&&next!=="archived"&&hasRecordedTenderOffer(tender.formal_checklist))throw new InputError("Archiwum zawiera potwierdzenie złożonej oferty. Zachowaj historię; nie można ponownie uruchomić analizy tej sprawy.",409);
