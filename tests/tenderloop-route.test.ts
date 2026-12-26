@@ -684,3 +684,17 @@ describe("frozen realization basis scoped read",()=>{
   mock.from.mockReturnValueOnce(query(tender)).mockReturnValueOnce(query(null));expect((await GET(request())).status).toBe(409);
  });
 });
+
+describe("organization book reserved metadata",()=>{
+ it("rejects generic checklist overwrite",async()=>{
+  mock.from.mockReturnValueOnce(query({id:tenderId,status:"formal",updated_at:"2026-12-26T12:00:00Z",formal_checklist:{organization_book:{schema:1,events:[]}}}));
+  expect((await POST(post({action:"update",caseVersion:"2026-12-26T12:00:00Z",patch:{formal_checklist:{organization_book:true}}}))).status).toBe(400);
+ });
+});
+it("preserves organization history during generic formal checklist changes",async()=>{
+ const version="2026-12-26T12:00:00Z",book={schema:1,events:[]},row={id:tenderId,status:"formal",updated_at:version,formal_checklist:{organization_book:book,fit_scope:true}};
+ const u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);const insert=vi.fn().mockResolvedValue({data:null,error:null});
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+ expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{fit_scope:false}}}))).status).toBe(200);
+ expect(u.update).toHaveBeenCalledWith({formal_checklist:{fit_scope:false,organization_book:book}});
+});
