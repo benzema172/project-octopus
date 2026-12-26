@@ -1,0 +1,25 @@
+import {afterEach,beforeEach,expect,test,vi} from "vitest";
+import {readLotBook,type LotValue} from "../lib/tenders/market-lots";
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),eq:vi.fn(),update:vi.fn()}));
+vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));vi.mock("@/lib/authorization",()=>({hasDomainAccess:m.access}));vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+import {GET,POST} from "../app/api/company/tenders/market-lots/route";
+const id=(n:number)=>"10000000-0000-4000-8000-"+String(n).padStart(12,"0"),actor=id(99),w=id(1),t=id(2),now="2026-12-26T14:00:00Z",pub="2026-12-01T10:00:00Z",open="2026-12-10T10:00:00Z",url="https://test.local/api/company/tenders/market-lots",source="https://platformazakupowa.pl/transakcja/123456";
+const base={id:t,reference:"ZP.TEST/26",external_id:null,source_url:source,procedure_url:source,published_at:pub,offer_deadline:open,source_revision_published_at:null,updated_at:now,formal_checklist:{existing:true,market_unit_rate_book:{dummy:"preserved"}}};
+const v:LotValue={kind:"lot",part:"Część 1",name:"Chodnik",scope:"Ułożenie kostki 8 cm",supersedes:null,evidence:{sourceUrl:source,publishedAt:pub,locator:"str. 2",quote:"ZP.TEST/26 Część 1 Chodnik\nUłożenie kostki 8 cm",documentId:null,documentVersion:null}};
+let stored=base as typeof base&{book?:unknown},cas=true;
+beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(new Date(now));vi.clearAllMocks();stored=base;cas=true;m.user.mockResolvedValue({id:actor});m.member.mockResolvedValue("member");m.access.mockResolvedValue(true);
+ m.from.mockImplementation((table:string)=>{const f:Record<string,unknown>={};let write=false;const q={select:()=>q,eq:(k:string,x:unknown)=>{f[k]=x;m.eq(k,x);return q;},order:()=>q,limit:()=>Promise.resolve({data:[],count:0,error:null}),maybeSingle:()=>Promise.resolve({data:table==="tender_cases"&&f.workspace_id===w&&f.id===t?write?cas?{id:t,updated_at:now}:null:stored:null,error:null}),update:(v:unknown)=>{write=true;m.update(v);return q;}};return q;});});
+afterEach(()=>vi.useRealTimers());
+const get=(workspaceId=w)=>new Request(url+"?workspaceId="+workspaceId+"&tenderId="+t);
+const post=(review:unknown,caseVersion=now,origin="https://test.local")=>new Request(url,{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify({workspaceId:w,tenderId:t,caseVersion,review})});
+test("scoped GET and exact CAS, evidence and immutable unrelated checklist, withdrawal not case outcome",async()=>{
+ m.user.mockResolvedValueOnce(null);expect((await GET(get())).status).toBe(401);m.access.mockResolvedValueOnce(false);expect((await GET(get())).status).toBe(403);expect((await GET(get(id(8)))).status).toBe(404);
+ expect(await (await GET(get())).json()).toMatchObject({caseRef:base.reference,views:[],records:[],withdrawals:[]});
+ expect((await POST(post({value:v,confirmed:true},"wrong"))).status).toBe(409);expect((await POST(post({value:v,confirmed:false}))).status).toBe(409);expect((await POST(post({value:v,confirmed:true},now,"https://other.invalid"))).status).toBe(403);expect(m.update).not.toHaveBeenCalled();
+ expect((await POST(post({value:v,confirmed:true}))).status).toBe(201);
+ const saved=m.update.mock.calls[0][0];expect(saved.formal_checklist.existing).toBe(true);expect(saved.formal_checklist.market_unit_rate_book).toEqual({dummy:"preserved"});expect(Object.keys(saved)).toEqual(["formal_checklist"]);expect(m.eq).toHaveBeenCalledWith("workspace_id",w);expect(m.eq).toHaveBeenCalledWith("id",t);expect(m.eq).toHaveBeenCalledWith("updated_at",now);
+ stored={...base,formal_checklist:saved.formal_checklist,book:saved.formal_checklist.market_lot_book};const r=readLotBook(stored.book)!.records[0];
+ const g=await (await GET(get())).json();expect(g.views[0]).toMatchObject({definitionCurrent:true,definition:{id:r.id},opening:null,result:null});expect(g.records[0]).not.toHaveProperty("recordedBy");expect(g.views[0].definition).not.toHaveProperty("recordedBy");
+ expect((await POST(post({value:v,confirmed:true}))).status).toBe(409);cas=false;expect((await POST(post({action:"withdraw",target:r.id,reason:"Błąd źródła"}))).status).toBe(409);cas=true;expect((await POST(post({action:"withdraw",target:r.id,reason:"Błąd źródła"}))).status).toBe(201);
+ expect(readLotBook(m.update.mock.calls.at(-1)![0].formal_checklist.market_lot_book)!.withdrawals).toHaveLength(1);
+});

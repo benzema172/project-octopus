@@ -54,7 +54,7 @@ export default function TenderMarketComparison({workspaceId,tenderId,revision,ca
   }
   return <section className={`${styles.panel} ${styles.stack} ${styles.marketPanel}`} aria-label="Cena hipotetyczna i wyniki rynku">
     <h3>Symulacja startu w przetargu</h3>
-    <p className={styles.muted}>Zapis porównawczy służy wyłącznie do nauki cen rynkowych. Nie składa oferty i nie zmienia statusu postępowania. Porównuj wyłącznie ceny brutto za ten sam zakres lub tę samą część.</p>
+    <p className={styles.muted}>Zapis porównawczy służy wyłącznie do nauki cen rynkowych. Nie składa oferty i nie zmienia statusu postępowania. Porównuj wyłącznie ceny brutto za ten sam zakres. Dla części zamówienia użyj odrębnego panelu „Wyniki według części zamówienia”; nie wpisuj tu rozstrzygnięcia pojedynczej części.</p>
     {error&&<p role="alert">{error} <button className={styles.button} onClick={()=>void load()}>Ponów</button></p>}
     {!records&&!error&&<p role="status">Wczytuję porównanie…</p>}
     {records&&<div className={styles.notice} aria-label="Zakres monitoringu wyników"><strong>Zakres monitoringu wyników</strong><p>Otwarcia i rozstrzygnięcia nie są automatycznie pobierane przez skaner ogłoszeń BZP/TED ani godzinowy CSV Open Nexus. Dodaj zweryfikowany komunikat lub raport PDF. Brak zapisu nie oznacza braku wyniku.</p><p>Otwarcie: {opening?"zapisano":"brak zweryfikowanego zapisu"} · Rozstrzygnięcie: {award?"zapisano":"brak zweryfikowanego zapisu"}</p></div>}
