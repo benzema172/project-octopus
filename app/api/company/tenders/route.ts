@@ -1,3 +1,4 @@
+import type {InferenceReceipt} from "@/lib/tenders/inference-budget";
 import {FUNNEL_KEY} from "../../../../lib/tenders/bid-funnel";
 import {MARKET_LOT_KEY} from "../../../../lib/tenders/market-lots";
 import {MARKET_RATE_KEY} from "../../../../lib/tenders/market-unit-rates";
@@ -748,12 +749,13 @@ export async function POST(request:Request){
       const rows=checked(await db.from("tender_documents").select("id,title,source_url,content_excerpt,version")
         .eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("version",{ascending:false}).order("created_at",{ascending:false}).limit(60));
       const latest=Array.from(new Map((rows??[]).slice().reverse().map(d=>[String(d.title).trim().toLowerCase(),d])).values());
-      const proposals=await draftTenderQuestions({title:tender.title,reference:tender.reference??undefined,notes:tender.notes??undefined,formal_checklist:tender.formal_checklist},latest);
-      if(!proposals.length)return reply({ok:true,created:0,message:"W aktualnych fragmentach nie ma zweryfikowanej rozbieżności. Niczego nie wygenerowano."});
+      let inference:InferenceReceipt|undefined;
+      const proposals=await draftTenderQuestions({title:tender.title,reference:tender.reference??undefined,notes:tender.notes??undefined,formal_checklist:tender.formal_checklist},latest,request.signal,r=>inference=r);
+      if(!proposals.length)return reply({ok:true,created:0,inference,message:"W aktualnych fragmentach nie znaleziono zweryfikowanej rozbieżności. Niczego nie wygenerowano."+ (inference&&inference.status!=="complete"?" Analiza AI niepełna; nie oznacza braku innych rozbieżności.":"")});
       const records=proposals.map(q=>({...q,workspace_id:workspaceId,tender_id:tenderId,status:"draft"}));
       const saved=checked(await db.from("tender_questions").upsert(records,{onConflict:"workspace_id,tender_id,dedupe_key",ignoreDuplicates:true}).select("id"));
-      await insertEvent(db,workspaceId,tenderId,user.id,"question_drafts_generated",{created:saved?.length??0});
-      return reply({ok:true,created:saved?.length??0});
+      await insertEvent(db,workspaceId,tenderId,user.id,"question_drafts_generated",{created:saved?.length??0,...(inference?{inference}:{})});
+      return reply({ok:true,created:saved?.length??0,inference,...(inference&&inference.status!=="complete"?{message:"Zapisano zweryfikowane szkice. Analiza AI niepełna; nie uruchomiono ponowienia."}:{})});
     }
     if(action==="saveQuestion"){
       if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Szkice są dostępne po zatwierdzeniu analizy szczegółowej.",409);

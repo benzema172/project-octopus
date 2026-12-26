@@ -1,3 +1,4 @@
+import type {InferenceReceipt} from "../../../../../lib/tenders/inference-budget";
 import {NextResponse} from "next/server";
 import {getRequestUser} from "@/lib/auth";
 import {hasDomainAccess} from "@/lib/authorization";
@@ -33,7 +34,8 @@ export async function POST(request:Request){
     const result=searchDocumentExcerpts(question,docs.data??[]);
     const available=documentChatAiAvailable()&&questionDraftingAvailable(tender.data.status as TenderStatus);
     const canAi=wantsAi&&available&&await hasDomainAccess({workspaceId,userId:user.id,domain:"investments",level:"write"});
-    if(canAi&&result.citations.length){const selected=await selectChatEvidence(question,result.citations);if(selected!==null)return reply({...result,citations:selected,mode:"ai-evidence",available});}
-    return reply({...result,mode:"search",available,aiUnavailable:wantsAi});
+    let receipt:InferenceReceipt|undefined;
+    if(canAi&&result.citations.length){const selected=await selectChatEvidence(question,result.citations,request.signal,r=>receipt=r);if(selected!==null)return reply({...result,citations:selected,mode:"ai-evidence",available,receipt});}
+    return reply({...result,mode:"search",available,aiUnavailable:wantsAi,receipt});
   }catch{return reply({error:"Nie udało się odczytać dokumentów."},500);}
 }

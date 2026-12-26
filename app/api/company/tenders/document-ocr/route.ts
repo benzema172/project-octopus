@@ -1,3 +1,4 @@
+import type {InferenceReceipt} from "../../../../../lib/tenders/inference-budget";
 import {NextResponse} from "next/server";
 import {getRequestUser} from "@/lib/auth";
 import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
@@ -9,7 +10,7 @@ export const runtime="nodejs";
 export const maxDuration=60;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
-export async function POST(request:Request){try{
+export async function POST(request:Request){const started=Date.now();let receipt:InferenceReceipt|undefined;try{
  const origin=request.headers.get("origin");if(origin&&origin!==new URL(request.url).origin)return reply({error:"Niedozwolone pochodzenie żądania."},403);
  const p=new URL(request.url).searchParams,workspaceId=p.get("workspaceId")??"",tenderId=p.get("tenderId")??"";
  if(!uuid.test(workspaceId)||!uuid.test(tenderId))return reply({error:"Nieprawidłowy identyfikator."},400);
@@ -22,5 +23,5 @@ export async function POST(request:Request){try{
  const name=ocrFilename(p.get("name")??""),page=p.get("page")??"";
  if(!/^([1-9]|1\d|20)$/.test(page))return reply({error:"Nieprawidłowy numer strony."},400);
  const prepared=await prepareTenderOcrPage(name,await readTenderUpload(request),Number(page));
- return reply(await recognizeTenderOcrPage(prepared));
- }catch(error){return reply({error:error instanceof TenderIntakeError?error.message:"Odczyt nie powiódł się. Nie zapisano żadnych danych."},400);}}
+ return reply(await recognizeTenderOcrPage(prepared,request.signal,r=>receipt=r,started));
+ }catch(error){return reply({error:error instanceof TenderIntakeError?error.message:"Odczyt nie powiódł się. Nie zapisano żadnych danych.",receipt},receipt?.reason==="quota"?429:receipt?.reason==="timeout"?504:400);}}

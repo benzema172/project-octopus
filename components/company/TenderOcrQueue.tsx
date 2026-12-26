@@ -9,17 +9,18 @@ type Session={job:OcrQueue,bytes:ArrayBuffer,key:CryptoKey,salt:ArrayBuffer,rev:
 type WorkerResult={pageCount:number,text?:string,truncated?:boolean};
 export default function TenderOcrQueue({scope,busy,onSave}:{scope:string;busy:boolean;onSave:(doc:{title:string;source_url:null;content_excerpt:string})=>Promise<boolean>}){
  const [file,setFile]=useState<File|null>(null),[pass,setPass]=useState(""),[consent,setConsent]=useState(false),[job,setJob]=useState<OcrQueue|null>(null),[selected,setSelected]=useState(1),[working,setWorking]=useState(false),[reading,setReading]=useState(false),[error,setError]=useState(""),[stale,setStale]=useState(false);
+ const [batch,setBatch]=useState<{planned:number;attempted:number;ready:number;partial:number;failed:number;elapsedMs:number}|null>(null);
  const alive=useRef(false),active=useRef(false),pause=useRef(false),cancel=useRef<(()=>void)|null>(null),session=useRef<Session|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;pause.current=true;cancel.current?.();};},[]);
  const show=(message:string)=>{if(alive.current)setError(message);};
  function lock(){if(active.current||busy)return false;active.current=true;setWorking(true);setError("");return true;}
  function unlock(){active.current=false;if(alive.current){setWorking(false);setReading(false);}}
- function clearSession(){session.current=null;setJob(null);setSelected(1);setStale(false);setError("");setPass("");setConsent(false);}
- function worker(bytes:ArrayBuffer,page:number|null):Promise<WorkerResult>{
+ function clearSession(){session.current=null;setJob(null);setBatch(null);setSelected(1);setStale(false);setError("");setPass("");setConsent(false);}
+ function worker(bytes:ArrayBuffer,page:number|null,remaining=LOCAL_OCR_TIMEOUT_MS):Promise<WorkerResult>{
   return new Promise((resolve,reject)=>{
    const w=new Worker("/tender-ocr-v7/pdf-run.mjs",{type:"module"});let done=false;
    const finish=(message:string|null,result?:WorkerResult)=>{if(done)return;done=true;clearTimeout(timer);w.terminate();cancel.current=null;if(message||!result)reject(Error(message||"Nieprawidłowy wynik OCR."));else resolve(result);};
-   const timer=setTimeout(()=>finish("Przekroczono limit 60 sekund na stronę."),LOCAL_OCR_TIMEOUT_MS);
+   const timer=setTimeout(()=>finish("Przekroczono limit 60 sekund na stronę, 180 sekund na partię (czas odczytu z przygotowaniem). Koszt API 0; energia nieustalona."),Math.min(LOCAL_OCR_TIMEOUT_MS,remaining));
    cancel.current=()=>finish("Odczyt przerwany ręcznie.");
    w.onerror=()=>finish("Nie udało się uruchomić lokalnego silnika OCR.");
    w.onmessage=({data})=>{if(typeof data?.pageCount==="number"&&Number.isInteger(data.pageCount)&&data.pageCount>=1&&data.pageCount<=LOCAL_OCR_PDF_MAX_PAGES&&(page===null||typeof data.text==="string"&&typeof data.truncated==="boolean"))finish(null,{pageCount:data.pageCount,text:data.text,truncated:data.truncated});else finish(typeof data?.error==="string"?data.error.slice(0,180):"Nieprawidłowy wynik lokalnego workera.");};
@@ -44,17 +45,17 @@ export default function TenderOcrQueue({scope,busy,onSave}:{scope:string;busy:bo
  }
  async function run(pages:number[]){
   const sess=session.current;if(!pages.length||!sess||stale||!lock())return;
-  pause.current=false;setReading(true);
+  pause.current=false;setReading(true);const started=Date.now(),limit=3*LOCAL_OCR_TIMEOUT_MS;const stats={planned:Math.min(3,pages.length),attempted:0,ready:0,partial:0,failed:0,elapsedMs:0};setBatch(null);
   try{for(const page of pages.slice(0,3)){
-    if(pause.current||!alive.current)break;setSelected(page);
+    if(pause.current||!alive.current||Date.now()-started>=limit)break;setSelected(page);
     await checkpoint(queueBegin(sess.job,page),sess);if(!alive.current)break;
     let next:OcrQueue;
-    try{if(pause.current)throw Error("Odczyt przerwany ręcznie.");const raw=await worker(sess.bytes,page);next=queueFinish(sess.job,page,{text:raw.text??"",truncated:raw.truncated===true,pageCount:raw.pageCount});}
+    try{if(pause.current)throw Error("Odczyt przerwany ręcznie.");const remaining=limit-(Date.now()-started);if(remaining<=0)throw Error("Przekroczono łączny limit 180 s partii.");stats.attempted++;const raw=await worker(sess.bytes,page,remaining);next=queueFinish(sess.job,page,{text:raw.text??"",truncated:raw.truncated===true,pageCount:raw.pageCount});}
     catch(e){next=queueFinish(sess.job,page,null,e instanceof Error?e.message:"Błąd OCR.");}
-    if(!alive.current)break;await checkpoint(next,sess);
+    if(!alive.current)break;await checkpoint(next,sess);const outcome=next.rows[page-1];if(outcome.state==="ready"){if(outcome.truncated)stats.partial++;else stats.ready++;}else stats.failed++;
     if(pause.current)break;
    }
-  }catch(e){show(e instanceof Error?e.message:"Nie udało się zapisać postępu.");}finally{unlock();}
+  }catch(e){show(e instanceof Error?e.message:"Nie udało się zapisać postępu.");}finally{if(alive.current)setBatch({...stats,elapsedMs:Date.now()-started});unlock();}
  }
  async function accept(page:number){
   const sess=session.current;if(!sess||stale||!lock())return;
@@ -65,12 +66,13 @@ export default function TenderOcrQueue({scope,busy,onSave}:{scope:string;busy:bo
  }
  const row=job?.rows[selected-1],disabled=busy||working||stale,counts=job?{pending:job.rows.filter(r=>r.state==="pending").length,failed:job.rows.filter(r=>r.state==="failed").length,ready:job.rows.filter(r=>r.state==="ready"||r.state==="save_unknown").length,accepted:job.rows.filter(r=>r.state==="accepted").length}:null;
  return <details className={s.panel}><summary><b>OCR wielostronicowy z kolejką</b><small>PDF lokalnie · wznawianie stron</small></summary>
- <p>Wybierz dozwolony PDF do 10 MiB i 200 stron. Odczyt działa na urządzeniu, po jednej stronie, maksymalnie trzy na partię i 60 sekund na stronę. Wynik każdej strony zapisuję zaszyfrowany w tej przeglądarce. Oryginału nie zapisuję ani nie wysyłam; do wznowienia wybierz dokładnie ten sam plik i hasło. Tylko zaakceptowany tekst trafia do dokumentacji firmy.</p>
+ <p>Wybierz dozwolony PDF do 10 MiB i 200 stron. Odczyt działa na urządzeniu, po jednej stronie, maksymalnie trzy na partię i 60 sekund na stronę, 180 sekund na partię (czas odczytu z przygotowaniem). Koszt API 0; energia nieustalona. Wynik każdej strony zapisuję zaszyfrowany w tej przeglądarce. Oryginału nie zapisuję ani nie wysyłam; do wznowienia wybierz dokładnie ten sam plik i hasło. Tylko zaakceptowany tekst trafia do dokumentacji firmy.</p>
  {!job&&<form className={s.stack} onSubmit={openQueue}><label>PDF do kolejki<input type="file" accept=".pdf,application/pdf" disabled={busy||working} onChange={e=>{clearSession();setFile(e.currentTarget.files?.[0]??null);}}/></label><label>Hasło szyfrowania kolejki (12–200 znaków)<input type="password" autoComplete="off" minLength={12} maxLength={200} required disabled={working||busy} value={pass} onChange={e=>setPass(e.target.value)}/></label><label className={s.check}><input type="checkbox" checked={consent} disabled={working||busy} onChange={e=>setConsent(e.target.checked)}/> Mam prawo przetwarzać wybrany PDF i chcę zachować jego zaszyfrowane wyniki lokalnie.</label><button type="submit" disabled={!file||pass.length<12||!consent||working||busy}>{working?"Otwieram kolejkę…":"Utwórz / wznów kolejkę"}</button></form>}
  {error&&<p role="alert" className={s.error}>{error}</p>}
  {job&&counts&&<div className={s.stack}><div><strong>{job.name}</strong><small>Stron: {job.pageCount} · SHA-256: {job.sha256}</small></div>
  <div className={s.metrics}><span>Nieodczytane <b>{counts.pending}</b></span><span>Błąd <b>{counts.failed}</b></span><span>Do decyzji <b>{counts.ready}</b></span><span>Zapisane <b>{counts.accepted}</b></span></div>
  <div className={s.actions}><button type="button" disabled={disabled||!nextOcrPages(job,"pending").length} onClick={()=>void run(nextOcrPages(job,"pending"))}>Odczytaj następne (maks. 3)</button><button type="button" disabled={disabled||!nextOcrPages(job,"failed").length} onClick={()=>void run(nextOcrPages(job,"failed"))}>Ponów błędne (maks. 3)</button>{reading&&<button type="button" onClick={()=>{pause.current=true;cancel.current?.();}}>Przerwij partię</button>}</div>
+ {batch&&<p role="status">Ostatnia partia: {batch.attempted}/{batch.planned} prób; {batch.ready} gotowych do kontroli, {batch.partial} częściowych, {batch.failed} błędów; {(batch.elapsedMs/1000).toFixed(1)} s. {batch.attempted<batch.planned?"Nieukończona partia. ":""}Koszt API 0; energia nieustalona.</p>}
  <label>Strona do podglądu<select value={selected} disabled={working} onChange={e=>setSelected(Number(e.target.value))}>{job.rows.map(r=><option key={r.page} value={r.page}>{r.page}/{job.pageCount} · {LABEL[r.state]}</option>)}</select></label>
  {row&&<div className={s.page}><strong>Strona {row.page}: {LABEL[row.state]} · prób {row.attempts}</strong>{row.error&&<p>{row.error}</p>}{row.truncated&&<p className={s.warning}>Wynik skrócony. Nie traktuj go jako pełnej treści strony.</p>}{row.text&&<textarea aria-label="Tekst wybranej strony OCR" readOnly rows={8} value={row.text}/>}
  {["pending","failed"].includes(row.state)&&<button type="button" disabled={disabled||row.attempts>=100} onClick={()=>void run([row.page])}>Odczytaj tylko tę stronę</button>}

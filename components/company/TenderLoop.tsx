@@ -357,7 +357,7 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
     <div className={styles.toolbar}><h2>Pytania do zamawiającego</h2>
       {canWrite && phaseAllowsDrafting && <button className={styles.button} disabled={busy || !detail.documents.some((doc) => doc.content_excerpt?.trim())} onClick={() => void mutate("draftQuestions", { tenderId }, "Zapisano propozycje do przejrzenia. Niczego nie wysłano.")}>Zaproponuj pytania z dokumentów</button>}
     </div>
-    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Projekt nie przekazuje treści na zewnątrz. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
+    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Same reguły lokalne nie przekazują treści na zewnątrz. Jeśli administrator włączył wzbogacanie AI, jedna próba na maks. 12 aktualnych wyciągach (24 tys. znaków, 1800 tokenów wyjścia, 6 s, koszt nieustalony); brak wyniku AI nie oznacza kompletności analizy. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
     {canApprove && approvedQuestions.length > 0 && <div className={styles.toolbar}>
       <p className={styles.muted}>Zatwierdzony pakiet: {approvedQuestions.length} pytań · {packetLength.toLocaleString("pl-PL")} / 10 000 znaków.</p>
       <button type="button" className={styles.button} disabled={packetLength > 10000} onClick={async () => {
