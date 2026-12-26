@@ -72,7 +72,7 @@ export function appendSupplyReply(book:SupplyBook,packId:unknown,raw:unknown,act
  const p=book.packs.find(p=>p.id===packId);if(!p||p.replies.length>=SUPPLY_REPLY_LIMIT||!obj(raw)||!exact(raw,["supplier","source","received","expires","coverage","scope","amount","priceType","confirmed"])||raw.confirmed!==true)return null;
  const {confirmed: reviewed,...rest}=raw;void reviewed;
  const r={...rest,id,recordedAt:at,recordedBy:actor};
- if(!validReply(r)||r.received>today||p.replies.some(x=>norm(x.supplier)===norm(r.supplier)&&norm(x.source)===norm(r.source)&&x.received===r.received))return null;
+ if(!validReply(r)||r.received>today||p.replies.some(x=>x.id===r.id||norm(x.supplier)===norm(r.supplier)&&norm(x.source)===norm(r.source)&&x.received===r.received))return null;
  return {...book,packs:book.packs.map(x=>x.id===p.id?{...x,replies:[...x.replies,r]}:x)};
 }
 export const replyValidity=(reply:Reply,today:string)=>reply.expires===null?"Nieustalona ważność":reply.expires<today?"Wygasła":"Ważna według wpisanej daty";
