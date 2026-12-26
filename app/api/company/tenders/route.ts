@@ -1,3 +1,5 @@
+import {SUPPLY_REQUEST_KEY,SUPPLY_PACK_LIMIT,readSupplyBook,buildSupplyPack,duplicateSupplyPack,appendSupplyReply} from "../../../../lib/tenders/supply-requests";
+import {localWarsawDate} from "../../../../lib/tenders/subcontractor-comparison";
 import {PACKAGE_FREEZE_KEY,buildFreezeRecord,readFreezeHistory} from "../../../../lib/tenders/offer-package-freeze";
 import {projectDocumentKey} from "../../../../lib/tenders/reviewed-project-links";
 import {swzBookCurrent} from "../../../../lib/tenders/swz-document-tasks";
@@ -72,7 +74,7 @@ function normalizePatch(raw:unknown) {
   if("wadium" in x)patch.wadium=x.wadium===null||x.wadium===""?null:num(x.wadium,0,1e9,"wadium");
   if("formal_checklist" in x){
     const rows=Object.entries(object(x.formal_checklist));
-    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY,CUSTOM_PREP_KEY,PACKAGE_FREEZE_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
+    if(rows.length>30 || rows.some(([k,v])=>["offer_record","qualification_matrix",PREPARATION_KEY,SWZ_TASK_KEY,CUSTOM_PREP_KEY,PACKAGE_FREEZE_KEY,SUPPLY_REQUEST_KEY].includes(k)||!(/^[a-zA-Z0-9_-]{1,60}$/.test(k)) || typeof v!=="boolean"))throw new InputError("Nieprawidłowa checklista formalna.");
     patch.formal_checklist=Object.fromEntries(rows);
   }
   return patch;
@@ -405,7 +407,7 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation","freezeOfferPackage"].includes(action))
+    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation","freezeOfferPackage","saveSupplyRequest","recordSupplyReply"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
@@ -423,6 +425,33 @@ export async function POST(request:Request){
       if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"custom_preparation_changed",{task:changed.changedId,operation:object(b.operation).kind,count:changed.book.tasks.length});
       return reply({ok:true,tender:row});
+    }
+    if(action==="saveSupplyRequest"||action==="recordSupplyReply"){
+      if(!(action==="saveSupplyRequest"?["detailed","priced"]:["detailed","priced","submitted"]).includes(tender.status))throw new InputError("Zapytania materiałowe wymagają zatwierdzonej analizy szczegółowej.",409);
+      if(b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      const book=readSupplyBook(tender.formal_checklist);
+      if(!book)throw new InputError("Nieprawidłowa historia zapytań. Nie nadpisano danych.",409);
+      const at=new Date().toISOString();
+      let next,detail:Bag;
+      if(action==="saveSupplyRequest"){
+        if(book.packs.length>=SUPPLY_PACK_LIMIT)throw new InputError("Osiągnięto limit 10 paczek. Zachowano historię.",409);
+        const docs=await db.from("tender_documents").select("id,version,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75);
+        if(docs.error)throw docs.error;
+        const key=docs.count!==null&&docs.count===(docs.data??[]).length&&docs.count<75?projectDocumentKey(docs.data??[]):null;
+        const latest=checked(await db.from("tender_estimate_revisions").select("snapshot,revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+        if(!key||!latest||(await pendingClarificationsForCase(db,workspaceId,tenderId)).length)throw new InputError("Wymagana aktualna zapisana rewizja i rozpatrzone wyjaśnienia.",409);
+        const pack=buildSupplyPack(b.review,{...latest.snapshot,revision:latest.revision},key,user.id,at,randomUUID());
+        if(!pack||duplicateSupplyPack(book,pack))throw new InputError("Nieprawidłowy lub powtórzony zakres, ilości albo zmieniona rewizja.",409);
+        next={...book,packs:[...book.packs,pack]};detail={packId:pack.id,revision:pack.revision,lines:pack.lines.length};
+      }else{
+        next=appendSupplyReply(book,b.packId,b.review,user.id,at,randomUUID(),localWarsawDate(new Date(at)));
+        if(!next)throw new InputError("Nieprawidłowa lub powtórzona odpowiedź, data albo osiągnięty limit historii.",409);
+        detail={packId:b.packId};
+      }
+      const row=checked(await db.from("tender_cases").update({formal_checklist:{...object(tender.formal_checklist),[SUPPLY_REQUEST_KEY]:next}}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!row)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
+      await insertEvent(db,workspaceId,tenderId,user.id,action==="saveSupplyRequest"?"supply_request_drafted":"supply_reply_recorded",detail);
+      return reply({ok:true,tender:row},201);
     }
     if(action==="freezeOfferPackage"){
       if(!["detailed","priced"].includes(tender.status)||!tender.offer_deadline||Date.parse(tender.offer_deadline)<=Date.now())throw new InputError("Wymagana analiza szczegółowa i aktualny przyszły termin ofert.",409);
@@ -632,7 +661,7 @@ export async function POST(request:Request){
       if("title" in patch&&patch.title!==tender.title&&tender.planned_value_pln!=null)Object.assign(patch,EMPTY_PLANNED_VALUE);
       if("work_location" in patch && (patch.work_location??null)!==(tender.work_location??null)){Object.assign(patch,{latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,location_review_status:"pending",location_review_reason:"Zmieniono nazwę miejsca; oczekuje na ponowną weryfikację.",location_review_source:"ręczna edycja użytkownika",location_review_checked_at:null,location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0});}
       const existingChecklist=object(tender.formal_checklist);
-      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{}),...(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)?{[CUSTOM_PREP_KEY]:existingChecklist[CUSTOM_PREP_KEY]}:{}),...(Object.hasOwn(existingChecklist,PACKAGE_FREEZE_KEY)?{[PACKAGE_FREEZE_KEY]:existingChecklist[PACKAGE_FREEZE_KEY]}:{})};}
+      if(patch.formal_checklist){patch.formal_checklist={...object(patch.formal_checklist),...(existingChecklist.offer_record?{offer_record:existingChecklist.offer_record}:{}),...(existingChecklist.qualification_matrix?{qualification_matrix:existingChecklist.qualification_matrix}:{}),...(existingChecklist[PREPARATION_KEY]?{[PREPARATION_KEY]:existingChecklist[PREPARATION_KEY]}:{}),...(existingChecklist[SWZ_TASK_KEY]?{[SWZ_TASK_KEY]:existingChecklist[SWZ_TASK_KEY]}:{}),...(Object.hasOwn(existingChecklist,CUSTOM_PREP_KEY)?{[CUSTOM_PREP_KEY]:existingChecklist[CUSTOM_PREP_KEY]}:{}),...(Object.hasOwn(existingChecklist,PACKAGE_FREEZE_KEY)?{[PACKAGE_FREEZE_KEY]:existingChecklist[PACKAGE_FREEZE_KEY]}:{}),...(Object.hasOwn(existingChecklist,SUPPLY_REQUEST_KEY)?{[SUPPLY_REQUEST_KEY]:existingChecklist[SUPPLY_REQUEST_KEY]}:{})};}
       if("status" in x){
         const next=x.status as TenderStatus;
         if(tender.status==="archived"&&next!=="archived"&&hasRecordedTenderOffer(tender.formal_checklist))throw new InputError("Archiwum zawiera potwierdzenie złożonej oferty. Zachowaj historię; nie można ponownie uruchomić analizy tej sprawy.",409);
