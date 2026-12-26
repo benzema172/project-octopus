@@ -88,6 +88,7 @@ import TenderPlatformMessages from "./TenderPlatformMessages";
 import TenderReissue from "./TenderReissue";
 import TenderPreparationTasks from "./TenderPreparationTasks";
 import TenderSwzDocumentTasks from "./TenderSwzDocumentTasks";
+import TenderOfferPackageAudit from "./TenderOfferPackageAudit";
 import TenderChangeFeed from "./TenderChangeFeed";
 import intelligenceStyles from "./TenderIntelligence.module.css";
 import { FORMAL_FIELDS } from "@/lib/tenders/decision-brief";
@@ -571,6 +572,7 @@ function TenderDetail({ workspaceId, userId, detail, profile, canWrite, canAppro
     <TenderFitScore input={{title:tender.title,formal_checklist:tender.formal_checklist,industries:profile.industries,keywords:profile.keywords,reviewStale:Boolean(detail.pendingClarifications?.length),location:currentLocation(tender,profile),locationVerified:tender.worksite_set!=null?Boolean(worksiteSummary(tender)?.complete):tender.location_review_status==="located"&&Boolean(tender.location_review_source)&&typeof tender.location_accuracy_km==="number"&&Number.isFinite(tender.location_accuracy_km)&&tender.location_accuracy_km>=0}} onEdit={canWrite?()=>{const editor=document.getElementById("tender-formal-editor") as HTMLDetailsElement|null;if(editor){editor.open=true;editor.scrollIntoView({block:"start"});}}:undefined}/>
     <TenderPreparationTasks key={workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} onAssign={(taskId,assignee)=>mutate("assignPreparationTask",{tenderId:tender.id,caseVersion:tender.updated_at,taskId,assignee},"Zapisano odpowiedzialność za zadanie.")} tender={tender} busy={busy} canWrite={canWrite} onSave={(taskId,taskStatus)=>mutate("savePreparationTask",{tenderId:tender.id,caseVersion:tender.updated_at,taskId,taskStatus},"Zapisano zadanie przygotowania oferty.")}/>
     {["formal","detailed","priced","submitted","archived"].includes(tender.status)&&<TenderSwzDocumentTasks key={workspaceId+":"+tender.id+":"+tender.updated_at+":"+documentKey+":"+(detail.pendingClarifications?.length??0)} workspaceId={workspaceId} tenderId={tender.id} documents={detail.documents} checklist={tender.formal_checklist} deadline={tender.offer_deadline} pending={detail.pendingClarifications?.length??0} canWrite={canWrite&&["formal","detailed","priced"].includes(tender.status)} busy={busy} onDocument={openDocument} onSave={review=>mutate("saveSwzDocumentTasks",{tenderId:tender.id,caseVersion:tender.updated_at,review},"Zapisano ręcznie zweryfikowany wykaz dokumentów SWZ.")}/>}
+    {["formal","detailed","priced"].includes(tender.status)&&<TenderOfferPackageAudit key={workspaceId+":"+tender.id+":"+tender.updated_at+":"+documentKey+":"+(detail.pendingClarifications?.length??0)} checklist={tender.formal_checklist} documentKey={documentKey} deadline={tender.offer_deadline} pending={detail.pendingClarifications?.length??0} onDocument={openDocument}/>}
     <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
