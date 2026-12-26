@@ -581,3 +581,33 @@ describe("custom preparation actions",()=>{
   mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{custom_preparation_tasks:true}}}))).status).toBe(400);
  });
 });
+
+describe("final offer package freeze",()=>{
+ const version="2026-12-25T09:00:00Z",deadline="2099-01-05T08:00:00.000Z",docId="00000000-0000-4000-8000-000000000009";
+ const doc={id:docId,title:"SWZ.pdf",version:1,created_at:version,source_url:null,content_excerpt:"Do oferty należy dołączyć formularz ofertowy."};
+ const key=JSON.stringify([[docId,1,new Date(version).toISOString()]]);
+ const candidate={id:docId+":0:offer_form",label:"Formularz ofertowy",stage:"offer",assignee:null,internalDue:null,status:"ready",kind:"offer_form",source:{documentId:docId,title:doc.title,version:1,quote:doc.content_excerpt,offset:0,pageLabel:null}};
+ const book={schema:1,documentKey:key,offerAnchor:deadline,recordedAt:version,recordedBy:actor.id,tasks:[candidate]};
+ const row={id:tenderId,status:"priced",updated_at:version,offer_deadline:deadline,formal_checklist:{fit_scope:true,swz_document_tasks:book}};
+ const snapshot={rows:[{id:"A",label:"Malowanie",unit:"m2",quantity:10,source:"boq",applies_to:["boq","design","full"],material:12,labor_hours:1,equipment:0,transport:0,disposal:0,other:0,pricing_state:"confirmed"}],labor_rate:30,overhead:0,profit:0,scope_checks:{}};
+ const member={name:"oferta.txt",size:5,sha256:"a".repeat(64)},f={...member,id:"0:"+member.sha256,format:"txt",problem:null};
+ const review={revision:3,confirmed:true,zip:{size:101,sha256:"b".repeat(64),members:[member]},files:[f],tasks:{[candidate.id]:{files:[f.id],formats:["txt"],formatBasis:"SWZ",contentConfirmed:true}},fileReviews:{[f.id]:{validity:"not_required",validUntil:"",validityBasis:"Ręczna kontrola"}},signature:{status:"checked",basis:"Sprawdzono lokalnie"}};
+ function docs(count=1){const q=query(null);q.limit.mockResolvedValueOnce({data:[doc],count,error:null});return q;}
+ function pending(){const q=query(null);q.limit.mockResolvedValueOnce({data:[],error:null});return q;}
+ it("requires approval, checks scoped latest complete revision and preserves immutable history under case CAS",async()=>{
+  mock.access.mockResolvedValueOnce(false);expect((await POST(post({action:"freezeOfferPackage",caseVersion:version,review}))).status).toBe(403);
+  expect(mock.access).toHaveBeenLastCalledWith({workspaceId,userId:actor.id,domain:"investments",level:"approve"});
+  const d=docs(),latest=query({revision:3,snapshot}),u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);const insert=vi.fn().mockResolvedValue({data:null,error:null});
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(d).mockReturnValueOnce(latest).mockReturnValueOnce(pending()).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+  const response=await POST(post({action:"freezeOfferPackage",caseVersion:version,review}));expect(response.status).toBe(201);
+  expect(latest.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(latest.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(d.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(u.eq).toHaveBeenCalledWith("updated_at",version);
+  expect(u.update).toHaveBeenCalledWith({formal_checklist:{...row.formal_checklist,offer_package_freezes:[expect.objectContaining({revision:3,zip:review.zip,recordedBy:actor.id})]}});
+  expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"offer_package_frozen",detail:{revision:3,zip_sha256:review.zip.sha256,files:1}}));
+ });
+ it("refuses a stale card, missing docs, newer estimate, and generic overwrite",async()=>{
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"freezeOfferPackage",caseVersion:"stale",review}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs(76));expect((await POST(post({action:"freezeOfferPackage",caseVersion:version,review}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs()).mockReturnValueOnce(query({revision:4,snapshot})).mockReturnValueOnce(pending());expect((await POST(post({action:"freezeOfferPackage",caseVersion:version,review}))).status).toBe(409);
+  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{offer_package_freezes:true}}}))).status).toBe(400);
+ });
+});

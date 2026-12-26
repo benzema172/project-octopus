@@ -4,9 +4,29 @@ import styles from "./TenderLoop.module.css";
 import {auditOfferPackage,emptyFileReview,emptyTaskReview,inspectOfferFiles,OFFER_FORMATS,type OfferFile,type FileReview,type TaskReview} from "@/lib/tenders/offer-package-audit";
 import {readSwzTaskBook,swzBookCurrent,SWZ_STAGES,type SwzTaskBook} from "@/lib/tenders/swz-document-tasks";
 
-type Props={checklist:unknown;documentKey:string|null;deadline:unknown;pending:number;onDocument:(id:string)=>void};
+import {inspectFinalZip,readFreezeHistory,freezeCurrent,type ZipEvidence,type FreezeRecord} from "@/lib/tenders/offer-package-freeze";
+type Props={revision:number;canFreeze:boolean;busy:boolean;now:number;onFreeze:(review:unknown)=>Promise<boolean>;checklist:unknown;documentKey:string|null;deadline:unknown;pending:number;onDocument:(id:string)=>void};
 const selectStyle={width:"100%",maxWidth:"100%",minWidth:0};
-function Review({book,onDocument}:{book:SwzTaskBook;onDocument:Props["onDocument"]}){
+function PackageFreeze({files,revision,busy,onSave}:{files:OfferFile[];revision:number;busy:boolean;onSave:(zip:ZipEvidence,signature:{status:"checked"|"not_required";basis:string})=>Promise<boolean>}){
+ const [zip,setZip]=useState<ZipEvidence|null>(null),[status,setStatus]=useState<""|"checked"|"not_required">(""),[basis,setBasis]=useState(""),[checked,setChecked]=useState(false),[reading,setReading]=useState(false),[error,setError]=useState("");
+ const generation=useRef(0);
+ async function select(file:File|null){const g=++generation.current;setZip(null);setChecked(false);setError("");setReading(true);try{if(file){const z=await inspectFinalZip(file,files);if(g===generation.current)setZip(z);}}catch(e){if(g===generation.current)setError(e instanceof Error?e.message:"Nie udało się potwierdzić ZIP.");}finally{if(g===generation.current)setReading(false);}}
+ return <article className={styles.listItem} style={{minWidth:0,overflowWrap:"anywhere"}}><h3>Przypnij wersję przed podpisem</h3><p>Rewizja kosztorysu: {revision}. ZIP musi zawierać dokładnie sprawdzone pliki, bez folderów. Sprawdzamy każdy plik po bajtach, CRC i SHA-256. To nie jest weryfikacja prawna podpisu ani złożenie oferty.</p>
+ <label className={styles.field}>Finalny ZIP<input style={selectStyle} type="file" accept=".zip" disabled={busy||reading} onChange={e=>void select(e.target.files?.[0]??null)}/></label>
+ {reading&&<p role="status">Porównywanie rzeczywistych plików…</p>}{error&&<p role="alert">{error}</p>}
+ {zip&&<><p>ZIP zgodny · {zip.members.length} plików · {zip.size} B</p><small>SHA-256: {zip.sha256}</small>
+ <label className={styles.field}>Podpisy (kontrola ręczna)<select style={selectStyle} value={status} onChange={e=>{setStatus(e.target.value as typeof status);setChecked(false);}}><option value="">Nieustalone</option><option value="checked">Sprawdzone przeze mnie</option><option value="not_required">Nie są wymagane w tych plikach</option></select></label>
+ <label className={styles.field}>Podstawa sprawdzenia podpisów<input value={basis} maxLength={300} onChange={e=>{setBasis(e.target.value);setChecked(false);}}/></label>
+ <label><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/> Potwierdzam zgodność finalnej paczki i zapis jej skrótów, nazw plików, rewizji, daty i podstawy podpisów w przestrzeni firmy. Oryginały nie zostaną przesłane.</label>
+ <button type="button" className={styles.primary} disabled={busy||reading||!checked||!status||!basis.trim()} onClick={()=>{if(status&&checked)void onSave(zip,{status,basis});}}>Zapisz niezmienny protokół ZIP</button></>}
+ </article>;
+}
+function FrozenPackage({record,current}:{record:FreezeRecord;current:boolean}){
+ const [result,setResult]=useState(""),[reading,setReading]=useState(false);
+ async function compare(file:File|null){if(!file)return;setReading(true);setResult("");try{const z=await inspectFinalZip(file,record.zip.members);setResult(z.sha256===record.zip.sha256&&z.size===record.zip.size?"Identyczne bajty całego ZIP.":"Pliki zgodne, ale ZIP ma inny skrót – nie jest to ta sama paczka.");}catch{setResult("Nie potwierdzono zgodności paczki.");}finally{setReading(false);}}
+ return <article className={styles.listItem} style={{minWidth:0,overflowWrap:"anywhere"}}><strong>{current?"Aktualne źródła i rewizja":"Historyczny / wymagający ponownej kontroli"} · rewizja {record.revision}</strong><p>{new Date(record.recordedAt).toLocaleString("pl-PL",{timeZone:"Europe/Warsaw"})} · {record.zip.members.length} plików</p><small>SHA-256 ZIP: {record.zip.sha256}</small><p>Podpisy: {record.signature.status==="checked"?"ręcznie sprawdzone":"nie dotyczy"} · {record.signature.basis}</p><label className={styles.field}>Porównaj ponownie finalny ZIP<input style={selectStyle} type="file" accept=".zip" disabled={reading} onChange={e=>void compare(e.target.files?.[0]??null)}/></label><p role="status">{reading?"Porównuję…":result}</p></article>;
+}
+function Review({book,onDocument,revision,canFreeze,busy,onFreeze}:{book:SwzTaskBook;onDocument:Props["onDocument"];revision:number;canFreeze:boolean;busy:boolean;onFreeze:Props["onFreeze"]}){
  const [files,setFiles]=useState<OfferFile[]>([]),[taskReviews,setTaskReviews]=useState<Record<string,TaskReview>>({}),[fileReviews,setFileReviews]=useState<Record<string,FileReview>>({}),[confirmed,setConfirmed]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState("");
  const fileInput=useRef<HTMLInputElement>(null),generation=useRef(0);
  const audit=auditOfferPackage(book,files,taskReviews,fileReviews,true,confirmed);
@@ -46,10 +66,12 @@ function Review({book,onDocument}:{book:SwzTaskBook;onDocument:Props["onDocument
  </article>;})}
  {!!audit.unused.length&&<p className={styles.notice}>Nieprzypisane pliki: {audit.unused.map(f=>f.name).join(", ")}. Sprawdź zakres lub wybierz właściwy zestaw ponownie.</p>}
  <label><input type="checkbox" checked={confirmed} disabled={!files.length||!audit.required} onChange={e=>setConfirmed(e.target.checked)}/> Porównałem zapisany wykaz z całą aktualną SWZ, wyjaśnieniami i właściwą częścią. Wybrane pliki są dokładnie planowaną paczką.</label>
+ {audit.ready&&canFreeze&&revision>0&&<PackageFreeze files={files} revision={revision} busy={busy} onSave={(zip,signature)=>onFreeze({zip,revision,signature,files,tasks:taskReviews,fileReviews,confirmed:true})}/>}
+ {audit.ready&&(!canFreeze||revision<1)&&<small>Przypięcie paczki wymaga uprawnienia do zatwierdzania i zapisanej kompletnej rewizji kosztorysu.</small>}
  <button className={styles.button} type="button" disabled={loading||!files.length} onClick={download}>Pobierz lokalny protokół JSON z SHA-256</button><small>Protokół może zawierać poufne nazwy i informacje. Nie jest automatycznie zapisywany ani wysyłany.</small>
  </div>;
 }
-export default function TenderOfferPackageAudit({checklist,documentKey,deadline,pending,onDocument}:Props){
- const [open,setOpen]=useState(false),book=readSwzTaskBook(checklist),current=swzBookCurrent(book,documentKey,deadline)&&pending===0&&!!book?.offerAnchor;
- return <section className={styles.panel} aria-label="Kontrola paczki ofertowej" style={{minWidth:0,maxWidth:"100%"}}><h3>Kontrola paczki ofertowej</h3><button className={styles.button} type="button" onClick={()=>setOpen(!open)}>{open?"Zamknij kontrolę":"Sprawdź pliki oferty"}</button>{open&&(current&&book?<Review key={book.recordedAt+":"+book.documentKey+":"+book.offerAnchor} book={book} onDocument={onDocument}/>:<p className={styles.notice}>Najpierw zapisz aktualny zweryfikowany wykaz dokumentów SWZ i potwierdzony termin ofert. Zmiana dokumentów, terminu lub oczekujące wyjaśnienia blokują kontrolę.</p>)}</section>;
+export default function TenderOfferPackageAudit({checklist,documentKey,deadline,pending,onDocument,revision,canFreeze,busy,onFreeze,now}:Props){
+ const [open,setOpen]=useState(false),book=readSwzTaskBook(checklist),current=swzBookCurrent(book,documentKey,deadline)&&pending===0&&!!book?.offerAnchor,history=readFreezeHistory(checklist);
+ return <section className={styles.panel} aria-label="Kontrola paczki ofertowej" style={{minWidth:0,maxWidth:"100%"}}><h3>Kontrola paczki ofertowej</h3><button className={styles.button} type="button" onClick={()=>setOpen(!open)}>{open?"Zamknij kontrolę":"Sprawdź pliki oferty"}</button>{open&&(current&&book?<Review key={book.recordedAt+":"+book.documentKey+":"+book.offerAnchor} book={book} onDocument={onDocument} revision={revision} canFreeze={canFreeze&&Date.parse(book.offerAnchor??"")>now} busy={busy} onFreeze={onFreeze}/>:<p className={styles.notice}>Najpierw zapisz aktualny zweryfikowany wykaz dokumentów SWZ i potwierdzony termin ofert. Zmiana dokumentów, terminu lub oczekujące wyjaśnienia blokują kontrolę.</p>)}{history===null?<p role="alert">Nieprawidłowa historia protokołów.</p>:!!history.length&&<div className={styles.stack}><h4>Historia przypiętych paczek ({history.length}/10)</h4>{[...history].reverse().map((r,i)=><FrozenPackage key={r.recordedAt+":"+i} record={r} current={current&&freezeCurrent(r,book,revision,pending,now)}/>)}</div>}</section>;
 }
