@@ -2,6 +2,8 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { getOptionalEnv } from "../env";
+import { configuredInference } from "./configured-inference";
+import type {InferenceReceipt} from "./inference-budget";
 
 type Tender = { title: string; reference?: string; notes?: string; formal_checklist?: unknown };
 type TenderDocument = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version: number };
@@ -236,31 +238,23 @@ function exactQuote(sources: Source[], index: unknown, text: unknown): Quote | u
   return { source, text: quote };
 }
 
-async function enrichWithGemini(sources: Source[], pairs: Set<string>, capacity: number): Promise<TenderQuestionDraft[]> {
+async function enrichWithGemini(sources: Source[], pairs: Set<string>, capacity: number, signal?:AbortSignal,report?:(r:InferenceReceipt)=>void): Promise<TenderQuestionDraft[]> {
   // Workspace operator must explicitly enable approved external processing; off by default.
   if (getOptionalEnv("TENDER_QUESTIONS_GEMINI_ENABLED") !== "true" || capacity <= 0 || !sources.length) return [];
   const key = getOptionalEnv("GEMINI_API_KEY");
   if (!key || (getOptionalEnv("AI_PROVIDER") ?? "gemini") !== "gemini") return [];
 
   const model = getOptionalEnv("GEMINI_MODEL") ?? "gemini-3.5-flash";
-  try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: instruction }] },
-        contents: [{ role: "user", parts: [{ text: JSON.stringify(sources.map((source, index) => ({ index, excerpt: source.excerpt }))) }] }],
-        generationConfig: { responseMimeType: "application/json", responseSchema: GEMINI_SCHEMA, temperature: 0, maxOutputTokens: 1800 },
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!response.ok) return [];
-    const payload = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-    const raw = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-    if (!raw || raw.length > 12_000) return [];
+  const outcome=await configuredInference({task:"question-drafts",model,key,sourceTexts:sources.map(s=>s.excerpt),fragments:sources.length,pages:null,signal,report,
+    body:{
+      systemInstruction: { parts: [{ text: instruction }] },
+      contents: [{ role: "user", parts: [{ text: JSON.stringify(sources.map((source, index) => ({ index, excerpt: source.excerpt }))) }] }],
+      generationConfig: { responseMimeType: "application/json", responseSchema: GEMINI_SCHEMA, temperature: 0, maxOutputTokens: 1800 },
+    },
+    parse(raw){
+    if (!raw || raw.length > 12_000) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || !("pairs" in parsed) || !Array.isArray(parsed.pairs)) return [];
+    if (!parsed || typeof parsed !== "object" || !("pairs" in parsed) || !Array.isArray(parsed.pairs)) return null;
     const drafts: TenderQuestionDraft[] = [];
     for (const item of parsed.pairs.slice(0, 6)) {
       if (!item || typeof item !== "object") continue;
@@ -275,14 +269,13 @@ async function enrichWithGemini(sources: Source[], pairs: Set<string>, capacity:
       if (drafts.length >= capacity) break;
     }
     return drafts;
-  } catch {
-    // Network, quota and invalid JSON do not block independently supported local drafts.
-    return [];
-  }
+    }
+  });
+  return outcome??[];
 }
 
-export async function draftTenderQuestions(_tender: Tender, documents: TenderDocument[]): Promise<TenderQuestionDraft[]> {
+export async function draftTenderQuestions(_tender: Tender, documents: TenderDocument[],signal?:AbortSignal,report?:(r:InferenceReceipt)=>void): Promise<TenderQuestionDraft[]> {
   const sources = currentSources(documents);
   const { drafts, pairs } = localDrafts(sources);
-  return [...drafts, ...await enrichWithGemini(sources, pairs, MAX_DRAFTS - drafts.length)];
+  return [...drafts, ...await enrichWithGemini(sources, pairs, MAX_DRAFTS - drafts.length,signal,report)];
 }

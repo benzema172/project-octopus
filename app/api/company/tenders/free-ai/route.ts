@@ -5,6 +5,7 @@ import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {fetchFreeCatalog,FreeAiError,parseFreeAiInput,runFreeAi,isGeminiFreeModel} from "@/lib/tenders/free-ai";
 import {geminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "@/lib/tenders/gemini-free";
 import {openRouterStatus,openRouterSecret,verifyOpenRouterKey} from "@/lib/tenders/openrouter-vault";
+import {INFERENCE_PRESETS,inputSize,inferenceGuard,InferenceBudgetError,unknownUsage,type InferenceReceipt} from "../../../../../lib/tenders/inference-budget";
 export const runtime="nodejs";
 export const maxDuration=90;
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{"Cache-Control":"no-store"}});
@@ -39,6 +40,8 @@ export async function GET(request:Request){
   }catch(err){return fail(err);}
 }
 export async function POST(request:Request){
+  const started=Date.now();
+  let receipt:InferenceReceipt|undefined,guard:ReturnType<typeof inferenceGuard>|undefined;
   try{
     const workspace=await auth(request);
     if(request.headers.get("sec-fetch-site")==="cross-site"||(request.headers.get("origin")!==null&&request.headers.get("origin")!==new URL(request.url).origin))throw new FreeAiError("Żądanie spoza aplikacji.",403);
@@ -49,15 +52,34 @@ export async function POST(request:Request){
     const reader=request.body?.getReader();if(!reader)throw new FreeAiError("Brak treści.",400);
     const decoder=new TextDecoder();let size=0,text="";
     try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>24000)throw new FreeAiError("Przekroczono limit treści.",413);text+=decoder.decode(value,{stream:true});}text+=decoder.decode();}finally{await reader.cancel().catch(()=>{});}
-    let input;try{input=parseFreeAiInput(JSON.parse(text),selected==="gemini"?isGeminiFreeModel:undefined);}catch{throw new FreeAiError("Wybierz aktualny darmowy model i zadanie; potwierdź publiczny fragment 15–5000 znaków.",400);}
-    const openrouter=selected==="openrouter"?await openRouterSecret(workspace):null;
+    let input;try{input=parseFreeAiInput(JSON.parse(text),selected==="gemini"?isGeminiFreeModel:undefined);}catch{throw new FreeAiError("Wybierz aktualny darmowy model i zadanie; potwierdź publiczny fragment w wybranym budżecie (15–5000 znaków).",400);}
+    const limits=INFERENCE_PRESETS[input.budget];
+    const callLimit=selected==="gemini"?8:3;
+    guard=inferenceGuard(limits.ms,callLimit,request.signal,started);
+    receipt={provider:selected,task:input.task,model:input.model,preset:input.budget,...inputSize(input.fragment),fragments:1,pages:null,outputLimit:limits.output,timeLimitMs:limits.ms,calls:0,callLimit,generationAttempts:0,elapsedMs:0,status:"failed",reason:"unverified",usage:unknownUsage,costUsd:null,costEvidence:"unknown"};
+    guard.check();
+    const openrouter=selected==="openrouter"?await guard.wait(openRouterSecret(workspace)):null;
     if(selected==="openrouter"&&!openrouter)throw new FreeAiError("Połącz klucz OpenRouter w ustawieniach Przetargów.",503);
     const now=Date.now();for(const [id,at] of starts)if(now-at>60000&&!pending.has(id))starts.delete(id);
     if(pending.has(workspace)||now-(starts.get(workspace)??0)<15000||starts.size>=300)throw new FreeAiError("Poczekaj przed kolejną analizą.",429);
     starts.set(workspace,now);pending.add(workspace);
-    try{if(selected==="gemini"&&google)return reply(await runGeminiFree(input,google));
-      if(!openrouter)throw new FreeAiError("Nie potwierdzono klucza OpenRouter.",503);
-      await verifyOpenRouterKey(openrouter);return reply(await runFreeAi(input,openrouter));
+    try{
+      let result;
+      if(selected==="gemini"&&google)result=await guard.wait(runGeminiFree(input,google,guard.fetch));
+      else{
+        if(!openrouter)throw new FreeAiError("Nie potwierdzono klucza OpenRouter.",503);
+        await guard.wait(verifyOpenRouterKey(openrouter,guard.fetch));
+        result=await guard.wait(runFreeAi(input,openrouter,guard.fetch));
+      }
+      receipt={...receipt,...guard.stats(),usage:result.usage,costUsd:result.costUsd,costEvidence:selected==="gemini"?"billing-disabled-project":"provider-zero",status:result.truncated|| (result.usage.output??0)>limits.output?"partial":"complete",reason:result.truncated||(result.usage.output??0)>limits.output?"truncated":"completed"};
+      return reply({...result,receipt});
     }finally{pending.delete(workspace);}
-  }catch(err){return fail(err);}
+  }catch(err){
+    if(receipt&&guard){
+      const reason=err instanceof InferenceBudgetError?err.reason:err instanceof FreeAiError&&err.status===429?"quota":err instanceof FreeAiError&&err.status===413?"budget":request.signal.aborted?"cancelled":err instanceof Error&&["TimeoutError","AbortError"].includes(err.name)?"timeout":"unverified";
+      receipt={...receipt,...guard.stats(),status:"failed",reason};
+      return reply({error:err instanceof FreeAiError||err instanceof InferenceBudgetError?err.message:"Zadanie AI nie zostało ukończone. Nie uruchomiono ponowienia.",receipt},err instanceof InferenceBudgetError?(err.reason==="timeout"?504:err.reason==="cancelled"?499:413):err instanceof FreeAiError?err.status:503);
+    }
+    return fail(err);
+  }
 }

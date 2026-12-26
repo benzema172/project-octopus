@@ -58,3 +58,17 @@ it("Gemini remains independent of existing Gemini key or OpenRouter key and neve
  expect((await POST(new Request(path+"&provider=gemini",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,model:"gemini-3.5-flash-lite"})}))).status).toBe(503);
  expect(fetcher).not.toHaveBeenCalled();
 });
+it("fixed short output budget, 429 receipt unknown cost and no fallback",async()=>{
+ const ws="00000000-0000-4000-8000-000000000022";
+ vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",ws);
+ fetcher.mockResolvedValueOnce(Response.json({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}})).mockResolvedValueOnce(Response.json({data:[model]})).mockResolvedValueOnce(Response.json({}, {status:429}));
+ const request=new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,budget:"short"})});
+ const response=await POST(request);expect(response.status).toBe(429);const data=await response.json();expect(data.receipt).toMatchObject({status:"failed",reason:"quota",costUsd:null,pages:null,outputLimit:250,callLimit:3,calls:3,generationAttempts:1,usage:{input:null,output:null,total:null}});expect(fetcher).toHaveBeenCalledTimes(3);expect(JSON.parse(fetcher.mock.calls[2][1].body).max_tokens).toBe(250);expect(JSON.stringify(data.receipt)).not.toContain(input.fragment);
+});
+it("provider truncated success is a partial receipt with true usage and verified free cost",async()=>{
+ const ws="00000000-0000-4000-8000-000000000023";
+ vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",ws);
+ fetcher.mockResolvedValueOnce(Response.json({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}})).mockResolvedValueOnce(Response.json({data:[model]})).mockResolvedValueOnce(Response.json({model:model.id,usage:{cost:0,prompt_tokens:75,completion_tokens:250,total_tokens:325},choices:[{finish_reason:"length",message:{content:"podpowiedź niepełna"}}]}));
+ const response=await POST(new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,budget:"short"})}));
+ expect(response.status).toBe(200);expect(await response.json()).toMatchObject({answer:"podpowiedź niepełna",receipt:{status:"partial",reason:"truncated",costUsd:0,costEvidence:"provider-zero",usage:{input:75,output:250,total:325}}});expect(fetcher).toHaveBeenCalledTimes(3);
+});

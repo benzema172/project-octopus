@@ -1,3 +1,4 @@
+import type {InferenceReceipt} from "../../../../../lib/tenders/inference-budget";
 import {NextResponse} from "next/server";
 import {getRequestUser} from "@/lib/auth";
 import {hasDomainAccess} from "@/lib/authorization";
@@ -17,6 +18,7 @@ export async function POST(request:Request){try{
  if(!body||typeof body.workspaceId!=="string"||!uuid.test(body.workspaceId)||typeof body.query!=="string"||!body.query.trim()||body.query.length>100||body.consent!==true)return reply({error:"Wymagane zapytanie do 100 znaków i zgoda."},400);
  if(!await getWorkspaceRoleForUser(u,body.workspaceId)||!await hasDomainAccess({workspaceId:body.workspaceId,userId:u.id,domain:"investments",level:"write"}))return reply({error:"Brak dostępu."},403);
  const local=localIntent(body.query);
- const ai=intentAiAvailable()&&!local.uncertain?await suggestTradeConcepts(body.query):null;
- return reply({concepts:ai??local.concepts,mode:ai===null?"local":"ai",uncertain:local.uncertain});
+ let receipt:InferenceReceipt|undefined;
+ const ai=intentAiAvailable()&&!local.uncertain?await suggestTradeConcepts(body.query,request.signal,r=>receipt=r):null;
+ return reply({concepts:ai??local.concepts,mode:ai===null?"local":"ai",uncertain:local.uncertain,receipt});
  }catch{return reply({error:"Nie udało się odczytać intencji."},500);}}
