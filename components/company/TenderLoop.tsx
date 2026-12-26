@@ -89,6 +89,7 @@ import TenderLocalOriginals from "./TenderLocalOriginals";
 import TenderPfuPreflight from "./TenderPfuPreflight";
 import {originalScope} from "@/lib/tenders/local-originals";
 import TenderMarketPortfolio from "./TenderMarketPortfolio";
+import TenderBidFunnelCase,{TenderBidFunnelReport} from "./TenderBidFunnel";
 import TenderResultWatch from "./TenderResultWatch";
 import TenderCompetitorWatch from "./TenderCompetitorWatch";
 import TenderPlatformMessages from "./TenderPlatformMessages";
@@ -573,6 +574,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>navigateDetail(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
+      <TenderBidFunnelCase key={"bid-funnel-"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else navigateDetail(target);}}/>
     <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <TenderNoticePlanEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
@@ -998,7 +1000,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
             {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
-          <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><TenderCompetitorWatch key={workspaceId+":"+userId+":competitor-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
+          <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><TenderCompetitorWatch key={workspaceId+":"+userId+":competitor-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderBidFunnelReport key={`bid-funnel-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
         </>}
         {view==="cases"&&<>
           <TenderPersonalProfiles key={workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>
