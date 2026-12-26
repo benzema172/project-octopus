@@ -638,3 +638,26 @@ describe("supply request drafts",()=>{
  mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{supply_request_book:true}}}))).status).toBe(400);
  });
 });
+
+describe("work schedule from tender estimate",()=>{
+ const version="2026-12-25T09:00:00Z",row={id:tenderId,status:"detailed",updated_at:version,formal_checklist:{fit_scope:true}};
+ const snapshot={rows:[{id:"A",label:"Montaż",reference:"PZT 1",unit:"m",quantity:20,source:"boq",applies_to:["boq","full"],material:12,labor_hours:1,equipment:0,transport:0,disposal:0,other:0,pricing_state:"confirmed"}],labor_rate:30,overhead:0,profit:0};
+ const review={name:"Plan robót",start:"2027-01-04",target:null,weekdays:[1,2,3,4,5],excluded:[],capacity:4,tasks:[{id:eventId,name:"Montaż",rowIds:["A"],after:[],mode:"labor",crew:2,hours:8,rate:null,days:null,basis:"Brygada zatwierdzona"}],revision:3,documentKey:"[]",confirmed:true};
+ function docs(count=0){const q=query(null);q.limit.mockResolvedValueOnce({data:[],count,error:null});return q;}
+ function pending(){const q=query(null);q.limit.mockResolvedValueOnce({data:[],error:null});return q;}
+ it("binds actual scoped estimate and source, persists independent schedule under case CAS",async()=>{
+ const d=docs(),latest=query({revision:3,snapshot}),u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);const insert=vi.fn().mockResolvedValue({data:null,error:null});
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(d).mockReturnValueOnce(latest).mockReturnValueOnce(pending()).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+ expect((await POST(post({action:"saveWorkSchedule",caseVersion:version,review}))).status).toBe(201);
+ expect(mock.access).toHaveBeenLastCalledWith({workspaceId,userId:actor.id,domain:"investments",level:"write"});
+ expect(latest.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(latest.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(u.eq).toHaveBeenCalledWith("updated_at",version);
+ expect(u.update).toHaveBeenCalledWith({formal_checklist:{fit_scope:true,work_schedule_book:{schema:1,plans:[expect.objectContaining({name:"Plan robót",revision:3,tasks:[expect.objectContaining({mode:"labor",sources:[expect.objectContaining({id:"A",quantity:20,laborHours:1})]})]})]}}});
+ expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"work_schedule_saved",detail:expect.objectContaining({days:2,unassignedRows:0})}));
+ });
+ it("rejects stale case, wrong source set, changed estimate and generic overwrite",async()=>{
+ mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"saveWorkSchedule",caseVersion:"stale",review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs(1)).mockReturnValueOnce(query({revision:3,snapshot}));expect((await POST(post({action:"saveWorkSchedule",caseVersion:version,review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs()).mockReturnValueOnce(query({revision:4,snapshot})).mockReturnValueOnce(pending());expect((await POST(post({action:"saveWorkSchedule",caseVersion:version,review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{work_schedule_book:true}}}))).status).toBe(400);
+ });
+});
