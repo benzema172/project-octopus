@@ -4,7 +4,7 @@ const now=Date.parse("2026-12-22T11:00:00Z");
 const tender=(id:string,title:string,status:"new"|"formal"|"archived"|"observed",data:Record<string,string>={})=>({id,title,status,...data});
 describe("TenderLoop workspace navigation and deadlines",()=>{
   it("keeps independent main tabs and detail sections, with map first",()=>{
-    expect(Object.keys(WORKSPACE_VIEWS)).toEqual(["overview","cases","deadlines","plans","scanner","detail"]);
+    expect(Object.keys(WORKSPACE_VIEWS)).toEqual(["overview","cases","kanban","deadlines","plans","scanner","detail"]);
     expect(Object.keys(TENDER_DETAIL_VIEWS)).toEqual(["decision","documents","questions","estimate","market"]);
   });
   it("sorts offers, questions and site visits by actual recorded dates, without inventing unknown dates",()=>{

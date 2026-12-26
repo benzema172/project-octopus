@@ -1,9 +1,9 @@
-.navigation { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; padding:8px; border:1px solid #e8deee; border-radius:14px; background:#fff; }
-.navigation[data-selected=true] { grid-template-columns:repeat(6,minmax(0,1fr)); }
+.navigation { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; padding:8px; border:1px solid #e8deee; border-radius:14px; background:#fff; }
+.navigation[data-selected=true] { grid-template-columns:repeat(7,minmax(0,1fr)); }
 .navButton { min-width:0; border:1px solid transparent; background:#fff; color:#4c3b5f; border-radius:9px; display:flex; align-items:center; gap:9px; text-align:left; padding:12px 10px; cursor:pointer; font:inherit; line-height:1.2; }
 .navButton > span { display:grid; min-width:0; gap:4px; }
 .navButton strong { font-size:.87rem; font-weight:750; overflow-wrap:anywhere; }
-.navButton small { color:#71667c; font-size:.72rem; }
+.navButton small { color:#71667c; font-size:.72rem; overflow-wrap:anywhere; }
 .navButton[aria-current=page] { background:#eee7fa; border-color:#cdb6e8; color:#49266e; }
 .navButton:hover { background:#f7f2fc; }
 .navButton[aria-current=page]:hover { background:#eee7fa; }
