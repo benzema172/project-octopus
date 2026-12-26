@@ -611,3 +611,30 @@ describe("final offer package freeze",()=>{
   mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{offer_package_freezes:true}}}))).status).toBe(400);
  });
 });
+
+describe("supply request drafts",()=>{
+ const version="2026-12-25T09:00:00Z",row={id:tenderId,status:"detailed",updated_at:version,formal_checklist:{fit_scope:true}};
+ const snapshot={rows:[{id:"A",label:"Montaż",reference:"PZT 1",unit:"m",quantity:10,source:"boq",applies_to:["boq","full"],material:0,labor_hours:0,equipment:0,transport:0,disposal:0,other:0,pricing_state:"pending"}],labor_rate:30,overhead:0,profit:0};
+ const review={name:"Pakiet rur",industry:"sanitary",revision:3,documentKey:"[]",selections:[{rowId:"A",materialIndex:null,name:"Rura DN100",unit:"m",required:11,purchased:12,basis:"Pomiar PZT 1"}],confirmed:true};
+ function docs(count=0){const q=query(null);q.limit.mockResolvedValueOnce({data:[],count,error:null});return q;}
+ function pending(){const q=query(null);q.limit.mockResolvedValueOnce({data:[],error:null});return q;}
+ it("binds saved FULL and exact source set under scoped CAS; writes only reviewed draft metadata",async()=>{
+ const d=docs(),latest=query({revision:3,snapshot}),u={...query(row),update:vi.fn()};u.update.mockReturnValue(u);const insert=vi.fn().mockResolvedValue({data:null,error:null});
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(d).mockReturnValueOnce(latest).mockReturnValueOnce(pending()).mockReturnValueOnce(u).mockReturnValueOnce({insert});
+ expect((await POST(post({action:"saveSupplyRequest",caseVersion:version,review}))).status).toBe(201);
+ expect(mock.access).toHaveBeenLastCalledWith({workspaceId,userId:actor.id,domain:"investments",level:"write"});
+ expect(d.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(latest.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(u.eq).toHaveBeenCalledWith("updated_at",version);
+ const update=u.update.mock.calls[0][0];expect(update.formal_checklist).toMatchObject({fit_scope:true,supply_request_book:{schema:1,packs:[{name:"Pakiet rur",revision:3,lines:[{required:11,purchased:12,unit:"m",mode:"manual"}],replies:[]}]}});expect(insert).toHaveBeenCalledWith(expect.objectContaining({kind:"supply_request_drafted"}));
+ const saved={...row,formal_checklist:update.formal_checklist},packId=update.formal_checklist.supply_request_book.packs[0].id;
+ const u2={...query(saved),update:vi.fn()};u2.update.mockReturnValue(u2);
+ mock.from.mockReturnValueOnce(query(saved)).mockReturnValueOnce(u2).mockReturnValueOnce({insert});
+ expect((await POST(post({action:"recordSupplyReply",caseVersion:version,packId,review:{supplier:"Dostawca",source:"Nr 15",received:"2026-12-24",expires:null,coverage:"partial",scope:"Bez transportu",amount:100,priceType:"net",confirmed:true}}))).status).toBe(201);
+ expect(u2.update).toHaveBeenCalledWith({formal_checklist:{...saved.formal_checklist,supply_request_book:{schema:1,packs:[expect.objectContaining({id:packId,replies:[expect.objectContaining({amount:100,priceType:"net",coverage:"partial"})]})]}}});
+ });
+ it("refuses stale case, wrong source set, changed estimate and generic overwrite",async()=>{
+ mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"saveSupplyRequest",caseVersion:"stale",review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs(1)).mockReturnValueOnce(query({revision:3,snapshot}));expect((await POST(post({action:"saveSupplyRequest",caseVersion:version,review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(docs()).mockReturnValueOnce(query({revision:4,snapshot})).mockReturnValueOnce(pending());expect((await POST(post({action:"saveSupplyRequest",caseVersion:version,review}))).status).toBe(409);
+ mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{supply_request_book:true}}}))).status).toBe(400);
+ });
+});
