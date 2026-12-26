@@ -26,3 +26,11 @@ test("validate same-origin payload and CAS, no user ID injection",async()=>{
  expect(m.rpc).toHaveBeenCalledWith("save_tender_company_evidence",{p_workspace:ws,p_actor:user,p_expected_revision:0,p_records:[record]});
  m.rpc.mockResolvedValueOnce({data:null,error:null});expect((await POST(req({workspaceId:ws,revision:0,records:[record]}))).status).toBe(409);
 });
+test("reference work metadata remains admin-only and round-trips explicitly",async()=>{
+ const enriched={...record,type:"reference",referenceWork:{workIdentifier:"Umowa X",completedOn:"2025-12-01",valueGross:123000,valuedScope:"Roboty ziemne"}};
+ m.access.mockResolvedValueOnce(false);expect((await POST(req({workspaceId:ws,revision:0,records:[enriched]}))).status).toBe(403);expect(m.rpc).not.toHaveBeenCalled();
+ expect((await POST(req({workspaceId:ws,revision:0,records:[{...enriched,referenceWork:{...enriched.referenceWork,completedOn:"2026-02-01"}}]}))).status).toBe(400);
+ m.rpc.mockResolvedValueOnce({data:{revision:1,records:[enriched]},error:null});
+ const response=await POST(req({workspaceId:ws,revision:0,records:[enriched]}));expect(response.status).toBe(200);expect(await response.json()).toEqual({state:{revision:1,records:[enriched]}});
+ expect(m.rpc).toHaveBeenCalledWith("save_tender_company_evidence",{p_workspace:ws,p_actor:user,p_expected_revision:0,p_records:[enriched]});
+});
