@@ -1,9 +1,10 @@
 "use client";
 import TenderIntentAssistant from "./TenderIntentAssistant";
+import TenderKanban from "./TenderKanban";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
-import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen, Search, Eye, Layers, CalendarClock} from "lucide-react";
+import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen, Search, Eye, Layers, CalendarClock, Columns3} from "lucide-react";
 import workspaceStyles from "./TenderWorkspace.module.css";
 import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, approveDraftExit, tenderDecisionActions, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
@@ -125,7 +126,7 @@ function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useStat
 type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
 type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
 
-const VIEW_ICONS={overview:MapIcon,cases:ListChecks,deadlines:CalendarDays,plans:CalendarClock,scanner:SlidersHorizontal,detail:FolderOpen};
+const VIEW_ICONS={overview:MapIcon,cases:ListChecks,kanban:Columns3,deadlines:CalendarDays,plans:CalendarClock,scanner:SlidersHorizontal,detail:FolderOpen};
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
 const TZ = "Europe/Warsaw";
 const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -791,6 +792,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   }, []);
   const stablePhrase=useDebounced(phrase,250),stableRadius=useDebounced(previewRadius,250);
   const agendaView=view==="deadlines"||(view==="detail"&&returnView==="deadlines");
+  const kanbanView=view==="kanban"||(view==="detail"&&returnView==="kanban");
   const filters:ReadFilters={phase:filter,location:locationFilter,deadline:deadlineFilter,q:stablePhrase,radius:stableRadius,cpv,wadium:wadiumFilter,exclusions:exclusionQuery};
   const pageSize=30;
   const criteria=buildReadQuery("index",filters,pageSize);
@@ -815,7 +817,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const activeMetadata=metadata?.workspaceId===workspaceId?metadata:null;
   useEffect(()=>{
     // Debounce search/radius and cancel superseded reads before another one starts.
-    if(rawPending||agendaView)return;
+    if(rawPending||agendaView||kanbanView)return;
     const controller=new AbortController();
     api<Index>(`${base}&${indexQuery}`,{signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
@@ -825,7 +827,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       setMetadata(previous=>({workspaceId,settings:data.settings??(previous?.workspaceId===workspaceId?previous.settings:null),runs:data.runs??(previous?.workspaceId===workspaceId?previous.runs:[])}));
     }).catch(err=>{if(!controller.signal.aborted)setIndexError({key:indexKey,message:err instanceof Error?err.message:"Nie udało się odczytać indeksu."});});
     return()=>controller.abort();
-  },[api,base,indexQuery,indexKey,workspaceId,rawPending,agendaView]);
+  },[api,base,indexQuery,indexKey,workspaceId,rawPending,agendaView,kanbanView]);
   useEffect(()=>{
     if(view!=="overview"||rawPending)return;
     const controller=new AbortController();
@@ -1011,6 +1013,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             {pageControls}
           </section>
         </>}
+        {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender}/></div>}
         {view==="deadlines"&&<>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
             <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Pełny rejestr · zapisane daty ofert, pytań i wizji lokalnych. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>

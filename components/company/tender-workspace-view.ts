@@ -4,6 +4,7 @@ import {canTransitionTender,hasRecordedTenderOffer} from "../../lib/tenders/poli
 export const WORKSPACE_VIEWS = {
   overview: { label: "Przegląd i mapa", description: "Gdzie są inwestycje" },
   cases: { label: "Postępowania", description: "Wybór i decyzje" },
+  kanban: { label: "Kanban ofert", description: "Portfel według etapów" },
   deadlines: { label: "Terminy", description: "Oferty, pytania, wizje" },
   plans: { label: "Planowane inwestycje", description: "Radar przyszłych zamówień" },
   scanner: { label: "Skaner i ustawienia", description: "Źródła i promień" },

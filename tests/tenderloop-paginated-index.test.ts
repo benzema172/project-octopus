@@ -2,6 +2,7 @@ import {readFile} from "node:fs/promises";
 import {PGlite} from "@electric-sql/pglite";
 import {expect,test,describe} from "vitest";
 import {parseIndexQuery,indexCursor,indexRpcArgs} from "../lib/tenders/tender-index";
+import {KANBAN_DEFAULTS,kanbanQuery,validateKanbanPage,kanbanColumns} from "../components/company/tender-kanban";
 import {tenderLocation} from "../components/company/tender-loop-view";
 const a="10000000-0000-4000-8000-000000000001",b="10000000-0000-4000-8000-000000000002";
 const profile={center_lat:52.808,center_lon:17.199,radius_km:40};
@@ -57,6 +58,17 @@ test("index pages find old local cases beyond national cap, classify deadlines a
   const checked=await read(p);
   expect(checked).toMatchObject({total:36,workspaceTotal:340,locationCounts:{inside:35,outside:300,mixed:1,unknown:1},deadlineCounts:{open:36,expired:1,unknown:1},phaseCounts:{new:35,observed:1,rejected:1},worksiteSubsetCounts:{partial:1,multi:1}});
   expect(checked.tenders).toHaveLength(11);
+  const allBoard=await read(new URLSearchParams(kanbanQuery(KANBAN_DEFAULTS)));
+  const makeBoard=(r:typeof allBoard)=>{const {q,tenders,...counts}=r,rows=tenders.slice(0,q.limit),hasMore=tenders.length>q.limit;return {tenders:rows,counts,index:{format:q.format,limit:q.limit,phase:q.phase,location:q.location,deadline:q.deadline,asOf:q.asOf,hasMore,truncated:false,nextCursor:hasMore?indexCursor(q,rows[rows.length-1]):null,radius:q.radius,order:"created_at_desc_id_desc"}};};
+  const firstBoard=validateKanbanPage(makeBoard(allBoard),KANBAN_DEFAULTS);
+  expect(firstBoard.counts.total).toBe(340);expect(firstBoard.tenders).toHaveLength(100);
+  expect(kanbanColumns(firstBoard,"all",now.getTime()).find(c=>c.phase==="rejected")).toMatchObject({total:1,rows:[]});
+  const boardIds=new Set(firstBoard.tenders.map(t=>t.id));let boardPage=firstBoard;
+  while(boardPage.index.hasMore){boardPage=validateKanbanPage(makeBoard(await read(new URLSearchParams(kanbanQuery(KANBAN_DEFAULTS,boardPage.index.nextCursor)))),KANBAN_DEFAULTS,firstBoard.index.asOf);for(const t of boardPage.tenders){expect(boardIds.has(t.id)).toBe(false);expect(t.title).not.toContain("OTHER TENANT");boardIds.add(t.id);}}
+  expect(boardIds.size).toBe(340);
+  const rejectedBoard=validateKanbanPage(makeBoard(await read(new URLSearchParams(kanbanQuery({...KANBAN_DEFAULTS,phase:"rejected"})))),{...KANBAN_DEFAULTS,phase:"rejected"});
+  expect(rejectedBoard.tenders.map(t=>t.title)).toEqual(["Rejected"]);
+
   const found=new Set<string>();
   let current=checked;
   while(current.tenders.length){
