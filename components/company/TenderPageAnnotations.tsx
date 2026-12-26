@@ -1,7 +1,7 @@
 "use client";
-import {useEffect,useMemo,useRef,useState} from "react";
-import {annotationKey,appendAnnotation,pdfRegionSource,readAnnotationRecord,regionFromPoints,samePdfRegionPage,sealAnnotationBook,sourceCurrent,storeAnnotationRecord,targetCurrent,unsealAnnotationBook,questionSnapshot,type AnnotationBook,type AnnotationRecord,type AnnotationSource,type AnnotationTarget,type PageAnnotation,type QuestionSnapshot,type Region} from "@/lib/tenders/page-annotations";
-import {collectLocalDocumentPassages} from "@/lib/tenders/local-document-semantic";
+import {useEffect,useRef,useState} from "react";
+import {annotationKey,appendAnnotation,pdfRegionSource,readAnnotationRecord,regionFromPoints,samePdfRegionPage,sealAnnotationBook,sourceCurrent,storeAnnotationRecord,targetCurrent,unsealAnnotationBook,questionSnapshot,type AnnotationBook,type AnnotationRecord,type AnnotationSource,type AnnotationTarget,type PageAnnotation,type QuestionSnapshot} from "@/lib/tenders/page-annotations";
+import {collectLocalDocumentPassages,type LocalDocumentPassage} from "@/lib/tenders/local-document-semantic";
 import {chatDocumentVersion,type ChatDocument} from "@/lib/tenders/document-chat";
 import {excerptLinkSource,linkRow,type ExcerptLinkSource} from "@/lib/tenders/reviewed-project-links";
 import {drawingEstimateIndex,type DrawingEstimateIndex} from "@/lib/tenders/drawing-estimate-links";
@@ -25,13 +25,13 @@ function currentPassages(docs:readonly ChatDocument[]){
  });
  return collectLocalDocumentPassages(current).passages;
 }
-function Panel({scope,workspaceId,tenderId,documentKey,revision,documents,questions,onDocument,onRow,onQuestion}:Props){
+function Panel({scope,workspaceId,tenderId,documentKey,revision,questions,onDocument,onRow,onQuestion,passages}:Props&{passages:readonly LocalDocumentPassage[]}){
  const [pass,setPass]=useState(""),[confirm,setConfirm]=useState(""),[book,setBook]=useState<AnnotationBook|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[index,setIndex]=useState<DrawingEstimateIndex|null>(null),[indexError,setIndexError]=useState("");
  const [mode,setMode]=useState<"pdf"|"excerpt">("pdf"),[file,setFile]=useState<File|null>(null),[page,setPage]=useState("1"),[pdf,setPdf]=useState<Preview|null>(null),[points,setPoints]=useState<Point[]>([]),[coords,setCoords]=useState(["","","",""]),[excerpt,setExcerpt]=useState<ExcerptLinkSource|null>(null),[anchorKey,setAnchorKey]=useState(""),[query,setQuery]=useState("");
  const [comment,setComment]=useState(""),[target,setTarget]=useState(""),[chosenTarget,setChosenTarget]=useState<AnnotationTarget>(null),[editId,setEditId]=useState<string|null>(null),[highlight,setHighlight]=useState<string|null>(null);
  const unlocked=useRef<{record:AnnotationRecord;key:CryptoKey}|null>(null),alive=useRef(true),render=useRef<AbortController|null>(null),url=useRef("");
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;render.current?.abort();if(url.current)URL.revokeObjectURL(url.current);unlocked.current=null;};},[]);
- const passages=useMemo(()=>currentPassages(documents),[documents]),shownPassages=useMemo(()=>passages.filter(p=>[p.title,p.quote].join(" ").toLocaleLowerCase("pl-PL").includes(query.trim().toLocaleLowerCase("pl-PL"))).slice(0,80),[passages,query]);
+ const shownPassages=passages.filter(p=>[p.title,p.quote].join(" ").toLocaleLowerCase("pl-PL").includes(query.trim().toLocaleLowerCase("pl-PL"))).slice(0,80);
  const qOptions=questions.map(questionSnapshot).filter((q):q is QuestionSnapshot=>q!==null);
  const currentIndex=index?.valid&&index.revision===revision?index:null;
  const rOptions=currentIndex?.rows??[];
@@ -114,5 +114,5 @@ function Panel({scope,workspaceId,tenderId,documentKey,revision,documents,questi
 }
 export default function TenderPageAnnotations(props:Props){
  const [open,setOpen]=useState(false);
- return <section className={styles.documentSemanticPanel} aria-label="Adnotacje na konkretnym fragmencie"><header className={styles.documentSemanticHeader}><div><h3>Adnotacje na rysunkach i cytatach</h3><p>Wersjonowane komentarze do dokładnego obszaru lub fragmentu.</p></div></header><button type="button" className={styles.button} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Zamknij i zablokuj adnotacje":"Otwórz adnotacje lokalne"}</button>{open&&<Panel {...props}/>}</section>;
+ return <section className={styles.documentSemanticPanel} aria-label="Adnotacje na konkretnym fragmencie"><header className={styles.documentSemanticHeader}><div><h3>Adnotacje na rysunkach i cytatach</h3><p>Wersjonowane komentarze do dokładnego obszaru lub fragmentu.</p></div></header><button type="button" className={styles.button} aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Zamknij i zablokuj adnotacje":"Otwórz adnotacje lokalne"}</button>{open&&<Panel {...props} passages={currentPassages(props.documents)}/>}</section>;
 }
