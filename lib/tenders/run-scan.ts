@@ -11,6 +11,7 @@ import { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { defaults, distanceKm, externalLink, warsawSlot, tenderScanDistance } from "./policy";
 import { matchesTenderIndustry } from "./industries";
 import { industryHints,rankDailyHighlights,type DailyHighlight } from "./daily-brief";
+import {readBuyerIdentity,sameBuyerName} from "./buyer-identity";
 import {readNoticeFormalEvidence} from "./notice-formal";
 import {readNoticePlanReference,readNoticePlanHint,collectNoticePlanHints,type NoticePlanHint} from "./notice-plan-references";
 import { parseWorksiteSet,worksiteRanges,worksiteSetImproves } from "./worksite-set";
@@ -344,6 +345,8 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           if(cross.data?.length){duplicate++;finishDeferred(n);continue;}
         }
         const officialValue=noticeValuePatch(n,now);
+        const buyerIdentity=!queued&&!deadlineRevision&&!extended&&!n.is_update&&(source==="bzp"||source==="ted")?readBuyerIdentity(n.official_buyer_identity):null;
+        const originalAnchor=!queued&&!deadlineRevision&&!extended&&!n.is_update&&(source==="bzp"||source==="ted")&&asDate(n.published_at);
         const formal=n.source==="bzp"&&/^\d{4}\/BZP \d{8}\/01$/.test(ext)&&!extended&&!known?.revision_published_at?readNoticeFormalEvidence(n.official_formal_evidence):null;
         const insert=await db.from("tender_cases").insert({...(officialValue??{}),workspace_id:workspaceId,title:n.title.trim().slice(0,350),
           reference:ref,buyer:n.buyer?.trim().slice(0,250)||null,source,source_url:sourceUrl,procedure_url:validLink(n.procedure_url),
@@ -353,6 +356,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         if(insert.error?.code==="23505"){duplicate++;finishDeferred(n);continue;}
         if(insert.error||!insert.data)throw insert.error??new Error("Nie udało się dodać ogłoszenia.");
         await event(db,workspaceId,insert.data.id,"source_added",{source_url:sourceUrl,location_verified:locationState==="inside",
+          ...(originalAnchor&&{notice_external_id:ext,notice_published_at:asDate(n.published_at),notice_buyer_name:n.buyer?.trim().slice(0,250)||null,notice_title:n.title.trim().slice(0,350)}),...(buyerIdentity&&sameBuyerName(buyerIdentity.name,n.buyer)&&{original_buyer_identity:buyerIdentity}),
           location_state:locationState,location_accuracy_km:hasMulti?null:accuracy,location_registry:n.location_registry??null,...(queued&&{discovery_queue:"deferred",queue_attempts:queued.attempts}),...(hasMulti&&{worksite_range:siteRange,worksite_set:siteSet.worksite_set}),...(officialValue&&{verified_value:officialValue}),...(formal&&{original_formal_evidence:formal,notice_published_at:asDate(n.published_at),notice_external_id:ext}),...(plan&&{original_plan_reference:plan,notice_external_id:ext}),...(mode==="regional"&&!queued&&{discovery:"regional",...scope,original_offer_deadline:n.historical_offer_deadline??due,eligible_offer_deadline:eligibleDue,...(source==="bzp"&&{api_offer_deadline:due})}),...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt}),...(queued&&{discovery:"deferred_review",eligible_offer_deadline:eligibleDue,...(deadlineRevision&&{deadline_evidence_revision:deadlineRevision.id,deadline_evidence_published_at:deadlineRevision.publishedAt})})});
         if(deadlineRevision)insert.data.source_revision_published_at=deadlineRevision.publishedAt;
         trackedById.set(`${source}:${ext}`,insert.data);

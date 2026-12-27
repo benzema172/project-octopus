@@ -9,6 +9,7 @@ import { distanceKm } from "./policy";
 import type {LocalSourceScope} from "./wagrowiec-source-scope";
 import { tedProcedureEstimate } from "./ted-value";
 import { bzpProcedureEstimate } from "./bzp-value";
+import {extractBzpBuyerIdentity,extractTedBuyerIdentity,type BuyerIdentity} from "./buyer-identity";
 import {visibleBzpHtml} from "./bzp-visible-html";
 import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
 import {extractNoticePlanReference,type NoticePlanReference} from "./notice-plan-references";
@@ -44,6 +45,7 @@ export type TenderFeedNotice = {
   region_hint?: string;
   official_value_pln?:number;
   official_formal_evidence?:NoticeFormalEvidence;
+  official_buyer_identity?:BuyerIdentity;
   official_plan_reference?:NoticePlanReference;
   offer_deadline?: string;
   /** Original body date is historical; the BZP API may already expose a later effective deadline. */
@@ -74,7 +76,7 @@ const FEED_MS = 45000;
 const WINDOW_HOURS = 36;
 const PAGE_SIZE = 100;
 // TED Search documents 250 notices/page and 10,000 selected fields/page.
-// 20 fields × 250 = 5,000; BZP limits are independent.
+// 21 fields × 250 = 5,250; BZP limits are independent.
 const TED_PAGE_SIZE = 250;
 const TED_RETRY_AFTER_MAX_MS = 10000;
 const MAX_PAGES = 10;
@@ -185,6 +187,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   const text = noticeText(raw.htmlBody);
   const originalText=is_update?null:text;
   const formal=originalText?extractBzpFormalEvidence(originalText):null;
+  const buyerIdentity=originalText?extractBzpBuyerIdentity(originalText,str(raw.organizationName)):null;
   const plan=originalText?extractNoticePlanReference(originalText):null;
   const prior = /Numer zmienianego ogłoszenia w BZP:\s*(\d{4}\/BZP \d{8})(?:\/(\d{2}))?(?:\s*3\.3\.\)\s*Identyfikator ostatniej wersji zmienianego ogłoszenia:\s*(\d{2}))?/i.exec(text);
   // Keep explicitly linked revisions even with no CPV, so a change can
@@ -211,6 +214,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
     external_id,
     ...(officialValue!==null&&{official_value_pln:officialValue}),
     ...(formal&&{official_formal_evidence:formal}),
+    ...(buyerIdentity&&{official_buyer_identity:buyerIdentity}),
     ...(plan&&{official_plan_reference:plan}),
     reference,
     title,
@@ -236,7 +240,7 @@ function localized(value: unknown): string {
   return arr(dict.pol)[0] ?? arr(dict.eng)[0] ?? Object.values(dict).flatMap(arr)[0] ?? "";
 }
 const TED_FIELDS = [
-  "publication-number", "title-proc", "buyer-name", "publication-date", "form-type",
+  "publication-number", "title-proc", "buyer-name", "buyer-identifier", "publication-date", "form-type",
   "procedure-identifier", "change-notice-version-identifier", "main-classification-proc",
   "additional-classification-proc", "main-classification-lot", "place-of-performance-city-proc",
   "place-of-performance-city-lot", "place-of-performance-subdiv-proc", "place-of-performance-subdiv-lot", "description-proc", "description-lot", "deadline-receipt-tender-date-lot", "deadline-receipt-tender-time-lot",
@@ -257,6 +261,7 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
   if(!published_at)return undefined;
   const is_update = Boolean(rawPrior) || str(raw["form-type"]) === "change";
   const officialValue=is_update?null:tedProcedureEstimate(raw);
+  const buyerIdentity=!is_update&&str(raw["form-type"])==="competition"?extractTedBuyerIdentity(raw,localized(raw["buyer-name"])):null;
   const cpv = cpvCodes(raw["main-classification-proc"], raw["additional-classification-proc"], raw["main-classification-lot"]);
   // Scope matching belongs to the individual workspace, not a shared feed.
   const cityProc=arr(raw["place-of-performance-city-proc"]),cityLots=arr(raw["place-of-performance-city-lot"]),subdivLots=arr(raw["place-of-performance-subdiv-lot"]);
@@ -274,6 +279,7 @@ function tedRecord(raw: JsonRecord): TenderFeedNotice | null | undefined {
     source: "ted",
     external_id,
     ...(officialValue!==null&&{official_value_pln:officialValue}),
+    ...(buyerIdentity&&{official_buyer_identity:buyerIdentity}),
     reference: UUID.test(procedure) ? procedure : (TED_NUMBER.test(prior) ? prior : external_id),
     title,
     buyer: localized(raw["buyer-name"]),
