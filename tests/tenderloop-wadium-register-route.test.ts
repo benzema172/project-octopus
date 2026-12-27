@@ -1,0 +1,32 @@
+import {afterEach,beforeEach,expect,test,vi} from 'vitest';
+import {readWadiumBook,type WadiumAction} from '../lib/tenders/wadium-register';
+const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),eq:vi.fn(),update:vi.fn(),not:vi.fn()}));
+vi.mock('@/lib/auth',()=>({getRequestUser:m.user}));
+vi.mock('@/lib/data/workspace',()=>({getWorkspaceRoleForUser:m.member}));
+vi.mock('@/lib/authorization',()=>({hasDomainAccess:m.access}));
+vi.mock('@/lib/supabase/service',()=>({createServiceSupabaseClient:()=>({from:m.from})}));
+import {GET,POST} from '../app/api/company/tenders/wadium-register/route';
+const id=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),w=id(1),t=id(2),actor=id(99),now='2026-12-27T05:30:00.000Z',url='https://test.local/api/company/tenders/wadium-register',source='https://platformazakupowa.pl/transakcja/123456',ref='ZP.TEST/26',scope={key:'whole',label:'Całe zamówienie'};
+const base={id:t,title:'Test',buyer:'Gmina',reference:ref,external_id:null,source:'open_nexus',source_url:source,procedure_url:source,published_at:'2026-12-01T10:00:00Z',offer_deadline:'2027-01-05T08:00:00Z',source_revision_published_at:null,revision_key:null,updated_at:now,lotBook:null,formal_checklist:{existing:true,contract_renewal_book:{schema:1,records:[],withdrawals:[]}}};
+const requirement:WadiumAction={kind:'requirement',scope,amount:1500000,forms:['cash'],requiredUntil:null,evidence:{sourceUrl:source,publishedDate:'2026-12-01',locator:'Rozdział X',quote:[ref,'Zamawiający nie dopuszcza składania ofert częściowych','Wadium w wysokości 15 000,00 PLN','Wadium w pieniądzu'].join('\n'),documentId:null,documentVersion:null}};
+const deposit:WadiumAction={kind:'deposit',scope,form:'cash',amount:1500000,day:'2026-12-20',validTo:null,proof:{sha256:'a'.repeat(64),category:'transfer_credit',size:2000}};
+let stored=base as typeof base&{book?:unknown},cas=true,docPartial=false,casePartial=false;
+beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(new Date(now));vi.clearAllMocks();stored=base;cas=true;docPartial=false;casePartial=false;m.user.mockResolvedValue({id:actor});m.member.mockResolvedValue('member');m.access.mockResolvedValue(true);
+ m.from.mockImplementation((table:string)=>{const f:Record<string,unknown>={};let write=false;const q={select:()=>q,eq:(k:string,x:unknown)=>{f[k]=x;m.eq(k,x);return q;},order:()=>q,in:()=>q,not:(...args:unknown[])=>{m.not(...args);return q;},limit:()=>Promise.resolve(table==='tender_cases'?{data:f.workspace_id===w&&stored.book?[stored]:[],count:f.workspace_id===w&&stored.book?(casePartial?2:1):0,error:null}:{data:[],count:table==='tender_documents'&&docPartial?1:0,error:null}),maybeSingle:()=>Promise.resolve({data:table==='tender_cases'&&f.workspace_id===w&&f.id===t?write?cas?{id:t,updated_at:now}:null:stored:null,error:null}),update:(v:unknown)=>{write=true;m.update(v);return q;}};return q;});});
+afterEach(()=>vi.useRealTimers());
+const get=(workspaceId=w,caseId:string|null=t)=>new Request(url+'?workspaceId='+workspaceId+(caseId?'&tenderId='+caseId:''));
+const post=(action:unknown,caseVersion=now,origin='https://test.local',confirmed=true)=>new Request(url,{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({workspaceId:w,tenderId:t,caseVersion,review:{action,confirmed}})});
+function saveLast(){const data=m.update.mock.calls.at(-1)![0];stored={...base,formal_checklist:data.formal_checklist,book:data.formal_checklist.wadium_register_book};return data;}
+test('scoped GET and exact CAS, user-reviewed proof only, no payment action, reserved unrelated checklist preserved',async()=>{
+ m.user.mockResolvedValueOnce(null);expect((await GET(get())).status).toBe(401);m.access.mockResolvedValueOnce(false);expect((await GET(get())).status).toBe(403);expect((await GET(get(id(8)))).status).toBe(404);
+ expect(await (await GET(get())).json()).toMatchObject({caseRef:ref,requirements:[],instruments:[],records:[]});expect(await (await GET(get(w,null))).json()).toMatchObject({rows:[],partial:false,checked:0,instrumentCount:0});
+ expect((await POST(post(deposit))).status).toBe(409);expect((await POST(post(requirement,'wrong'))).status).toBe(409);expect((await POST(post(requirement,now,'https://other.invalid'))).status).toBe(403);expect((await POST(post(requirement,now,'https://test.local',false))).status).toBe(409);expect(m.update).not.toHaveBeenCalled();
+ expect((await POST(post(requirement))).status).toBe(201);const saved=saveLast();expect(Object.keys(saved)).toEqual(['formal_checklist']);expect(saved.formal_checklist.existing).toBe(true);expect(saved.formal_checklist.contract_renewal_book).toEqual(base.formal_checklist.contract_renewal_book);
+ expect(m.eq).toHaveBeenCalledWith('workspace_id',w);expect(m.eq).toHaveBeenCalledWith('id',t);expect(m.eq).toHaveBeenCalledWith('updated_at',now);expect(m.access).toHaveBeenCalledWith({workspaceId:w,userId:actor,domain:'investments',level:'write',projectId:null});
+ expect((await POST(post(deposit))).status).toBe(201);saveLast();
+ const record=readWadiumBook(stored.book)!.records[1],g=await (await GET(get())).json();expect(g.requirements[0].state).toBe('current');expect(g.instruments[0]).toMatchObject({amount:1500000,cashOutstanding:1500000,guaranteeOutstanding:0});expect(g.records[1]).not.toHaveProperty('recordedBy');expect(g.records[1]).not.toHaveProperty('anchor');expect(Object.keys(g.records[1].action.proof)).toEqual(['sha256','category','size']);
+ const p=await (await GET(get(w,null))).json();expect(p.rows[0]).toMatchObject({caseId:t,cashOutstanding:1500000});expect(p.rows[0]).not.toHaveProperty('proofHash');expect(p.totals.cashOutstanding).toBe(1500000);expect(m.not).toHaveBeenCalledWith('formal_checklist->wadium_register_book','is',null);
+ casePartial=true;expect(await (await GET(get(w,null))).json()).toMatchObject({partial:true,totals:null});casePartial=false;docPartial=true;expect(await (await GET(get())).json()).toMatchObject({requirements:[{state:'stale'}],instruments:[{cashOutstanding:1500000}]});
+ const refund={kind:'cash_return',target:record.id,amount:500000,day:'2026-12-26',proof:{sha256:'b'.repeat(64),category:'refund_credit',size:2000}};
+ cas=false;expect((await POST(post(refund))).status).toBe(409);cas=true;expect((await POST(post(refund))).status).toBe(201);saveLast();expect(await (await GET(get())).json()).toMatchObject({instruments:[{cashOutstanding:1000000,returned:500000}]});expect((await POST(post(refund))).status).toBe(409);
+});

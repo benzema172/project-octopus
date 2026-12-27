@@ -1,0 +1,64 @@
+import {expect,test} from 'vitest';
+import {appendWadium,readWadiumBook,instrumentViews,caseInstrumentViews,requirementViews,wadiumPortfolio,wadiumAlerts,parseWadiumCents,warsawCivil,type WadiumContext,type WadiumAction,type WadiumBook,type Proof} from '../lib/tenders/wadium-register';
+import {appendLotRecord,readLotBook,type LotValue} from '../lib/tenders/market-lots';
+const id=(n:number)=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),w=id(1),actor=id(99),source='https://platformazakupowa.pl/transakcja/123456',ref='ZP.TEST/26',at='2026-12-27T05:30:00.000Z',whole={key:'whole',label:'Całe zamówienie'};
+const ctx:WadiumContext={c:{id:w,reference:ref,external_id:null,source_url:source,procedure_url:source,published_at:'2026-12-01T10:00:00Z',offer_deadline:'2027-01-05T08:00:00Z',source_revision_published_at:null,revision_key:null,title:'Test',buyer:'Gmina',source:'bzp',updated_at:at,lotBook:null,book:null},docs:[],docsComplete:true,eventsComplete:true,wholeVerified:true,sourceChanges:[]};
+const req={kind:'requirement',scope:whole,amount:1500000,forms:['cash','bank_guarantee'],requiredUntil:'2027-02-05',evidence:{sourceUrl:source,publishedDate:'2026-12-01',locator:'Rozdział X',quote:[ref,'Wadium w wysokości 15 000,00 PLN','Wadium w pieniądzu lub gwarancji bankowej','Termin związania ofertą: 05.02.2027'].join('\n'),documentId:null,documentVersion:null}} as WadiumAction;
+const proof=(n:number,category:Proof['category']):Proof=>({sha256:n.toString(16).padStart(64,'0'),size:2000,category});
+const empty=readWadiumBook(null)!;
+const add=(b:WadiumBook,a:WadiumAction,n:number,c=ctx)=>appendWadium(b,{action:a,confirmed:true},c,id(n),actor,at);
+const cash={kind:'deposit',scope:whole,form:'cash',amount:1500000,day:'2026-12-20',validTo:null,proof:proof(100,'transfer_credit')} as WadiumAction;
+const guarantee={kind:'deposit',scope:whole,form:'bank_guarantee',amount:1000000,day:'2026-12-20',validTo:'2026-12-26',proof:proof(110,'guarantee')} as WadiumAction;
+test('exact source amount separate from actual cash; partial returns and retention in cents; explicit proof and date required',()=>{
+ expect(parseWadiumCents('15000,01')).toBe(1500001);expect(parseWadiumCents('15 000,01')).toBeNull();expect(parseWadiumCents('1,001')).toBeNull();expect(parseWadiumCents('-1')).toBeNull();expect(warsawCivil('2026-12-26T23:30:00Z')).toBe('2026-12-27');
+ const b=add(empty,req,10)!;expect(requirementViews(b,ctx)[0]).toMatchObject({state:'current',action:{amount:1500000}});expect(instrumentViews(b,'2026-12-27')).toEqual([]);
+ const b1=add(b,cash,11)!;expect(instrumentViews(b1,'2026-12-27')[0]).toMatchObject({amount:1500000,cashOutstanding:1500000,guaranteeOutstanding:0,returned:0,retained:0});
+ const first={kind:'cash_return',target:id(11),day:'2026-12-23',amount:500000,proof:proof(101,'refund_credit')} as WadiumAction;
+ const b2=add(b1,first,12)!;expect(instrumentViews(b2,'2026-12-27')[0]).toMatchObject({cashOutstanding:1000000,returned:500000,state:'open',actualReturnDate:null});
+ expect(add(b2,first,13)).toBeNull();expect(add(b2,{...first,amount:1000001,proof:proof(102,'refund_credit')} as WadiumAction,13)).toBeNull();expect(add(b2,{...first,day:'2026-12-19',proof:proof(102,'refund_credit')} as WadiumAction,13)).toBeNull();
+ const b3=add(b2,{kind:'cash_retained',target:id(11),day:'2026-12-24',amount:200000,proof:proof(102,'retention')},13)!;
+ const b4=add(b3,{...first,day:'2026-12-25',amount:800000,proof:proof(103,'refund_credit')} as WadiumAction,14)!;
+ expect(instrumentViews(b4,'2026-12-27')[0]).toMatchObject({returned:1300000,retained:200000,cashOutstanding:0,state:'retained',actualReturnDate:null});
+ expect(readWadiumBook(JSON.parse(JSON.stringify(b4)))).toEqual(b4);expect(add(b4,{kind:'withdraw',target:id(11),reason:'wrong_value'},15)).toBeNull();expect(add(b4,{kind:'withdraw',target:id(12),reason:'wrong_value'},15)).toBeNull();
+ const corrected=add(b4,{kind:'withdraw',target:id(14),reason:'wrong_value'},15)!;expect(instrumentViews(corrected,'2026-12-27')[0].cashOutstanding).toBe(800000);
+ expect(add(corrected,{...first,day:'2026-12-25',amount:800000,proof:proof(103,'refund_credit')} as WadiumAction,16)).not.toBeNull();
+});
+test('guarantee nominal only; expired not released; extension gap recognized; release and claim not cash returns',()=>{
+ const b=add(empty,guarantee,20)!;expect(instrumentViews(b,'2026-12-27')[0]).toMatchObject({cashOutstanding:0,guaranteeOutstanding:1000000,state:'expired_unverified'});
+ expect(add(b,{kind:'cash_return',target:id(20),day:'2026-12-26',amount:10000,proof:proof(111,'refund_credit')},21)).toBeNull();
+ const ext={kind:'extension',target:id(20),day:'2026-12-27',validTo:'2027-01-12',proof:proof(111,'extension')} as WadiumAction;
+ const b2=add(b,ext,21)!;expect(instrumentViews(b2,'2026-12-27')[0]).toMatchObject({validTo:'2027-01-12',gap:true,state:'open'});
+ const w=add(b2,{kind:'withdraw',target:id(21),reason:'wrong_date'},22)!;expect(instrumentViews(w,'2026-12-27')[0].validTo).toBeNull();
+ const b3=add(b2,{kind:'guarantee_release',target:id(20),day:'2026-12-27',proof:proof(112,'release')},22)!;expect(instrumentViews(b3,'2026-12-27')[0]).toMatchObject({state:'released',returned:0,cashOutstanding:0,guaranteeOutstanding:0});
+ const b4=add(b,{kind:'guarantee_claim',target:id(20),day:'2026-12-27',proof:proof(113,'claim')},23)!;expect(wadiumPortfolio([{caseId:w.records[0].id,title:'x',book:b4}],'2026-12-27',false).totals).toMatchObject({cashOutstanding:0,cashReturned:0,guaranteeClaimed:1000000});const b5=add(b4,{kind:'guarantee_release',target:id(20),day:'2026-12-27',proof:proof(114,'release')},24)!;expect(instrumentViews(b5,'2026-12-27')[0]).toMatchObject({state:'released',returned:0,cashOutstanding:0});
+});
+test('timing is exact documented date vs internal only, no statutory inference, source changes make requirement stale not cash',()=>{
+ const b=add(add(empty,req,10)!,cash,11)!;expect(instrumentViews(b,'2026-12-27')[0]).toMatchObject({returnDate:null,checkDate:null});
+ const b2=add(b,{kind:'check_date',target:id(11),date:'2026-12-28'},12)!;
+ const b3=add(b2,{kind:'return_date',target:id(11),day:'2026-12-26',date:'2026-12-27',proof:proof(104,'return_notice')},13)!;
+ expect(wadiumAlerts(instrumentViews(b3,'2026-12-27')[0],'2026-12-27')).toEqual([{kind:'return',day:'2026-12-27',days:0},{kind:'check',day:'2026-12-28',days:1}]);
+ expect(add(b3,{kind:'return_date',target:id(11),day:'2026-12-25',date:'2026-12-29',proof:proof(105,'return_notice')},14)).toBeNull();
+ const w=add(b3,{kind:'withdraw',target:id(13),reason:'wrong_date'},14)!;expect(instrumentViews(w,'2026-12-27')[0].returnDate).toBeNull();
+ const stale={...ctx,sourceChanges:[id(50)]};expect(requirementViews(b,stale)[0].state).toBe('stale');expect(instrumentViews(b,'2026-12-27')[0].cashOutstanding).toBe(1500000);expect(caseInstrumentViews(b,stale,'2026-12-27')[0].warnings.some(w=>w.includes('Źródło lub zakres'))).toBe(true);
+ expect(requirementViews(b,{...ctx,docsComplete:false})[0].state).toBe('stale');
+});
+test('rejects mismatched quote, false zero, negative forms, private data, mixed scope or unsupported proof; cross-case conflicting proof withholds totals',()=>{
+ const r=req as Extract<WadiumAction,{kind:'requirement'}>;
+ for(const a of [{...r,amount:1500001},{...r,evidence:{...r.evidence,quote:r.evidence.quote.replace(ref,'INNA/26')}},{...r,evidence:{...r.evidence,quote:r.evidence.quote+'\nNie dopuszcza gwarancji bankowej'}},{...r,evidence:{...r.evidence,quote:r.evidence.quote+'\nIBAN 12345678901234567890123456'}},{...r,amount:0,forms:[],requiredUntil:null,evidence:{...r.evidence,quote:ref+'\nNie wymaga wniesienia wadium w pieniądzu.'}}])expect(add(empty,a as WadiumAction,10)).toBeNull();
+ const no={...r,amount:0,forms:[],requiredUntil:null,evidence:{...r.evidence,quote:ref+'\nZamawiający nie wymaga wniesienia wadium.'}};expect(add(empty,no as WadiumAction,10)).not.toBeNull();
+ const weak={...ctx,wholeVerified:false};expect(add(empty,cash,11,weak)).toBeNull();expect(add(empty,req,10,weak)).toBeNull();
+ const strong={...r,evidence:{...r.evidence,quote:r.evidence.quote+'\nZamawiający nie dopuszcza składania ofert częściowych'}};expect(add(add(empty,strong as WadiumAction,10,weak)!,cash,11,weak)).not.toBeNull();
+ expect(appendWadium(empty,{action:cash,confirmed:false},ctx,id(10),actor,at)).toBeNull();expect(add(empty,{...cash,proof:{...proof(100,'transfer_credit'),fileName:'secret.pdf'}} as unknown as WadiumAction,11)).toBeNull();
+ const b=add(empty,cash,11)!;expect(wadiumPortfolio([{caseId:id(1),title:'x',book:b},{caseId:id(2),title:'y',book:b}],'2026-12-27',false)).toMatchObject({totals:null,conflictCases:2,instrumentCount:2});
+ expect(wadiumPortfolio([{caseId:id(1),title:'x',book:b}],'2026-12-27',true).totals).toBeNull();
+});
+test('exact lot source and document revision; no whole payment assigned to lot',()=>{
+ const definition:LotValue={kind:'lot',part:'Część 1',name:'Roboty budowlane',scope:'Roboty budowlane',supersedes:null,evidence:{sourceUrl:source,publishedAt:'2026-12-01T10:00:00Z',locator:'str. 2',quote:ref+' Część 1 Roboty budowlane\nRoboty budowlane',documentId:null,documentVersion:null}};
+ const lotBook=appendLotRecord(readLotBook(null)!,{value:definition,confirmed:true},ctx.c,[],id(80),actor,at)!;
+ const lotCtx={...ctx,c:{...ctx.c,lotBook}},r=req as Extract<WadiumAction,{kind:'requirement'}>,q=r.evidence.quote+'\nCzęść 1',doc={id:id(70),title:'SWZ',version:1,source_url:'https://platformazakupowa.pl/file/123',content_excerpt:q};
+ const a={...r,scope:{key:id(80),label:'Część 1'},evidence:{...r.evidence,sourceUrl:doc.source_url,documentId:doc.id,documentVersion:1,quote:q}};
+ expect(add(empty,cash,1,lotCtx)).toBeNull();expect(add(empty,a as WadiumAction,10,lotCtx)).toBeNull();
+ const c={...lotCtx,docs:[doc]},b=add(empty,a as WadiumAction,10,c)!;expect(requirementViews(b,c)[0].state).toBe('current');
+ expect(requirementViews(b,{...c,docs:[doc,{...doc,id:id(71),version:2}]})[0].state).toBe('stale');
+ expect(add(empty,{...a,evidence:{...a.evidence,quote:q+'\nCzęść 2'}} as WadiumAction,10,c)).toBeNull();
+});
