@@ -36,6 +36,8 @@ import TenderEstimateBulkEdit from "./TenderEstimateBulkEdit";
 import TenderContextFeedback,{type FeedbackMeta} from "./TenderContextFeedback";
 import bulkStyles from "./TenderEstimateBulkEdit.module.css";
 import {bulkEstimateBlock} from "../../lib/tenders/bulk-estimate-edit";
+import {useEstimateAutosave} from "./useEstimateAutosave";
+import {canonicalDraft,type LocalEstimateDraft} from "@/lib/tenders/estimate-autosave";
 import {emptyDraftHistory,estimateDraftHistoryReducer,estimateHistoryShortcut,ESTIMATE_UNDO_LIMIT,type DraftUpdate} from "../../lib/tenders/estimate-draft-history";
 import TenderCostRecipe from "./TenderCostRecipe";
 import TenderSupplyRequests from "./TenderSupplyRequests";
@@ -63,9 +65,9 @@ const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const display=(n:number|null|undefined)=>n==null?"Brak wyceny":money.format(n);
 const signed=(n:number|null)=>n==null?"Nieustalone":(n>0?"+":"")+money.format(n);
 const quantity=(n:number|null,u:string|null)=>n==null?"—":n.toLocaleString("pl-PL")+(u?" "+u:"");
-type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;canPlan:boolean;onPlan:(review:unknown)=>Promise<boolean>;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;userId:string;tenderId:string;caseExternalId?:string|null;caseProcedureUrl?:string|null;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;onCrossSource?:(nav:CrossRowNavigation)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void};
+type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;canPlan:boolean;onPlan:(review:unknown)=>Promise<boolean>;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;userId:string;tenderId:string;caseExternalId?:string|null;caseProcedureUrl?:string|null;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;onCrossSource?:(nav:CrossRowNavigation)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void;onDraftDiscardRegister?:(fn:(()=>void)|null)=>void};
 
-export default function TenderEstimate({workspaceId,userId,tenderId,caseExternalId,caseProcedureUrl,canWrite,onSaved,onDraftChange,drawingPages,documentKey,documents,onDocument,projectMap,targetRow,onDrawing,onCrossSource,supply}:Props){
+export default function TenderEstimate({workspaceId,userId,tenderId,caseExternalId,caseProcedureUrl,canWrite,onSaved,onDraftChange,onDraftDiscardRegister,drawingPages,documentKey,documents,onDocument,projectMap,targetRow,onDrawing,onCrossSource,supply}:Props){
   const [draftHistory,dispatchDraft]=useReducer(estimateDraftHistoryReducer,emptyDraftHistory);
   const draft=draftHistory.draft;
   const setDraft=useCallback((next:DraftUpdate)=>dispatchDraft({type:"edit",next}),[]);
@@ -98,6 +100,19 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
   const query=new URLSearchParams({workspaceId,tenderId}).toString();
   const dirty=draft!==saved;
   const unsaved=dirty||!!row||!!scope.trim()||saving;
+  const localDirty=dirty||!!row||!!scope.trim();
+  const localPayload=useMemo<LocalEstimateDraft|null>(()=>draft?{estimate:draft,row,scope,scopeSource,acceptCosts,tab}:null,[draft,row,scope,scopeSource,acceptCosts,tab]);
+  const autosave=useEstimateAutosave({workspaceId,userId,tenderId,enabled:canWrite&&!loading,saved,payload:localPayload,dirty:localDirty});
+  const {discardOwned}=autosave;
+  useLayoutEffect(()=>{onDraftDiscardRegister?.(discardOwned);return()=>onDraftDiscardRegister?.(null);},[onDraftDiscardRegister,discardOwned]);
+  function restoreLocal(value:LocalEstimateDraft){
+    closeBulk();setVariantJump(null);if(!saved||canonicalDraft(value.estimate)!==canonicalDraft(saved))setDraft(value.estimate);setRow(value.row);setScope(value.scope);setScopeSource(value.scopeSource);setAcceptCosts(value.acceptCosts);setTabRaw(value.tab);setPreview(null);setImportIndex(null);
+  }
+  function exportLocal(raw:string){
+    const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="TenderLoop-szkic-lokalny.json";a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+
   // Synchronously publish editor changes before another navigation click.
   useLayoutEffect(()=>{onDraftChange?.(unsaved);return()=>onDraftChange?.(false);},[unsaved,onDraftChange]);
   useEffect(()=>{if(!unsaved)return;const protect=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",protect);return()=>window.removeEventListener("beforeunload",protect);},[unsaved]);
@@ -161,7 +176,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
       if(!Number.isSafeInteger(data.revision)){setConflict(true);throw new Error("Serwer nie zwrócił rewizji. Wczytaj zapisaną wersję.");}
       revision=data.revision;
       const next={...working,revision};
-      setPrior(saved&&(saved.revision??0)>0?saved:null);setSaved(next);resetDraft(next);setNotice("Kosztorys zapisany.",{context:"Zapisana rewizja "+revision,anchor:document.getElementById("tender-estimate-header")});
+      discardOwned();setPrior(saved&&(saved.revision??0)>0?saved:null);setSaved(next);resetDraft(next);setNotice("Kosztorys zapisany.",{context:"Zapisana rewizja "+revision,anchor:document.getElementById("tender-estimate-header")});
     }catch(e){setError(e instanceof Error?e.message:"Błąd zapisu.");}
     finally{setSaving(false);}
     if(revision!==undefined)onSaved?.(revision);
@@ -187,11 +202,20 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     {!loading&&targetCross&&!crossValid&&<p role="alert" className={base.notice}>Powiązanie dotyczy innej rewizji, innego zestawu dokumentów lub zmienionej pozycji. Nie otwarto jej jako aktualnej.</p>}
     <div id="tender-estimate-header" className={base.toolbar+" "+s.compactHeader}><div><h2>Kosztorys</h2><p className={s.estimateIntro}>Trzy warianty · koszty bezpośrednie netto · narzut i zysk osobno.</p></div>
       <div className={base.actions}>
-        <button type="button" className={base.button} disabled={loading||saving} onClick={()=>{if(unsaved&&!window.confirm("Odrzucić niezapisane zmiany?"))return;closeBulk();setLoading(true);setRow(null);setScope("");setScopeSource("");setPreview(null);setImportIndex(null);setAcceptCosts(false);setError("");setNotice("");setReload(n=>n+1);}}>Wczytaj ponownie</button>
+        <button type="button" className={base.button} disabled={loading||saving} onClick={()=>{if(unsaved&&!window.confirm("Odrzucić niezapisane zmiany?"))return;discardOwned();closeBulk();setLoading(true);setRow(null);setScope("");setScopeSource("");setPreview(null);setImportIndex(null);setAcceptCosts(false);setError("");setNotice("");setReload(n=>n+1);}}>Wczytaj ponownie</button>
         {canWrite&&(draftHistory.past.length>0||draftHistory.future.length>0)&&<div role="group" aria-label="Historia zmian roboczych" className={s.historyActions} title={"Do "+ESTIMATE_UNDO_LIMIT+" ostatnich zmian tylko w tej sesji"}><button type="button" className={base.button} aria-label="Cofnij zmianę roboczą" aria-keyshortcuts="Control+z Meta+z" disabled={!canUndo} onClick={()=>changeHistory("undo")}>↶ Cofnij</button><button type="button" className={base.button} aria-label="Ponów zmianę roboczą" aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y" disabled={!canRedo} onClick={()=>changeHistory("redo")}>↷ Ponów</button></div>}
         {canWrite&&<button type="button" className={base.primary} disabled={loading||saving||!dirty||!!row||conflict} onClick={save}>Zapisz kosztorys</button>}
       </div>
     </div>
+    {canWrite&&autosave.state.phase!=="idle"&&<div className={s.localDraft} data-draft-state={autosave.state.phase} aria-label="Lokalny zapis szkicu">
+      <span role="status">{autosave.state.phase==="saved"?"✓ Szkic lokalny · "+new Date(autosave.state.at??0).toLocaleTimeString("pl-PL",{hour:"2-digit",minute:"2-digit"}):autosave.state.phase==="pending"?"Zapis lokalny…":autosave.state.phase==="error"?autosave.state.message:autosave.state.candidate?.matching?"Znaleziono lokalny szkic z tej rewizji.":"Lokalny szkic z innej rewizji. Nie można go przywrócić automatycznie."}</span>
+      {autosave.state.phase==="candidate"&&autosave.state.candidate&&<><small>{new Date(autosave.state.candidate.record.updatedAt).toLocaleString("pl-PL")}{!autosave.state.candidate.payload?" · Szkic zawiera niekompletne dane lub nie można go odczytać.":localDirty?" · Najpierw zapisz bieżące zmiany.":""}</small><div className={base.actions}>
+        <button type="button" className={base.button} disabled={!autosave.state.candidate.matching||!autosave.state.candidate.payload||localDirty||saving} onClick={()=>void autosave.restore(restoreLocal)}>Przywróć szkic</button>
+        {autosave.state.candidate.raw!==null&&<button type="button" className={base.button} onClick={()=>exportLocal(autosave.state.candidate!.raw!)}>Pobierz szkic JSON</button>}
+        <button type="button" className={base.button} onClick={()=>{if(window.confirm("Usunąć lokalny szkic tej wyceny?"))autosave.discardCandidate();}}>Usuń szkic</button>
+      </div></>}
+      <small>Wyłącznie w tej przeglądarce. Nie jest zapisem na serwerze.</small>
+    </div>}
     {error&&<TenderContextFeedback message={error+(conflict?" Niezapisane pozycje możesz pobrać w CSV.":"")} tone="error" meta={{context:conflict?"Konflikt rewizji kosztorysu":"Kosztorys · odczyt lub zapis"}} onDismiss={conflict?undefined:()=>setError("")}/>}
     {notice&&<TenderContextFeedback message={notice} tone="success" meta={noticeMeta??{context:"Wersja robocza kosztorysu"}} onDismiss={()=>setNotice("")}/>}
     {loading&&<p role="status">Wczytywanie kosztorysu…</p>}

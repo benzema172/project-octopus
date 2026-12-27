@@ -55,3 +55,5 @@
 .historyActions{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0}
 .historyActions>button{min-height:36px;font-size:.81rem}
 @media(max-width:720px){.compactHeader .historyActions>button{min-height:44px!important}}
+
+.localDraft{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--text-muted,#64748b);font-size:.77rem;line-height:1.35;margin:0 0 8px;overflow-wrap:anywhere}.localDraft small{font-size:.7rem}.localDraft[data-draft-state=saved]>span{color:#16803c}.localDraft[data-draft-state=error]>span,.localDraft[data-draft-state=candidate]>span{color:#a16207}.localDraft[data-draft-state=candidate]{padding:6px 0}.localDraft[data-draft-state=candidate]>small{flex-basis:100%}
