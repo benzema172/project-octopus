@@ -3,6 +3,7 @@ import {useCallback,useEffect,useRef,useState} from "react";
 import type {Discussion,DiscussionCursor,Visibility} from "../../lib/tenders/discussions";
 import {validAssignee} from "../../lib/tenders/preparation-tasks";
 import styles from "./TenderDiscussions.module.css";
+import {groupMentions} from "./tender-notification-groups";
 type Item=Discussion&{tenderTitle?:string};
 type Member={id:string;role:string;self:boolean};
 type Result={items:Item[];next:DiscussionCursor|null};
@@ -20,7 +21,7 @@ function useDiscussionPage(workspaceId:string,tenderId:string|null,view:Visibili
  useEffect(()=>{const timer=setTimeout(()=>void read(),0);return()=>{clearTimeout(timer);ctrl.current?.abort();};},[read]);
  return {page,error,busy,read,setPage};
 }
-const format=(at:string)=>new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}).format(new Date(at));
+const format=(at:string)=>Number.isFinite(Date.parse(at))?new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}).format(new Date(at)):"nieustalona";
 async function post(body:unknown){const r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(typeof data.error==="string"?data.error:"Nie potwierdzono zapisu.");return data;}
 function Entry({item,children}:{item:Item;children?:React.ReactNode}){
  return <article className={styles.entry}><div className={styles.bar}><span className={styles.badge} data-kind={item.kind}>{item.kind==="decision"?"Uzgodniona decyzja":"Komentarz"}</span><small>{format(item.at)} · {item.mine?"Ty":item.authorId}</small>{item.mentioned&&!item.acknowledged&&<span className={styles.unread}>Wzmianka do Ciebie</span>}</div><p className={styles.body}>{item.body}</p>{item.mentions.length>0&&<p className={styles.mentions}>@ {item.mentions.join(" · ")}</p>}{children}</article>;
@@ -70,10 +71,12 @@ export default function TenderDiscussions({workspaceId,tenderId,canWrite}:{works
 export function TenderMentionInbox({workspaceId,onSelect}:{workspaceId:string;onSelect:(id:string)=>void}){
  const {page,error,busy,read,setPage}=useDiscussionPage(workspaceId,null,"mentions"),[message,setMessage]=useState(""),[saving,setSaving]=useState<string|null>(null);
  async function ack(id:string){setSaving(id);setMessage("");try{await post({workspaceId,action:"ack",id});setPage(old=>old?{...old,items:old.items.map(x=>x.id===id?{...x,acknowledged:true}:x)}:null);}catch{setMessage("Nie udało się potwierdzić odczytu. Odśwież.");}finally{setSaving(null);}}
+ const groups=groupMentions(page?.items??[]);
+ const entry=(item:Item)=><Entry item={item} key={item.id}><div className={styles.bar}><button type="button" onClick={()=>onSelect(item.tenderId)}>{item.tenderTitle??"Otwórz sprawę"}</button>{!item.acknowledged?<button type="button" disabled={!!saving} onClick={()=>void ack(item.id)}>Potwierdź odczyt</button>:<small>Odczyt potwierdzony</small>}</div></Entry>;
  return <section className={styles.panel}><h3>Wzmianki do Ciebie</h3><p>Wewnętrzne powiadomienia z uzgodnień, w całej firmie. Bez e-maili i automatycznych wiadomości do zamawiających.</p><button type="button" disabled={busy||!!saving} onClick={()=>void read()}>{busy?"Wczytuję…":"Sprawdź / odśwież wzmianki"}</button>
  {error&&<p role="alert">{error}</p>}{message&&<p role="alert">{message}</p>}
  {page&&<p>{page.items.filter(x=>!x.acknowledged).length} niepotwierdzonych wśród {page.items.length} wczytanych{page.next?" · są starsze wpisy":""}.</p>}
- {page?.items.map(item=><Entry item={item} key={item.id}><div className={styles.bar}><button type="button" onClick={()=>onSelect(item.tenderId)}>{item.tenderTitle??"Otwórz sprawę"}</button>{!item.acknowledged?<button type="button" disabled={!!saving} onClick={()=>void ack(item.id)}>Potwierdź odczyt</button>:<small>Odczyt potwierdzony</small>}</div></Entry>)}
+ {groups.map(g=>g.items.length===1?entry(g.items[0]):<details className={styles.mentionGroup} key={g.id}><summary><b>{g.title}</b><small>{g.day??"Data nieustalona"} · {g.items.length} wzmianek · {g.unread} niepotwierdzonych</small></summary>{g.items.map(entry)}</details>)}
  {page?.next&&<button type="button" disabled={busy||!!saving} onClick={()=>void read(page.next!)}>Wczytaj starsze wzmianki</button>}
  </section>;
 }
