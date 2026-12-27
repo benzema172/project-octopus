@@ -4,6 +4,7 @@ import {currentProjectLinks,exactDrawingSource,readProjectLinkSource,sameLinkRow
 import {drawingLabelCitation,OCR_MIN_REVIEW_CONFIDENCE} from '@/lib/tenders/drawing-ocr-layout';
 import type {DrawingCostRow,DrawingPageEvidence,DrawingLabel,DrawingMatch} from '@/lib/tenders/drawing-estimate-links';
 import type {ProjectLinkController} from './useReviewedProjectLinks';
+import {makeCrossRowNavigation,type CrossRowNavigation} from '../../lib/tenders/project-navigation';
 import base from './TenderLoop.module.css';
 import s from './TenderPdfTakeoff.module.css';
 export const formatLinkDate=(v:string)=>new Date(v).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw'});
@@ -33,7 +34,7 @@ export function reviewedDrawingMatches(list:ProjectLinkList|null,revision:number
 export function approvedForSource(map:ProjectLinkController,revision:number,documentKey:string,row:DrawingCostRow,source:ProjectLinkSource){
  return currentProjectLinks(map.list,revision,documentKey).find(l=>sameLinkRow(l.link.row,row)&&(l.link.source.kind!=='stored_excerpt'&&source.kind!=='stored_excerpt'?exactDrawingSource(l.link.source,source,source.label):JSON.stringify(l.link.source)===JSON.stringify(readProjectLinkSource(source))));
 }
-export function ReviewedProjectMap({map,revision,documentKey,onDrawing,onRow,onDocument}:{map:ProjectLinkController;revision:number;documentKey:string;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void}){
+export function ReviewedProjectMap({map,revision,documentKey,onDrawing,onRow,onCrossRow,onDocument}:{map:ProjectLinkController;revision:number;documentKey:string;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onCrossRow?:(nav:CrossRowNavigation)=>void;onDocument:(id:string)=>void}){
  const [showStale,setShowStale]=useState(false),[limit,setLimit]=useState(20);
  const current=currentProjectLinks(map.list,revision,documentKey),consistent=map.list?.revision===revision&&map.list.documentKey===documentKey&&!map.list.partial&&!map.list.invalid;
  const stale=map.list?.links.filter(l=>!current.some(c=>c.id===l.id))??[],rows=showStale?stale:current;
@@ -49,13 +50,13 @@ export function ReviewedProjectMap({map,revision,documentKey,onDrawing,onRow,onD
    <span>{reviewedSourceName(l)}</span><small>{l.link.source.kind!=='stored_excerpt'?l.link.source.label.text:l.link.source.quote}</small>
    {l.link.source.kind!=='stored_excerpt'&&<small>SHA-256 {l.link.source.sha256} · {drawingLabelCitation(l.link.source.label)} · deklaracja użytkownika, oryginał musi zgadzać się po SHA.</small>}
    {showStale?<small>Wymaga ponownego potwierdzenia po zmianie dokumentu albo wyceny.</small>:<span className={s.reviewedBadge}>✓ Zatwierdzone dla zapisanej wersji</span>}
-   <div className={base.actions}>{!showStale&&<button type="button" className={base.button} onClick={()=>onRow(l.link.row.id,l.link.row.variants)}>Przejdź do kosztorysu</button>}{!showStale&&(l.link.source.kind!=='stored_excerpt'?<button className={base.button} type="button" onClick={()=>onDrawing(l.link.source as DrawingLinkSource)}>Otwórz tę stronę PDF</button>:<button className={base.button} type="button" onClick={()=>onDocument((l.link.source as {documentId:string}).documentId)}>Przejdź do dokumentu</button>)}{map.canWrite&&<button type="button" className={base.button} disabled={map.busy||!!map.list?.partial||!!map.list?.invalid} onClick={()=>map.revoke(l.id)}>Cofnij</button>}</div>
+   <div className={base.actions}>{!showStale&&<button type="button" className={base.button} onClick={()=>{const nav=makeCrossRowNavigation({...l.link.row,unitCost:null,lineCost:null},revision,documentKey,l.link.source,"reviewed");if(nav&&onCrossRow)onCrossRow(nav);else onRow(l.link.row.id,l.link.row.variants);}}>Przejdź do kosztorysu</button>}{!showStale&&(l.link.source.kind!=='stored_excerpt'?<button className={base.button} type="button" onClick={()=>onDrawing(l.link.source as DrawingLinkSource)}>Otwórz tę stronę PDF</button>:<button className={base.button} type="button" onClick={()=>onDocument((l.link.source as {documentId:string}).documentId)}>Przejdź do dokumentu</button>)}{map.canWrite&&<button type="button" className={base.button} disabled={map.busy||!!map.list?.partial||!!map.list?.invalid} onClick={()=>map.revoke(l.id)}>Cofnij</button>}</div>
   </article>)}{rows.length>limit&&<button type="button" className={base.button} onClick={()=>setLimit(n=>n+20)}>Pokaż kolejne {Math.min(20,rows.length-limit)} · {limit}/{rows.length}</button>}
  </section>;
 }
-export function ReviewedDocumentRows({documentId,map,revision,documentKey,onRow}:{documentId:string;map:ProjectLinkController;revision:number;documentKey:string;onRow:(id:string,variants:string[])=>void}){
+export function ReviewedDocumentRows({documentId,map,revision,documentKey,onRow,onCrossRow}:{documentId:string;map:ProjectLinkController;revision:number;documentKey:string;onRow:(id:string,variants:string[])=>void;onCrossRow?:(nav:CrossRowNavigation)=>void}){
  const links=currentProjectLinks(map.list,revision,documentKey).filter(l=>l.link.source.kind==='stored_excerpt'&&l.link.source.documentId===documentId);
  if(!links.length)return null;
- return <details className={s.card}><summary>✓ Zatwierdzone powiązania z kosztorysem ({links.length})</summary>{links.map(l=><article key={l.id} className={s.matchRow}><strong>{l.link.row.label}</strong><small>{l.link.row.quantity} {l.link.row.unit} · {l.link.row.reference||'Bez odwołania'}</small><blockquote>{(l.link.source as {quote:string}).quote}</blockquote><button className={base.button} type="button" onClick={()=>onRow(l.link.row.id,l.link.row.variants)}>Przejdź do kosztorysu</button></article>)}</details>;
+ return <details className={s.card}><summary>✓ Zatwierdzone powiązania z kosztorysem ({links.length})</summary>{links.map(l=><article key={l.id} className={s.matchRow}><strong>{l.link.row.label}</strong><small>{l.link.row.quantity} {l.link.row.unit} · {l.link.row.reference||'Bez odwołania'}</small><blockquote>{(l.link.source as {quote:string}).quote}</blockquote><button className={base.button} type="button" onClick={()=>{const nav=makeCrossRowNavigation({...l.link.row,unitCost:null,lineCost:null},revision,documentKey,l.link.source,"reviewed");if(nav&&onCrossRow)onCrossRow(nav);else onRow(l.link.row.id,l.link.row.variants);}}>Przejdź do kosztorysu</button></article>)}</details>;
 }
-export type RowNavigation={id:string;variants:string[]};
+export type {RowNavigation} from "../../lib/tenders/project-navigation";
