@@ -1,0 +1,263 @@
+{
+  "version": "osm-2026-12-01-car-v1",
+  "origin": [
+    52.808,
+    17.199
+  ],
+  "originNode": 3385183725,
+  "originRoad": [
+    52.8083729,
+    17.1987002
+  ],
+  "originSnapM": 46,
+  "graphRadiusKm": 85,
+  "sampleRadiusKm": 61,
+  "rows": 53984,
+  "graphNodes": 693360,
+  "graphEdges": 1326138,
+  "reachableNodes": 683245,
+  "restrictionNodes": 3110,
+  "unsupportedRestrictionsOmitted": 320,
+  "source": [
+    {
+      "region": "wielkopolskie",
+      "sha256": "08326fef180b523f6b72ec2b91835a36ed3902961c6283f6e45b1b056c9934b3",
+      "bytes": 160076407,
+      "timestamp": "2026-12-01T20:58:13Z"
+    },
+    {
+      "region": "kujawsko-pomorskie",
+      "sha256": "9156ca7bbda86eb1f0c3a13d0e2d1263cf16832c2cde6569bd38e412ed9ef09c",
+      "bytes": 106044045,
+      "timestamp": "2026-12-01T20:58:13Z"
+    },
+    {
+      "region": "zachodniopomorskie",
+      "sha256": "f2981471fdac0888064483e46064f0cb311364cac2a1b197a53ee2d0b6cd16f0",
+      "bytes": 98316588,
+      "timestamp": "2026-12-01T20:58:13Z"
+    }
+  ],
+  "parts": [
+    {
+      "name": "points-00.json",
+      "rows": 1250,
+      "sha256": "71b517456b73d772ce4b798fe9f821e7163a0ad2f32de8188bb9b2c611ebe1b4"
+    },
+    {
+      "name": "points-01.json",
+      "rows": 1250,
+      "sha256": "a76a4272d96b05a475b5e6c8d6527d9ed90221bea87b35817cf63342041b2bfd"
+    },
+    {
+      "name": "points-02.json",
+      "rows": 1250,
+      "sha256": "20874e161211b6848e957e7af8005c801ddb0318691101109ea7e4aa7035268b"
+    },
+    {
+      "name": "points-03.json",
+      "rows": 1250,
+      "sha256": "12b8e167b3416dbb1b46f0a3e6a4a244ba7732a5ce5077bc60d2e43a844c8a1a"
+    },
+    {
+      "name": "points-04.json",
+      "rows": 1250,
+      "sha256": "64e11114ff6bf65645bca9286dc5a93271f4e7b3809c964d3e517c6aba738c6b"
+    },
+    {
+      "name": "points-05.json",
+      "rows": 1250,
+      "sha256": "726969f05c58a2da0c10ce16684ea1dfac002a7dc1ef77fee82e5b5aefb025ef"
+    },
+    {
+      "name": "points-06.json",
+      "rows": 1250,
+      "sha256": "57685ced5e327dc7818b87a43ab245954b313d617af83abb26f84d72605fd493"
+    },
+    {
+      "name": "points-07.json",
+      "rows": 1250,
+      "sha256": "6cb5eec21ca6a7620f60f1f350f894fb039d3636e51c8e9072d429b02863ae70"
+    },
+    {
+      "name": "points-08.json",
+      "rows": 1250,
+      "sha256": "9403fb2bcb6c9b10c00c02228466f3f753a1ba2912f44f7646a6e7a395880dab"
+    },
+    {
+      "name": "points-09.json",
+      "rows": 1250,
+      "sha256": "13945e39e7b72f6eb940b0dcd20cc1f554aa6de9d4957b5ab232676f170abc3c"
+    },
+    {
+      "name": "points-10.json",
+      "rows": 1250,
+      "sha256": "66e1a14dfc680d50297aeeef3d9798bb1410caf6681f1f363aa364f6038ff902"
+    },
+    {
+      "name": "points-11.json",
+      "rows": 1250,
+      "sha256": "d835ceac6f1de598fbf6846aac4c15d4fede5807bb5aee36ef34dd660de144e2"
+    },
+    {
+      "name": "points-12.json",
+      "rows": 1250,
+      "sha256": "b60a7663d622fae9f27b1fd5d7a995a16b0e5fd0c4492339e985b34faa2f3178"
+    },
+    {
+      "name": "points-13.json",
+      "rows": 1250,
+      "sha256": "f82f0cafe9f0ebf2bf46ba742cb9dfc57ef3fdef76711ecadc9910149019ca0e"
+    },
+    {
+      "name": "points-14.json",
+      "rows": 1250,
+      "sha256": "8e5903b1a5ce9db55921e098fa303a5e02439b0833d0c10c006588e1a3f62e41"
+    },
+    {
+      "name": "points-15.json",
+      "rows": 1250,
+      "sha256": "cbb37814547f3d93d03aff31608f346d7af1d75d74d50b8eb1aeba290a36a4e6"
+    },
+    {
+      "name": "points-16.json",
+      "rows": 1250,
+      "sha256": "455328dda3504ad91320a7171df1316b9969ae13c9f91f7aa30ba1abb8c4d204"
+    },
+    {
+      "name": "points-17.json",
+      "rows": 1250,
+      "sha256": "88f715ba27f37eae498a87ffabaa7debe06e20c7a405976f743452390f0a3e1c"
+    },
+    {
+      "name": "points-18.json",
+      "rows": 1250,
+      "sha256": "b4ef473c8834b67f417f47c295aa7dd82d8fa16844970cf39d417023fa99c0c7"
+    },
+    {
+      "name": "points-19.json",
+      "rows": 1250,
+      "sha256": "8e97357ee78e4a30b7c8b0505dc808a0ae7d36408861265b3a3ce2b8d06a5a82"
+    },
+    {
+      "name": "points-20.json",
+      "rows": 1250,
+      "sha256": "82f82582feeb4024849641730be45f08b80ad18ac3dca353f6c2b275080f137d"
+    },
+    {
+      "name": "points-21.json",
+      "rows": 1250,
+      "sha256": "033a6690939ae89dead65157aaa3989a11de720849b2bcd900c38eb65789c3cf"
+    },
+    {
+      "name": "points-22.json",
+      "rows": 1250,
+      "sha256": "849cd7b1f0d0cda6d20168497ee83d612ec20e736aac965101e65a3c044daf5a"
+    },
+    {
+      "name": "points-23.json",
+      "rows": 1250,
+      "sha256": "ea62883d851fb8d8da41d6e32a64ed2981ced438bd87f3584f2515903a87bb48"
+    },
+    {
+      "name": "points-24.json",
+      "rows": 1250,
+      "sha256": "4a12ac077ec89fef431beb6f4f056293a062701de1e8d4db1b567100e1b68f00"
+    },
+    {
+      "name": "points-25.json",
+      "rows": 1250,
+      "sha256": "be43284cfc94144c202944ad4ae1e8e170f236485b850554186a74a5301cf6d1"
+    },
+    {
+      "name": "points-26.json",
+      "rows": 1250,
+      "sha256": "f69326b2518f2e0e110cd5cde75a4a7bdca09bbd5ecfc18efe18658f1d05bef4"
+    },
+    {
+      "name": "points-27.json",
+      "rows": 1250,
+      "sha256": "b9c513f1fe13c4eac80e8cc606eb8deaacc5d1248f83483f7793ab29fe86cce8"
+    },
+    {
+      "name": "points-28.json",
+      "rows": 1250,
+      "sha256": "35ea71d0c844f943ac0dfeeda867a50f90005691c19b764aa4698b88f76a1a2e"
+    },
+    {
+      "name": "points-29.json",
+      "rows": 1250,
+      "sha256": "b1de7a371558cf1896b6aa6fff7eb490242f15cd888837260f37d662d52f779c"
+    },
+    {
+      "name": "points-30.json",
+      "rows": 1250,
+      "sha256": "81689950def7df65f7afe606d5260fd778f446871c731fb849b6e18783e8c4c1"
+    },
+    {
+      "name": "points-31.json",
+      "rows": 1250,
+      "sha256": "7f87b9c6b3faf46652c4c2a3b2d0ce867db115511b1287f26bbfbda8f96fbc8b"
+    },
+    {
+      "name": "points-32.json",
+      "rows": 1250,
+      "sha256": "5661f5b77da32f61629c80554c989361e6365a89d72cb2b9090b5846a99fd2df"
+    },
+    {
+      "name": "points-33.json",
+      "rows": 1250,
+      "sha256": "89cffe605aeac9cfbf77cc02ad9942ec293e671b82ecae19b876c650417f2f67"
+    },
+    {
+      "name": "points-34.json",
+      "rows": 1250,
+      "sha256": "1b22eaf38933d4c925e0592abd19cccb6952fe25279098b3f2d00e2426860bda"
+    },
+    {
+      "name": "points-35.json",
+      "rows": 1250,
+      "sha256": "da308452684d75ad5929e358ef2b900021eb07eae4fba116503b9ef3df30a46d"
+    },
+    {
+      "name": "points-36.json",
+      "rows": 1250,
+      "sha256": "e0b64333a9e4a51c5fba0e1ef02da90d27f4749a16003488ac399d27f6285fbc"
+    },
+    {
+      "name": "points-37.json",
+      "rows": 1250,
+      "sha256": "22fb16219f73841f5811827e68c26fb967b07c92f26bbec838170f07246f4d38"
+    },
+    {
+      "name": "points-38.json",
+      "rows": 1250,
+      "sha256": "16f961d96698615ac93cfe4b0cb2d05b8dc7c9eb06c224a07bd631d6839d669c"
+    },
+    {
+      "name": "points-39.json",
+      "rows": 1250,
+      "sha256": "af524a6617006f65f71d5c7eacfc8acac5df4a9a78a1b35236e82e9860c9bca4"
+    },
+    {
+      "name": "points-40.json",
+      "rows": 1250,
+      "sha256": "77eadba704f18bb273853eb6343b9715c0f219b515f79fbcd310f0ed899dd5a6"
+    },
+    {
+      "name": "points-41.json",
+      "rows": 1250,
+      "sha256": "d81345342ddd0026de58f525d4445e686e6a120e1568695038fa62f6d06372f7"
+    },
+    {
+      "name": "points-42.json",
+      "rows": 1250,
+      "sha256": "46b738082e9453e66cc3d740ed9193174cb1805327bb46b351d99d0f7e352baa"
+    },
+    {
+      "name": "points-43.json",
+      "rows": 234,
+      "sha256": "f807be3a6835562bb01cbbe3e1a08a0ad9830adbddbead54acc13d0ee3ab69c3"
+    }
+  ]
+}
