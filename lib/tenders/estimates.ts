@@ -44,6 +44,9 @@ export interface EstimateRow {
   price_reference?: string | null;
   /** Explain why a source row does not belong in the reconciled scope, including a replacement when appropriate. */
   full_scope_note?: string | null;
+  /** Explicit shared direct-cost basis for an added source row carried in
+   * comparison baselines as well as a matching full-scope row. */
+  shared_cost_basis?: string | null;
 }
 export interface EstimateInput {
   rows: EstimateRow[];
@@ -128,6 +131,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
   const pending: EstimateRow[] = [];
   const ids = new Map<string, EstimateVariant[]>();
   const similarity = new Map<string, string>();
+  const fullReferenceSet=new Set((Array.isArray(cfg.rows)?cfg.rows:[]).filter(r=>record(r)&&Array.isArray(r.applies_to)&&r.applies_to.includes("full")&&text(r.reference)).map(r=>normalize(r.reference as string)));
   (Array.isArray(cfg.rows) ? cfg.rows : []).forEach((value: unknown, i: number) => {
     const path = `rows.${i}`;
     if (!record(value)) { report("invalid_value", path, "Pozycja nie jest obiektem."); return; }
@@ -139,7 +143,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
       for (const variant of targets) report(code, `${path}.${key}`, message, { rowId, variant });
     };
     for (const key of ["id", "label", "unit"] as const) if (!text(value[key])) detail(key, "Wymagany tekst.");
-    for (const key of ["reference", "note", "document_revision", "price_reference", "full_scope_note"] as const) {
+    for (const key of ["reference", "note", "document_revision", "price_reference", "full_scope_note", "shared_cost_basis"] as const) {
       if (value[key] != null && typeof value[key] !== "string") detail(key, "Pole musi być tekstem.");
     }
     if (value.pricing_state !== undefined && value.pricing_state !== "pending" && value.pricing_state !== "confirmed") detail("pricing_state", "Nieznany status ceny.");
@@ -148,7 +152,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
       detail("applies_to", "Wybierz wariant spośród boq, design, full, bez powtórzeń.");
     }
     if (value.source === "added" && memberships.some((v) => v !== "full")) {
-      detail("applies_to", "Uzupełnienia należą wyłącznie do wariantu pełnego.");
+      if(!text(value.shared_cost_basis)||value.shared_cost_basis.length>1000||!text(value.reference))detail("applies_to", "Uzupełnienie w wariancie porównawczym wymaga jawnego uzasadnienia wspólnego kosztu i odwołania do źródła.");
     }
     for (const key of ["quantity", ...components] as const) {
       if (!amount(value[key])) detail(key, "Podaj nieujemną liczbę. Brak wartości nie oznacza zera.",
@@ -172,6 +176,7 @@ export function calculateEstimates(input: unknown): EstimateResult {
     // Legacy, entirely zero-cost rows also require explicit review. Existing priced
     // rows with non-zero components remain valid; no historical snapshot is rewritten.
     const needsPricing = row.pricing_state === "pending" || (row.pricing_state !== "confirmed" && components.every(key => row[key] === 0));
+    if(row.source==="added"&&memberships.some(v=>v!=="full")&&text(row.reference)&&!fullReferenceSet.has(normalize(row.reference)))report("unreconciled_scope",`${path}.full_scope_note`,"Wspólny koszt wariantu porównawczego wymaga wskazania odpowiadającej pozycji FULL: "+row.label,{variant:"full",rowId});
     if (!memberships.includes("full") && !text(row.full_scope_note)) {
       report("unreconciled_scope", `${path}.full_scope_note`, "Rozstrzygnij pozycję w pełnym zakresie: " + row.label + ". Dodaj ją do wariantu pełnego lub podaj powód pominięcia / zastąpienia.", {variant:"full",rowId});
     }
