@@ -1,0 +1,22 @@
+.panel{display:grid;gap:12px;min-width:0}
+.summary,.heading{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.summary:empty{display:none}
+.summary span,.badge{display:inline-flex;align-items:center;min-height:25px;border-radius:20px;padding:3px 9px;font-weight:650;font-size:.81rem}
+.summary [data-state=changed],.row[data-state=changed] .badge{background:#ffead8;color:#8a3815}
+.summary [data-state=unknown],.row[data-state=unknown] .badge,.pending{background:#fff3d4!important;color:#684600!important;border-color:#e4c675!important}
+.row[data-state=same] .badge{background:#edf1f7;color:#364d64}
+.pending{min-height:44px;text-align:left;white-space:normal}
+.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.row{display:grid;gap:6px;border:1px solid #e5dfea;border-inline-start:4px solid #b1bdcb;border-radius:9px;padding:10px;overflow-wrap:anywhere;min-width:0}
+.row[data-state=changed]{border-inline-start-color:#ce6b2d}
+.row[data-state=unknown]{border-inline-start-color:#c49b37}
+.row[data-latest=true]{background:#faf8fc}
+.dates{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;font-size:.9rem}
+.dates div{display:grid;gap:3px;min-width:0}
+.dates div:last-child span{font-weight:700;color:#713d1e}
+.review{color:#8a3815;font-weight:650}
+.panel summary{cursor:pointer;min-height:44px;padding:10px 0}
+.docBadge{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;color:#684600;font-weight:600}
+.docBadge[data-state=same]{color:#36506b}
+.docBadge button{min-height:44px}
+@media(max-width:720px){.row{padding:9px;gap:5px}.dates{gap:5px}.heading{gap:5px}}
