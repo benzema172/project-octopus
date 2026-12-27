@@ -253,3 +253,8 @@
 @media(max-width:720px){.centralSearch{gap:4px;margin-bottom:5px}.centralSearchField{padding:0 6px}.shell .centralSearchField input[type=search]{font-size:16px;min-height:44px}.centralSearchField button,.centralSearch>button{min-height:44px;min-width:44px}.centralSearch>button{padding-inline:7px}.centralSearchField>svg{flex:none}.centralSearch>small{font-size:.7rem}}
 
 @media(max-width:480px){.centralSearchField{grid-column:1/-1}.centralSearch>button{grid-row:2;grid-column:2}.centralSearch>small{grid-row:2;grid-column:1;align-self:center}}
+
+.centralSearchHeader{position:relative}.shell .centralSearchToggle{display:none}
+@media(max-width:720px){.centralSearch[data-detail=true][data-mobile-open=false]{display:none}.shell .centralSearchToggle{position:absolute;display:inline-flex;align-items:center;gap:4px;right:0;top:0;min-height:44px;padding-inline:8px}.centralSearchHeader:has(.centralSearchToggle)>div>h1{padding-right:86px}}
+
+@media(max-width:720px){.shell[data-detail=true]{gap:10px}}
