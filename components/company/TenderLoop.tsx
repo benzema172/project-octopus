@@ -69,6 +69,8 @@ import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderDocumentPreview from "./TenderDocumentPreview";
 import TenderImportantChanges from "./TenderImportantChanges";
+import TenderContextFeedback,{tenderFeedbackAnchor,type FeedbackMeta} from "./TenderContextFeedback";
+import {tenderFeedbackContext} from "../../lib/tenders/context-feedback";
 import changeStyles from "./TenderImportantChanges.module.css";
 import {documentChangeSignals} from "../../lib/tenders/important-changes";
 import TenderPdfCompare from "./TenderPdfCompare";
@@ -596,7 +598,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
     </form>
   </details>;
 }
-function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, profile, canWrite, canApprove, canSettings, busy, mutate, onEstimateSaved, now,onDraftChange,onPdfDraftChange,confirmExit,onSelect,onOrganizationSaved }: { detectedFacts?:CaseFacts;onOrganizationSaved:()=>void;initialView?:TenderDetailView;onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;onPdfDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; canSettings:boolean; busy: boolean; mutate: Mutate }) {
+function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, profile, canWrite, canApprove, canSettings, busy, mutate, onEstimateSaved, now,onDraftChange,onPdfDraftChange,confirmExit,onFeedbackClear,onSelect,onOrganizationSaved }: { detectedFacts?:CaseFacts;onOrganizationSaved:()=>void;initialView?:TenderDetailView;onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;onPdfDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean;onFeedbackClear:()=>void; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; canSettings:boolean; busy: boolean; mutate: Mutate }) {
   const clearDraft=useContext(DraftFormContext);
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>(initialView??"decision");
@@ -607,19 +609,19 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
   const projectMap=useReviewedProjectLinks(workspaceId,tender.id,documentKey,detail.estimates?.revision??0,view==="documents"||view==="estimate",canWrite&&["detailed","priced"].includes(tender.status));
   const onDrawingEvidence=useCallback((page:DrawingPageEvidence)=>setDrawingPages(old=>upsertDrawingEvidence(old,page)),[]);
   const documentTarget=useRef<string|null>(null);
-  const openDrawing=(source:DrawingLinkSource,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!confirmExit())return;setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(source);setDrawingTargetSequence(n=>n+1);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
+  const openDrawing=(source:DrawingLinkSource,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(source);setDrawingTargetSequence(n=>n+1);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
   useEffect(()=>{if(view==="documents"&&drawingTarget)document.getElementById("tender-pdf-takeoff")?.scrollIntoView({block:"start"});},[view,drawingTarget]);
-  const openRow=(id:string,variants:string[])=>{if(!confirmExit())return;setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id,variants});setView("estimate");};
-  const openCrossRow=(nav:CrossRowNavigation)=>{if(!navAtRevision(nav,detail.estimates?.revision??0,documentKey)||!canEstimate(tender.status)){setNavigationIssue("Odniesienie nie dotyczy bieżącej rewizji kosztorysu. Odśwież kartę.");return;}if(!confirmExit())return;setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id:nav.id,variants:nav.variants,cross:nav});setView("estimate");};
-  const openDocument=(id:string,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!detail.documents.some(d=>d.id===id)){setNavigationIssue("Nie ma tej wersji dokumentu w aktualnym odczycie.");return;}if((view!=="documents"||drawingTarget)&&!confirmExit())return;setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(null);if(view==="documents"){revealDocument(id);return;}documentTarget.current=id;setView("documents");};
+  const openRow=(id:string,variants:string[])=>{if(!confirmExit())return;if(view!=="estimate")onFeedbackClear();setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id,variants});setView("estimate");};
+  const openCrossRow=(nav:CrossRowNavigation)=>{if(!navAtRevision(nav,detail.estimates?.revision??0,documentKey)||!canEstimate(tender.status)){setNavigationIssue("Odniesienie nie dotyczy bieżącej rewizji kosztorysu. Odśwież kartę.");return;}if(!confirmExit())return;if(view!=="estimate")onFeedbackClear();setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id:nav.id,variants:nav.variants,cross:nav});setView("estimate");};
+  const openDocument=(id:string,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!detail.documents.some(d=>d.id===id)){setNavigationIssue("Nie ma tej wersji dokumentu w aktualnym odczycie.");return;}if((view!=="documents"||drawingTarget)&&!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(null);if(view==="documents"){revealDocument(id);return;}documentTarget.current=id;setView("documents");};
   const openCrossSource=(nav:CrossRowNavigation)=>{if(!nav.source)return;if(nav.source.kind==="stored_excerpt"){const source=nav.source;if(!collectLocalDocumentPassages(detail.documents).passages.some(p=>JSON.stringify(excerptLinkSource(p))===JSON.stringify(source))){setNavigationIssue("Cytat zmienił się lub nie jest dostępny w aktualnej wersji dokumentu.");return;}openDocument(source.documentId,nav);}else openDrawing(nav.source,nav);};
   useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;revealDocument(id);},[view]);
   const annotationQuestionTarget=useRef<string|null>(null);
-  const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
+  const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;if(view!=="questions")onFeedbackClear();annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
   useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist).filter(([to])=>!["detailed","submitted"].includes(to)||canApprove);
-  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setCrossReturn(null);setNavigationIssue("");setView(next);};
+  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;onFeedbackClear();if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setCrossReturn(null);setNavigationIssue("");setView(next);};
   const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
   const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
   return <div className={styles.stack}>
@@ -857,8 +859,14 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const quickLock=useRef(false),bulkLock=useRef(false);
   const [bulkResult,setBulkResult]=useState<{scope:string;target:BulkTarget;rows:BulkOutcome[]}|null>(null);
   const [localScan,setLocalScan]=useState<string|null>(null);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [error,setErrorText]=useState(""),[errorMeta,setErrorMeta]=useState<FeedbackMeta|null>(null);
+  const [notice,setNoticeText]=useState(""),[noticeMeta,setNoticeMeta]=useState<FeedbackMeta|null>(null);
+  const setError=useCallback((message:string,meta?:FeedbackMeta)=>{setErrorText(message);setErrorMeta(meta??null);},[]);
+  const setNotice=useCallback((message:string,meta?:FeedbackMeta)=>{setNoticeText(message);setNoticeMeta(meta??null);},[]);
+  const lastFeedbackAnchor=useRef<{anchor:HTMLElement|null}|null>(null);
+  const captureFeedback=(target:EventTarget|null)=>{const entry={anchor:tenderFeedbackAnchor(target,styles.actions)};lastFeedbackAnchor.current=entry;queueMicrotask(()=>{if(lastFeedbackAnchor.current===entry)lastFeedbackAnchor.current=null;});};
+  const consumeFeedbackAnchor=()=>{const last=lastFeedbackAnchor.current;lastFeedbackAnchor.current=null;return last?last.anchor:tenderFeedbackAnchor(document.activeElement,styles.actions);};
+
   const [reload, setReload] = useState(0);
   const [factProjection,setFactProjection]=useState<FactProjection|null>(null);
   const onFactRead=useCallback((generation:number,page:number,rows:CaseFacts[])=>setFactProjection(previous=>updateFactProjection(previous,`${workspaceId}:${generation}`,page,rows)),[workspaceId]);
@@ -972,16 +980,16 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     if (!selected||view!=="detail") return;
     const controller = new AbortController();
     api<Detail>(`${base}&tenderId=${encodeURIComponent(selected)}`, { signal: controller.signal }).then(data=>{if(!controller.signal.aborted)setDetail(data);}).catch((err) => {
-      if (!controller.signal.aborted) setError(err.message);
+      if (!controller.signal.aborted) setError(err.message,{context:"Odczyt karty postępowania"});
     });
     return () => controller.abort();
-  }, [api, base, selected, reload, view]);
+  }, [api, base, selected, reload, view,setError]);
   const selectTender=(id:string)=>{
     if(view==="detail"&&id!==selected&&!confirmExit())return;
-    setError("");if(view!=="detail")setReturnView(view);
+    setError("");if(view!=="detail"||id!==selected)setNotice("");if(view!=="detail")setReturnView(view);
     setMobileSearchOpen(false);setSelected(id);setView("detail");
   };
-  const navigate=(next:WorkspaceView)=>{if(next!==view&&view==="detail"&&!confirmExit())return false;setError("");setMobileSearchOpen(false);setView(next);return true;};
+  const navigate=(next:WorkspaceView)=>{if(next!==view&&view==="detail"&&!confirmExit())return false;setError("");if(next!==view)setNotice("");setMobileSearchOpen(false);setView(next);return true;};
   const handleTenderKeys=(event:ReactKeyboardEvent<HTMLElement>)=>{
     const target=event.target;
     const blockedTarget=!(target instanceof Element)||!!target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="listbox"],[role="spinbutton"],[role="slider"],[role="dialog"],dialog,[aria-modal="true"]');
@@ -994,21 +1002,26 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   };
   const mutate: Mutate = async (action, extra = {}, message = "") => {
     if (busy || bulkLock.current || (!canWrite && !canApprove && !canSettings)) return false;
+    const caseId=typeof extra.tenderId==="string"?extra.tenderId:null;
+    const caseTitle=caseId?(detail?.tender.id===caseId?detail.tender.title:index?.tenders.find(t=>t.id===caseId)?.title):null;
+    const feedback:FeedbackMeta={context:tenderFeedbackContext(action,caseTitle),anchor:consumeFeedbackAnchor()};
     const scanAction=action==="scan"||action==="regionalScan";
     if(scanAction)setLocalScan(workspaceId);
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await api<{ tender?: Tender; settings?: Partial<Settings>; scan?: { message?: string }; message?: string }>("/api/company/tenders", {
+      const result = await api<{ ok?:boolean; tender?: Tender; settings?: Partial<Settings>; scan?: { message?: string;status?:string }; message?: string }>("/api/company/tenders", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspaceId, action, ...extra }),
       });
       if (action === "create" && result.tender?.id) selectTender(result.tender.id);
       if(action==="settings"&&result.settings){const nextSettings=result.settings;setMetadata(current=>current?.workspaceId===workspaceId?{...current,settings:{...current.settings,...nextSettings}}:current);setPreviewRadius(null);}
       setPaging(null);setAgendaPaging(null);
       setReload((count) => count + 1);
-      setNotice(result.scan?.message ?? result.message ?? message);
+      if(result.ok===false||result.scan?.status==="error"){setError(result.scan?.message??result.message??"Operacja nie została potwierdzona.",feedback);return false;}
+      const outcome:FeedbackMeta=action==="create"&&result.tender?{context:tenderFeedbackContext(action,result.tender.title),anchor:feedback.anchor}:result.scan?.status==="partial"?{...feedback,tone:"review"}:feedback;
+      setNotice(result.scan?.message ?? result.message ?? message,outcome);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Operacja nie powiodła się.");
+      setError(err instanceof Error ? err.message : "Operacja nie powiodła się.",feedback);
       return false;
     } finally { if(scanAction)setLocalScan(current=>current===workspaceId?null:current);setBusy(false); }
   };
@@ -1087,7 +1100,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const bulkChange=(choices:BulkSelection[],target:BulkTarget)=>{
     if(busy||quickLock.current||!indexReady||view!=="cases")return;
     const plan=makeBulkPlan(visible,choices,target,canWrite);
-    if(!plan){setError("Lista zmieniła się. Wybierz aktualne postępowania ponownie.");return;}
+    if(!plan){setError("Lista zmieniła się. Wybierz aktualne postępowania ponownie.",{context:"Decyzje zbiorcze",anchor:consumeFeedbackAnchor()});return;}
+    const feedback:FeedbackMeta={context:"Decyzje zbiorcze",anchor:consumeFeedbackAnchor()};
     quickLock.current=true;bulkLock.current=true;setBusy(true);setError("");setNotice("");setBulkResult(null);
     const scope=workspaceId+":"+userId;
     void executeBulkPlan(plan,target,async(row,next)=>{
@@ -1095,17 +1109,17 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       const data=await response.json().catch(()=>null);
       if(!response.ok)throw new BulkRequestError(typeof data?.error==="string"?data.error:"Nie potwierdzono operacji.",response.status!==409&&response.status!==400);
       return data;
-    }).then(rows=>{setBulkResult({scope,target,rows});const done=rows.filter(r=>r.state==="confirmed").length;setNotice(`Potwierdzono ${done}/${rows.length} zmian etapu. ${done<rows.length?"Sprawdź szczegóły i odśwież przed kolejną decyzją.":""}`);setPaging(null);setAgendaPaging(null);setReload(n=>n+1);}).finally(()=>{quickLock.current=false;bulkLock.current=false;setBusy(false);});
+    }).then(rows=>{setBulkResult({scope,target,rows});const done=rows.filter(r=>r.state==="confirmed").length;setNotice(`Potwierdzono ${done}/${rows.length} zmian etapu. ${done<rows.length?"Sprawdź szczegóły i odśwież przed kolejną decyzją.":""}`,done<rows.length?{...feedback,tone:"review"}:feedback);setPaging(null);setAgendaPaging(null);setReload(n=>n+1);}).finally(()=>{quickLock.current=false;bulkLock.current=false;setBusy(false);});
   };
   const refreshQuickDecision=()=>{setQuickDecision(null);setError("");setReload(n=>n+1);};
   const cardProps={factsById,profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,quickDecision,onQuickRefresh:refreshQuickDecision,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
   const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
   const lastDaily=latestDailyRun(activeMetadata?.runs??[]);
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
-  return <DraftExitContext.Provider value={confirmExit}><DraftFormContext.Provider value={clearFormDraft}><main data-detail={view==="detail"} className={`co-page ${styles.shell}`} onKeyDown={handleTenderKeys} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
+  return <DraftExitContext.Provider value={confirmExit}><DraftFormContext.Provider value={clearFormDraft}><main data-detail={view==="detail"} className={`co-page ${styles.shell}`} onKeyDown={handleTenderKeys} onClickCapture={e=>captureFeedback(e.target)} onSubmitCapture={e=>captureFeedback(e.target)} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
     <header className={`co-page-heading ${styles.centralSearchHeader}`}><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div>{view==="detail"&&<button type="button" className={`${styles.button} ${styles.centralSearchToggle}`} aria-expanded={mobileSearchOpen} aria-controls="tender-central-search" onClick={()=>setMobileSearchOpen(open=>!open)}><Search size={16} aria-hidden="true"/> Szukaj</button>}</header>
-    {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setQuickDecision(null); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
-    {notice && <p className={styles.notice} role="status">{notice}</p>}
+    {error&&<TenderContextFeedback message={error} tone="error" meta={errorMeta??{context:"Dane TenderLoop"}} onDismiss={()=>setError("")} onRefresh={()=>{setError("");setQuickDecision(null);setReload(count=>count+1);}}/>}
+    {notice&&<TenderContextFeedback message={notice} tone={noticeMeta?.tone??"success"} meta={noticeMeta??{context:"TenderLoop"}} onDismiss={()=>setNotice("")}/>}
     {!activeMetadata&&!index&&<>{pageStatus??<p role="status" className={styles.panel}>Wczytuję postępowania…</p>}</>}
     {(activeMetadata||index) && <>
       {!canWrite && !canApprove && !canSettings && <p className={styles.notice}>Masz dostęp tylko do odczytu. Zmiany i zatwierdzenia wykonuje uprawniona osoba.</p>}
@@ -1244,7 +1258,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           </div></details>}
           {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail detectedFacts={factsById.get(selected)} onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} onPdfDraftChange={onPdfDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły… <TenderActivityMark label="Odczyt szczegółów postępowania"/></p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail detectedFacts={factsById.get(selected)} onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} onPdfDraftChange={onPdfDraftChange} confirmExit={confirmExit} onFeedbackClear={()=>{setNotice("");setError("");}} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły… <TenderActivityMark label="Odczyt szczegółów postępowania"/></p>}</section>}
       </div>
     </>}
   </main></DraftFormContext.Provider></DraftExitContext.Provider>;
