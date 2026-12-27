@@ -52,3 +52,6 @@
 .currentVariant{display:inline-flex;align-items:center;background:#e8e1f3;color:#4d376c;border-radius:8px;padding:5px 8px;font-size:.73rem;font-weight:650}
 .variantStatus{margin:0;color:#59456e;font-size:.85rem;overflow-wrap:anywhere;line-height:1.4}
 @media(max-width:720px){.table .variantLinks>button{min-height:44px!important}.variantLinks{gap:4px}.currentVariant{min-height:28px}}
+.historyActions{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0}
+.historyActions>button{min-height:36px;font-size:.81rem}
+@media(max-width:720px){.compactHeader .historyActions>button{min-height:44px!important}}
