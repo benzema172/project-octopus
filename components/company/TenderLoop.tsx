@@ -29,7 +29,7 @@ import TenderNoticeFormalEvidence,{TenderNoticePlanEvidence} from "./TenderNotic
 import TenderWadiumFilter,{TenderWadiumProof,type NoWadiumEvidence} from "./TenderWadiumFilter";
 import {industryHints,latestDailyRun} from "@/lib/tenders/daily-brief";
 import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
-import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
+import {positivePln,VALUE_KIND_LABELS,valueBasisLabel,valueThresholds} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
 import TenderLocalAi from "./TenderLocalAi";
 import TenderAiQuality from "./TenderAiQuality";
@@ -980,6 +980,10 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   // Only display points for the current confirmed query. A failed or pending
   // request must never leave clickable pins from an older scope under new filters.
   const mapTenders=currentQueryData(mapResult,workspaceId,mapKey,rawPending)?.tenders;
+  const sizeThresholds=valueThresholds(effectiveProfile);
+  // Pure display projection: tentative plan values carry ~ and never
+  // change server-side filters, sorting, saved amounts, or case identity.
+  const mapFactDisplay=mapTenders?.map(t=>{const f=factsById.get(t.id)?.amount,val=positivePln(f?.amount);return f?.kind==="plan"&&val!==null&&t.value_pln==null&&t.planned_value_pln==null?{...t,candidate_plan_pln:val,candidate_plan_tier:val<=sizeThresholds.value_low_max_pln?"$" as const:val<=sizeThresholds.value_mid_max_pln?"$$" as const:"$$$" as const}:t;});
   const partialCount=countsData?.worksiteSubsetCounts?.partial,multiCount=countsData?.worksiteSubsetCounts?.multi;
   const unknownBreakdown=geoReviewCounts(mapReady?(mapTenders??[]).filter(tender=>tenderMapSites(tender).length===0):[]);
   const currentIndexError=!rawPending&&indexError?.key===indexKey?indexError.message:null;
@@ -1058,7 +1062,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap key={workspaceId} session={mapSession?.workspaceId===workspaceId?mapSession.session:undefined} onSessionChange={rememberMap} lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap key={workspaceId} session={mapSession?.workspaceId===workspaceId?mapSession.session:undefined} onSessionChange={rememberMap} lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapFactDisplay} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>

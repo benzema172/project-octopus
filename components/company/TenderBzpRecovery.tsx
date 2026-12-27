@@ -2,7 +2,7 @@
 import {useEffect,useState} from "react";
 import styles from "./TenderLoop.module.css";
 type Selected={number:string;day:string};
-type Preview={original:{id:string;title:string;buyer:string;sourceUrl:string;historicalDeadline:string};revisions:{id:string;sourceUrl:string;before:string|null;after:string|null}[];effectiveDeadline:string;worksite:string;distanceKm:number;accuracyKm:number;parcel:{id:string}|null;digest:string;status:"ready"|"existing"|"deferred";existing:{id:string;status:string}[]};
+type Preview={facts?:{officialValue:number|null;plan:{ref:string;positions:string[];positionTitle?:string;positionsIncomplete:boolean}|null};original:{id:string;title:string;buyer:string;sourceUrl:string;historicalDeadline:string};revisions:{id:string;sourceUrl:string;before:string|null;after:string|null}[];effectiveDeadline:string;worksite:string;distanceKm:number;accuracyKm:number;parcel:{id:string}|null;digest:string;status:"ready"|"existing"|"deferred";existing:{id:string;status:string}[]};
 const empty=():Selected=>({number:"",day:""});
 const format=(value:string)=>new Date(value).toLocaleString("pl-PL",{timeZone:"Europe/Warsaw"});
 export default function TenderBzpRecovery({workspaceId,onSelect,onSaved}:{workspaceId:string;onSelect:(id:string)=>void;onSaved:()=>void}){
@@ -21,7 +21,7 @@ export default function TenderBzpRecovery({workspaceId,onSelect,onSaved}:{worksp
    if(response.status===429)setWait(Math.max(1,Number(response.headers.get("Retry-After"))||60));
    else setWait(Math.max(0,60-Math.floor((Date.now()-started)/1000)));
    if(!response.ok)throw Error(result.error||"Nie udało się odzyskać ogłoszenia.");
-   if(action==="preview")setPreview(result);else{changed();setMessage("Zapisano oryginał BZP oraz potwierdzoną historię. Odświeżono rejestr.");onSaved();onSelect(result.id);}
+   if(action==="preview")setPreview(result);else{changed();setMessage(result.factEvidenceStatus==="partial"?"Zapisano sprawę i historię, ale nie wszystkie dowody kwoty/planu. Otwórz sprawę w rejestrze, aby je zweryfikować.":"Zapisano oryginał BZP oraz potwierdzoną historię. Odświeżono rejestr.");onSaved();if(result.factEvidenceStatus!=="partial")onSelect(result.id);}
   }catch(e){setMessage(e instanceof Error?e.message:"Błąd odczytu.");}finally{setBusy(false);}
  }
  function fields(row:Selected,label:string,update:(value:Selected)=>void){
@@ -42,6 +42,7 @@ export default function TenderBzpRecovery({workspaceId,onSelect,onSaved}:{worksp
   {preview&&<div className={styles.stack}><h3>{preview.original.title}</h3>
    <p>{preview.original.buyer} · {preview.worksite} · {preview.distanceKm.toLocaleString("pl-PL")} km (bufor ±{preview.accuracyKm} km)</p>
    <p>Termin pierwotny: {format(preview.original.historicalDeadline)} · aktualny: <strong>{format(preview.effectiveDeadline)}</strong></p>
+   {preview.facts&&<p><b>Kwota:</b> {preview.facts.officialValue!==null?preview.facts.officialValue.toLocaleString("pl-PL",{style:"currency",currency:"PLN"})+" netto · 4.1.5 BZP":"nie ustalono jednoznacznej wartości w oryginale"}{preview.facts.plan&&<> · Plan {preview.facts.plan.ref} {preview.facts.plan.positions.join(", ")}{preview.facts.plan.positionTitle&&" – "+preview.facts.plan.positionTitle}. Kwota planu wymaga odczytu.</>}</p>}
    <p><a href={preview.original.sourceUrl} target="_blank" rel="noreferrer">Oryginał {preview.original.id}</a></p>
    {preview.revisions.map(r=><p key={r.id}><a href={r.sourceUrl} target="_blank" rel="noreferrer">{r.id}</a> · {r.before&&r.after?`${format(r.before)} → ${format(r.after)}`:"Zmiana bez odczytanej zmiany terminu"}</p>)}
    {preview.parcel&&<p>Potwierdzona działka: {preview.parcel.id} (GUGiK ULDK)</p>}

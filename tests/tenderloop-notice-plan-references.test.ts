@@ -4,7 +4,7 @@ const sample="SEKCJA II – INFORMACJE PODSTAWOWE 2.8.) Zamówienie albo umowa r
 const hint={ref:"2026/BZP 00021261/12/P",positions:["1.1.7"],positionsIncomplete:false,noticeNumber:"2026/BZP 00513803/01",noticeUrl:"https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/08df3684-2e17-fc04-e2d6-6b000120b825",publisher:"Gmina Miejska Wągrowiec",title:"Budowa ulicy Wegnera w Wągrowcu",location:"inside",workLocation:"Wągrowiec",publishedAt:"2026-10-30T10:00:00Z"};
 describe("original BZP plan links",()=>{
  it("takes exact reference and leading plan position from official numbered fields",()=>{
-   expect(extractNoticePlanReference(sample)).toEqual({ref:"2026/BZP 00021261/12/P",positions:["1.1.7"],positionsIncomplete:false});
+   expect(extractNoticePlanReference(sample)).toEqual({ref:"2026/BZP 00021261/12/P",positions:["1.1.7"],positionsIncomplete:false,positionTitle:"Budowa ulicy Wegnera"});
  });
  it("does not infer from unlabelled text, no inclusion, duplicate refs or two ambiguous position codes",()=>{
    expect(extractNoticePlanReference("2026/BZP 00021261/12/P")).toBeNull();

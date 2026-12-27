@@ -1,7 +1,7 @@
 /** Exact links between original published BZP notices and their explicitly
  * cited procurement plan versions. Never a claim about latest publication,
  * scope, budget, or location of the other plan positions. */
-export type NoticePlanReference={ref:string;positions:string[];positionsIncomplete:boolean};
+export type NoticePlanReference={ref:string;positions:string[];positionsIncomplete:boolean;positionTitle?:string};
 export type NoticePlanHint=NoticePlanReference&{
  noticeNumber:string;noticeUrl:string;title:string;publisher:string;location:"inside"|"borderline"|"mixed";
  publishedAt:string|null;workLocation:string|null;
@@ -22,7 +22,9 @@ export const officialNoticePlanUrl=(ref:string)=>exactRef.test(ref)?"https://eza
 export function readNoticePlanReference(value:unknown):NoticePlanReference|null{
  const o=obj(value);
  if(typeof o.ref!=="string"||!exactRef.test(o.ref)||!Array.isArray(o.positions)||o.positions.length>12||!o.positions.every(x=>typeof x==="string"&&position.test(x))||new Set(o.positions).size!==o.positions.length||typeof o.positionsIncomplete!=="boolean")return null;
- return {ref:o.ref,positions:o.positions as string[],positionsIncomplete:o.positionsIncomplete||!o.positions.length};
+ const positionTitle=o.positionTitle===undefined?undefined:s(o.positionTitle,350);
+ if(o.positionTitle!==undefined&&(!positionTitle||o.positions.length!==1||o.positionsIncomplete))return null;
+ return {ref:o.ref,positions:o.positions as string[],positionsIncomplete:o.positionsIncomplete||!o.positions.length,...(positionTitle&&{positionTitle})};
 }
 export function extractNoticePlanReference(text:string):NoticePlanReference|null{
  if(!text||text.length>512*1024)return null;
@@ -45,7 +47,8 @@ export function extractNoticePlanReference(text:string):NoticePlanReference|null
  // title. One exact leading identifier is safe; don't invent a full list.
  const all=raw?.match(/\b[12]\.[123]\.[1-9]\d{0,3}(?=\s|$)/gu)??[];
  const positions=leading&&all.length===1?[leading]:[];
- return {ref,positions,positionsIncomplete:!positions.length};
+ const positionTitle=positions.length===1&&raw?s(raw.slice(positions[0].length).trim(),350):null;
+ return {ref,positions,positionsIncomplete:!positions.length,...(positionTitle&&{positionTitle})};
 }
 export function readNoticePlanHint(value:unknown):NoticePlanHint|null{
  const o=obj(value),r=readNoticePlanReference(o),noticeNumber=s(o.noticeNumber,50),noticeUrl=officialNoticeUrl(o.noticeUrl,noticeNumber),title=s(o.title,350),publisher=s(o.publisher,250);
@@ -57,7 +60,7 @@ export function collectNoticePlanHints(hints:readonly NoticePlanHint[],limit=NOT
  const byKey=new Map<string,NoticePlanHint>(),conflicting=new Set<string>();
  for(const h of hints){const v=readNoticePlanHint(h);if(!v)continue;const prior=byKey.get(v.noticeNumber);
   if(prior&&prior.ref!==v.ref){conflicting.add(v.noticeNumber);continue;}
-  if(prior){if(JSON.stringify(prior.positions)!==JSON.stringify(v.positions)||prior.positionsIncomplete!==v.positionsIncomplete)byKey.set(v.noticeNumber,{...prior,positions:[],positionsIncomplete:true});}
+  if(prior){if(JSON.stringify(prior.positions)!==JSON.stringify(v.positions)||prior.positionsIncomplete!==v.positionsIncomplete||prior.positionTitle&&v.positionTitle&&prior.positionTitle!==v.positionTitle){const {positionTitle:ignored,...rest}=prior;void ignored;byKey.set(v.noticeNumber,{...rest,positions:[],positionsIncomplete:true});}else if(!prior.positionTitle&&v.positionTitle)byKey.set(v.noticeNumber,{...prior,positionTitle:v.positionTitle});}
   else byKey.set(v.noticeNumber,v);
  }
  const ordered=[...byKey.values()].filter(v=>!conflicting.has(v.noticeNumber)).sort((a,b)=>a.location===b.location?(Date.parse(b.publishedAt??"")||0)-(Date.parse(a.publishedAt??"")||0)||a.noticeNumber.localeCompare(b.noticeNumber):a.location==="inside"?-1:b.location==="inside"?1:a.location.localeCompare(b.location));

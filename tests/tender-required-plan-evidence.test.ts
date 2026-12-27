@@ -10,3 +10,19 @@ describe('exact required plan evidence',()=>{
  it('selects independently located active exact plan sources, not buyer location or unverified scope',()=>{expect(requiredPlanHint(t,origins)?.position).toBe('1.1.1');expect(prioritizedPlanTargets([{case:t,origins,center:{center_lat:52.808,center_lon:17.199,radius_km:60}}],now)[0].ref).toBe(ref);expect(prioritizedPlanTargets([{case:{...t,latitude:52.2,longitude:21},origins,center:{center_lat:52.808,center_lon:17.199,radius_km:60}}],now)).toEqual([]);expect(requiredPlanHint({...t,source_url:'https://example.test'},origins)).toBeNull();});
  it('matches exact plan title, publisher, ref, position, page, checked SHA and no later edition',()=>{const h=requiredPlanHint(t,origins)!;expect(matchRequiredPlan(h,[snap])).toMatchObject({amount:500000,source});expect(matchRequiredPlan(h,[{...snap,initial:true}])).toBeNull();expect(matchRequiredPlan(h,[{...snap,plans:[{...snap.plans[0],publisher:'Inny zamawiający'}]}])).toBeNull();expect(matchRequiredPlan(h,[{...snap,plans:[{...snap.plans[0],records:[{...row,title:'Inna szkoła'}]}]}])).toBeNull();expect(matchRequiredPlan(h,[{...snap,plans:[{...snap.plans[0],records:[{...row,change:'withdrawn'}]}]}])).toBeNull();expect(matchRequiredPlan(h,[snap,{...snap,plans:[{...snap.plans[0],ref:'2026/BZP 00000001/04/P'}]}])).toBeNull();});
 });
+
+describe('recovered exact original plan anchor',()=>{
+ it('uses a hashed recheck only when the original had no plan, rejects conflicts',()=>{
+  const original={tender_id:'a',kind:'source_added',detail:{source_url:url,notice_external_id:notice}};
+  const rechecked={tender_id:'a',kind:'required_fact_source_checked',detail:{state:'matched',source_sha256:'a'.repeat(64),source_url:url,notice_external_id:notice,notice_title:t.title,notice_buyer_name:t.buyer,notice_published_at:t.published_at,original_plan_reference:{ref,positions:['1.1.1'],positionsIncomplete:false}}};
+  expect(requiredPlanHint(t,[original,rechecked])?.ref).toBe(ref);
+  expect(requiredPlanHint(t,[original,{...rechecked,detail:{...rechecked.detail,source_sha256:'bad'}}])).toBeNull();
+  expect(requiredPlanHint(t,[original,rechecked,rechecked])).toBeNull();
+ });
+});
+
+ it('matches the explicitly cited position title even if the actual procedure title has a clause or subtitle',()=>{
+  const name='Modernizacja szkoły',c={...t,title:name+' – poprawa warunków nauki'};
+  const hint=requiredPlanHint(c,[{tender_id:'a',detail:{source_url:url,notice_external_id:notice,notice_title:c.title,original_plan_reference:{ref,positions:['1.1.1'],positionsIncomplete:false,positionTitle:name}}}]);
+  expect(hint?.title).toBe(name);expect(matchRequiredPlan(hint!,[snap])?.amount).toBe(500000);
+ });

@@ -42,3 +42,10 @@ describe("interactive TenderLoop map",()=>{
    expect(mapDeadline({offer_deadline:null},now).date).toBe("Nieustalony");
  });
 });
+
+ it("shows source-matched plan candidates as provisional only, never overriding a stored amount",()=>{
+  const candidate={candidate_plan_pln:4303103.77,candidate_plan_tier:"$$$" as const};
+  expect(valueInfo(candidate)).toMatchObject({marker:"~$$$",planned:true,label:"~$$$ · plan do sprawdzenia"});
+  expect(valueInfo({...candidate,value_pln:100000,value_basis:"net",value_tier:"$"})).toMatchObject({marker:"$",planned:false});
+  expect(valueInfo({...candidate,planned_value_pln:300000,planned_value_tier:"$"})).toMatchObject({marker:"~$",label:"~$ · plan"});
+ });

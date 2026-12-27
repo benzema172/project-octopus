@@ -44,7 +44,7 @@ async function event(db: Database, workspaceId: string, tenderId: string, kind: 
   const { error } = await db.from("tender_events").insert({ workspace_id: workspaceId, tender_id:tenderId, kind,detail });
   if (error) throw error;
 }
-export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>;localScope?:LocalSourceScope;loadLocalBips?:()=>Promise<LocalBipRun>;loadNexusHistory?:()=>Promise<NexusSnapshot|null>}) {
+export async function runTenderScan(input:{workspaceId:string;settings:ScanSettings; mode:"daily"|"manual"|"repair"|"regional"; regionalProvince?:BzpProvince; regionalWindow?:RegionalWindow; now?:Date; feeds?:Feeds; loadFeeds?:()=>Promise<Feeds>; reprocessExisting?:boolean; recheckRequiredFacts?:(notices:Notice[])=>Promise<{selected:number;checked:number;amountUpdated:number;planReferences:number;unavailable:number;skippedIdentity:number}>; loadPlanDiscovery?:()=>Promise<PlanDiscovery>;loadPlanForecast?:()=>Promise<PlanForecast>;localScope?:LocalSourceScope;loadLocalBips?:()=>Promise<LocalBipRun>;loadNexusHistory?:()=>Promise<NexusSnapshot|null>}) {
   const {workspaceId, mode} = input;
   const settings=capWagrowiecScope(input.settings);
   const localScope=input.localScope??(mode==="daily"||mode==="manual"?wagrowiecSourceScope([settings]):null);
@@ -90,6 +90,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
   let terminalLocationReview:Awaited<ReturnType<typeof reviewTerminalTitleLocations>>|undefined;
+  let originalFactRecheck:Awaited<ReturnType<NonNullable<typeof input.recheckRequiredFacts>>>|undefined;
   const deferredSummary={queued:null as number|null,admitted:0,replayed:0,overflow:0,exhausted:0,notEligible:0,failed:0};
   const deferredEntries:DeferredEntry[]=[];
   const deferredDone:Pick<DeferredEntry,"source"|"external_id">[]=[];
@@ -383,6 +384,9 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     if(mode==="daily"&&input.reprocessExisting!==false){
       try{terminalLocationReview=await reviewTerminalTitleLocations({db,workspaceId,settings,now});geolocationUpdated+=terminalLocationReview.located;failed+=terminalLocationReview.failed;}catch{failed++;}
     }
+    if(mode==="daily"&&input.recheckRequiredFacts&&sourceResults.some(s=>s.source==="bzp"&&s.status==="ok")){
+      try{originalFactRecheck=await input.recheckRequiredFacts(feeds.notices);valueUpdated+=originalFactRecheck.amountUpdated;if(originalFactRecheck.unavailable||originalFactRecheck.skippedIdentity)failed++;}catch{failed++;}
+    }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||revisionConflicts||deferredSummary.failed||deferredSummary.overflow||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
@@ -393,7 +397,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const planForecast=await planForecastPromise;
   const localBipIndexes=await localBipPromise;
   if(status==="ok"&&(input.loadLocalBips&&(!localBipIndexes||localBipIndexes.deferred>0||localBipIndexes.results.some(r=>r.status!=="checked"||r.limited))||input.loadPlanForecast&&(!planForecast||planForecast.deferred>0||planForecast.unavailable.length>0||planForecast.plans.some(p=>p.warnings.length>0))))status="partial";
-  const summary={...(sourceHistoryNexus&&{sourceHistoryNexus}),scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),...(terminalLocationReview&&{terminalLocationReview}),mode,...scope,day:slot.date};
+  const summary={...(sourceHistoryNexus&&{sourceHistoryNexus}),scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),...(terminalLocationReview&&{terminalLocationReview}),...(originalFactRecheck&&{originalFactRecheck}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;
