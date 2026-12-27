@@ -71,7 +71,7 @@ export function buyerEvidence(cases:BuyerCase[],events:BuyerSourceEvent[],partia
  const groups=[...new Map(records.flatMap(r=>r.groups).map(g=>[g.key,g])).values()].sort((a,b)=>a.name.localeCompare(b.name,'pl')||a.key.localeCompare(b.key));
  return {records,groups,unknown,partial:partial||registry.partial};
 }
-function sites(c:BuyerCase,radius:number){
+export function confirmedLocalSites(c:Pick<BuyerCase,"worksite_set"|"location_review_status"|"location_review_source"|"work_location"|"latitude"|"longitude"|"location_accuracy_km">,radius:number){
  const center={center_lat:52.808,center_lon:17.199,radius_km:radius};
  if(c.worksite_set!=null){const set=parseWorksiteSet(c.worksite_set),r=worksiteRanges(c.worksite_set,center);if(!set||r.worksite_range!=='all_inside'||set.points.some((p,i)=>!p.source?.trim()||!p.registry?.trim()||r.worksite_point_ranges[i].distance_km+p.accuracy_km>=radius))return null;return r.worksite_point_ranges.map(p=>({label:p.label,distance:p.distance_km}));}
  if(c.location_review_status!=='located'||!c.location_review_source||!/(GUGiK|ręczna weryfikacja użytkownika)/u.test(c.location_review_source)||!c.work_location?.trim()||typeof c.latitude!=='number'||typeof c.longitude!=='number'||typeof c.location_accuracy_km!=='number'||![c.latitude,c.longitude,c.location_accuracy_km].every(Number.isFinite)||c.latitude<49||c.latitude>55||c.longitude<14||c.longitude>25||c.location_accuracy_km<0||c.location_accuracy_km>50)return null;
@@ -86,7 +86,7 @@ export function buyerAlerts(state:BuyerState,evidence:ReturnType<typeof buyerEvi
   if(!r.strict||time(c.published_at)!>time(at)!||time(r.event.created_at)!>time(at)!||time(c.offer_deadline)===null||time(c.offer_deadline)!<=time(at)!||['archived','rejected','submitted'].includes(c.status)){review++;continue;}
   const codes=verifiedProfileCodes(c.original_cpv_codes,c.source,c.source_revision_published_at);if(!codes?.length){review++;continue;}
   const found=classifyTenderIndustries({title:c.title,cpv:codes});let hit=false;
-  for(const w of watches){const p=sites(c,w.radius),industries=found.filter(i=>w.industries.includes(i)),g=r.groups.find(g=>g.key===w.key)!;if(!p||!industries.length)continue;hit=true;alerts.push({key:w.key,caseId:c.id,eventId:r.event.id,publishedAt:c.published_at!,name:g.name,title:c.title,sourceUrl:c.source_url!,industries,places:p,basis:g.basis});}
+  for(const w of watches){const p=confirmedLocalSites(c,w.radius),industries=found.filter(i=>w.industries.includes(i)),g=r.groups.find(g=>g.key===w.key)!;if(!p||!industries.length)continue;hit=true;alerts.push({key:w.key,caseId:c.id,eventId:r.event.id,publishedAt:c.published_at!,name:g.name,title:c.title,sourceUrl:c.source_url!,industries,places:p,basis:g.basis});}
   if(!hit)review++;
  }
  const sorted=alerts.sort((a,b)=>time(b.publishedAt)!-time(a.publishedAt)!||a.caseId.localeCompare(b.caseId)||a.key.localeCompare(b.key));return {alerts:sorted.slice(0,BUYER_ALERT_LIMIT),checked,review,partial:evidence.partial||sorted.length>BUYER_ALERT_LIMIT,asOf:at};
