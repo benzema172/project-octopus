@@ -8,6 +8,8 @@ import TenderDocumentFacts from "./TenderDocumentFacts";
 import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
 import TenderScanActivity,{useTenderScanActivity} from "./TenderScanActivity";
 import TenderActivityMark from "./TenderActivityMark";
+import TenderQuickDecisions from "./TenderQuickDecisions";
+import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
@@ -744,7 +746,7 @@ function TenderQuickFacts({tender}:{tender:Tender}){
     <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
   </dl>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare,exclusionControls,factsById}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,quickDecision,onQuickRefresh,compareIds,onCompare,exclusionControls,factsById}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:QuickDecisionCase,status:QuickTarget)=>void;quickDecision:QuickDecisionState|null;onQuickRefresh:()=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
@@ -753,16 +755,10 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <TenderRequiredFactSummary tender={tender} detected={factsById?.get(tender.id)}/>
     <TenderWadiumProof evidence={tender.wadium_no_evidence}/>
+    <TenderQuickDecisions row={tender} canWrite={canWrite} canApprove={canApprove} busy={busy} decision={quickDecision} onChange={onQuickChange} onOpen={onSelect} onRefresh={onQuickRefresh}>{onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}</TenderQuickDecisions>
     <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderRequiredFactRow tender={tender} detected={factsById?.get(tender.id)}/><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
     {exclusionControls?.(tender)}
-    <div className={styles.quickActions}>
-      <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
-      {onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}
-      {canWrite&&["new","observed"].includes(tender.status)&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>onQuickChange(tender,"formal")}>Bierz 1</button>}
-      {canWrite&&canApprove&&tender.status==="formal"&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>onSelect(tender.id)}>Sprawdź i Bierz 2</button>}
-      {canWrite&&["new","formal"].includes(tender.status)&&<button type="button" className={styles.button} disabled={busy} onClick={()=>onQuickChange(tender,"observed")}>Obserwuj</button>}
-      {canWrite&&["new","formal","observed"].includes(tender.status)&&<button type="button" className={styles.button} disabled={busy} onClick={()=>onQuickChange(tender,"rejected")}>Odrzuć</button>}
-    </div>
+
   </article>)}</div>;
 }
 function ComparableTenderCards({now,...props}:Parameters<typeof TenderCards>[0]&{now:number}){
@@ -846,6 +842,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const scopedSearch=view==="overview"||view==="cases"||view==="deadlines";
   const centralPhrase=scopedSearch?phrase:searchDraft?.scope===searchScope?searchDraft.value:phrase;
   const [busy, setBusy] = useState(false);
+  const [quickDecision,setQuickDecision]=useState<QuickDecisionState|null>(null);
+  const quickLock=useRef(false);
   const [localScan,setLocalScan]=useState<string|null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1068,16 +1066,19 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     <div className={styles.filterTools}><TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/><small>Wyszukiwanie w ogłoszeniach i do 40 zapisanych wyciągach, nie w całych dokumentach.</small></div>
   </div>;
   const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki… <TenderActivityMark label="Odczyt wyników i liczników" detail="Oczekiwanie na dane serwera."/></p>:null;
-  const quickChange=(tender:Tender,status:Phase)=>{
-    void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano etap: ${PHASES[status].toLowerCase()}.`).then(ok=>{if(ok&&status==="formal")selectTender(tender.id);});
+  const quickChange=(tender:QuickDecisionCase,status:QuickTarget)=>{
+    if(busy||quickLock.current||!hasQuickCaseVersion(tender)||!quickDecisionAllowed(tender,status,canWrite)||quickDecision?.id===tender.id&&quickDecision.version===tender.updated_at&&quickDecision.state!=="working")return;
+    quickLock.current=true;const operation={id:tender.id,version:tender.updated_at,target:status};setQuickDecision({...operation,state:"working"});
+    void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano: ${PHASES[status].toLowerCase()} · ${tender.title}`).then(ok=>{setQuickDecision({...operation,state:ok?"complete":"failed"});}).finally(()=>{quickLock.current=false;});
   };
-  const cardProps={factsById,profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
+  const refreshQuickDecision=()=>{setQuickDecision(null);setError("");setReload(n=>n+1);};
+  const cardProps={factsById,profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,quickDecision,onQuickRefresh:refreshQuickDecision,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
   const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
   const lastDaily=latestDailyRun(activeMetadata?.runs??[]);
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
   return <DraftExitContext.Provider value={confirmExit}><DraftFormContext.Provider value={clearFormDraft}><main data-detail={view==="detail"} className={`co-page ${styles.shell}`} onKeyDown={handleTenderKeys} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
     <header className={`co-page-heading ${styles.centralSearchHeader}`}><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div>{view==="detail"&&<button type="button" className={`${styles.button} ${styles.centralSearchToggle}`} aria-expanded={mobileSearchOpen} aria-controls="tender-central-search" onClick={()=>setMobileSearchOpen(open=>!open)}><Search size={16} aria-hidden="true"/> Szukaj</button>}</header>
-    {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
+    {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setQuickDecision(null); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
     {!activeMetadata&&!index&&<>{pageStatus??<p role="status" className={styles.panel}>Wczytuję postępowania…</p>}</>}
     {(activeMetadata||index) && <>
@@ -1155,7 +1156,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           </div></details>}
         </>}
         {view==="mentions"&&<TenderMentionInbox key={workspaceId+":"+userId} workspaceId={workspaceId} onSelect={selectTender}/>}
-        {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender}/></div>}
+        {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender} canWrite={canWrite} canApprove={canApprove} busy={busy} quickDecision={quickDecision} onQuickChange={quickChange} onQuickRefresh={refreshQuickDecision}/></div>}
         {view==="deadlines"&&<>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
             <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dni, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>

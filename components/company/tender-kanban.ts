@@ -6,7 +6,7 @@ export const KANBAN_PHASES=["new","observed","formal","detailed","priced","submi
 export const KANBAN_LIMIT=100;
 export type KanbanFilters={phase:"all"|Phase;location:LocationFilter;deadline:DeadlineFilter;q:string};
 export const KANBAN_DEFAULTS:KanbanFilters={phase:"all",location:"all",deadline:"all",q:""};
-export type KanbanRow={id:string;title:string;status:Phase;reference?:string|null;buyer?:string|null;work_location?:string|null;location_bucket?:string|null;offer_deadline?:string|null;source?:string|null};
+export type KanbanRow={id:string;title:string;status:Phase;reference?:string|null;buyer?:string|null;work_location?:string|null;location_bucket?:string|null;offer_deadline?:string|null;source?:string|null;updated_at?:string|null};
 export type KanbanPage={tenders:KanbanRow[];counts:IndexCounts;index:IndexPage};
 export function kanbanQuery(filters:KanbanFilters,cursor?:string|null){
  // Portfolio is deliberately separate from personal hidden records and map radius filters.

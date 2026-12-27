@@ -260,3 +260,5 @@
 @media(max-width:720px){.shell[data-detail=true]{gap:10px}}
 
 .shortcutHint{color:#6b6271;white-space:normal}@media(max-width:720px){.shortcutHint{display:none}}
+
+.quickFeedback{flex-basis:100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.74rem;color:var(--tender-muted,#6b6576)}@media(max-width:720px){.shell .quickActions .button,.shell .quickActions .primary{min-height:44px}}
