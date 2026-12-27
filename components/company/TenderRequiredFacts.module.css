@@ -2,7 +2,6 @@
 
 .summary{display:grid;gap:3px;font-size:.81rem;min-width:0;overflow-wrap:anywhere}.summary small{font-size:.73rem;color:#77471c}.summary small[data-state=known]{color:#215b38}
 
-.mobileCounts{display:none}
-@media(max-width:600px){.panel[data-expanded=false] .metrics{display:none}.panel[data-expanded=true] .metrics{display:grid}.panel[data-expanded=false] .mobileCounts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;line-height:1.2;color:#625b73;font-size:.68rem}.mobileCounts span{min-width:0;background:#f5f3fa;padding:5px 3px;border-radius:6px;display:grid;gap:3px;text-align:center}.mobileCounts b{font-size:.88rem;color:#362a61}.mobileCounts small{grid-column:1/-1;color:#696476}.panel[data-expanded=false] .head p{font-size:.71rem}.panel[data-expanded=false] .head>div{flex-basis:130px}}
-
-@media(max-width:600px){.panel[data-expanded=false] .head p{display:none}.panel[data-expanded=false] .head h2{font-size:.86rem}.panel[data-expanded=false] .head .button{min-height:36px;font-size:.75rem}.panel[data-expanded=false]{gap:5px;padding:8px}.panel[data-expanded=false] .mobileCounts small{font-size:.66rem}.panel[data-expanded=false]>small{font-size:.67rem}}
+.metric[aria-pressed=true]{outline:2px solid currentColor;outline-offset:1px}
+.breakdown{font-weight:500;line-height:1.3}
+@media(max-width:600px){.panel{gap:6px;padding:8px}.head p{font-size:.71rem}.head h2{font-size:.94rem}.head{flex-wrap:nowrap;align-items:center}.head>div{flex:1 1 0}.head button{flex-shrink:0;min-height:44px;padding:7px;font-size:.73rem}.metric{padding:7px;min-height:44px}.metric small{font-size:.68rem}.metric strong{font-size:1rem}.panel>small{font-size:.71rem}.panel[data-expanded=false] .head p{display:none}}

@@ -19,12 +19,18 @@ export async function configuredInference<T>({task,model,key,sourceTexts,fragmen
   receipt.usage=providerUsage(data.usageMetadata,"gemini");
   const candidate=data.candidates?.[0],finish=candidate?.finishReason;
   if(finish&&finish!=="STOP"&&finish!=="MAX_TOKENS")return null;
-  if(finish==="MAX_TOKENS")receipt.reason="truncated";
+  const truncated=finish!=="STOP"||(receipt.usage.output??0)>limits.tokens;
+  // Partial structured selections may silently omit relevant evidence. Use
+  // the existing deterministic fallback for these tasks; only OCR has an
+  // explicitly incomplete preview, never a complete result.
+  if(truncated){
+   receipt={...receipt,status:"partial",reason:"truncated"};
+   if(task!=="ocr")return null;
+  }
   const raw=candidate?.content?.parts?.filter(p=>p.thought!==true).map(p=>p.text??"").join("")??"";
   const value=parse(raw);
   if(value===null)return null;
   guard.check();
-  const truncated=finish!=="STOP"||(receipt.usage.output??0)>limits.tokens;
   receipt={...receipt,status:truncated?"partial":"complete",reason:truncated?"truncated":"completed"};
   return value;
  }catch(e){receipt.reason=e instanceof InferenceBudgetError?e.reason:e instanceof FreeAiError&&e.status===429?"quota":e instanceof Error&&["AbortError","TimeoutError"].includes(e.name)?"timeout":"unverified";return null;}

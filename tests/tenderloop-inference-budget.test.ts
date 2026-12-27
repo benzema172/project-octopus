@@ -37,3 +37,11 @@ it("time limit aborts an in-flight verification even if transport ignores the si
  const mock=vi.fn().mockImplementation(()=>new Promise(()=>{}));const g=inferenceGuard(20,3,undefined,Date.now(),mock);
  const pending=g.fetch("https://test/key");await expect(pending).rejects.toMatchObject({reason:"timeout"});await expect(g.fetch("https://test/chat/completions")).rejects.toMatchObject({reason:"timeout"});expect(mock).toHaveBeenCalledOnce();
 });
+
+it("enforces the one-generation limit across URL and Request representations with query strings",async()=>{
+ const mock=vi.fn(async()=>new Response("{}"));
+ const guard=inferenceGuard(30_000,4,undefined,Date.now(),mock as typeof fetch);
+ await guard.fetch(new URL("https://test/chat/completions?version=1"),{method:"POST"});
+ await expect(guard.fetch(new Request("https://test/v1/models/test:generateContent?alt=json",{method:"POST"}))).rejects.toMatchObject({reason:"budget"});
+ expect(mock).toHaveBeenCalledOnce();expect(guard.stats().generationAttempts).toBe(1);
+});

@@ -6,7 +6,7 @@ import TenderKanban from "./TenderKanban";
 import TenderCaseHistory,{type HistoryInfo} from "./TenderCaseHistory";
 import TenderDocumentFacts from "./TenderDocumentFacts";
 import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
-import type {CaseFacts} from "@/lib/tenders/required-facts";
+import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
 import {useContext} from "react";
@@ -837,9 +837,9 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
-  const [factProjection,setFactProjection]=useState<{key:string;rows:CaseFacts[]}|null>(null);
-  const onFactRead=useCallback((generation:number,rows:CaseFacts[])=>setFactProjection({key:`${workspaceId}:${generation}`,rows}),[workspaceId]);
-  const factsById=new Map((factProjection?.key===`${workspaceId}:${reload}`?factProjection.rows:[]).map(r=>[r.id,r]));
+  const [factProjection,setFactProjection]=useState<FactProjection|null>(null);
+  const onFactRead=useCallback((generation:number,page:number,rows:CaseFacts[])=>setFactProjection(previous=>updateFactProjection(previous,`${workspaceId}:${generation}`,page,rows)),[workspaceId]);
+  const factsById=factsFromProjection(factProjection,`${workspaceId}:${reload}`);
   const [showPlanLayer,setShowPlanLayer]=useState(false),[showElapsedPlans,setShowElapsedPlans]=useState(false);
   const [planLayerData,setPlanLayerData]=useState<{workspaceId:string;key:string;data:ForecastRow[]}|null>(null);
   const [planLayerError,setPlanLayerError]=useState<{key:string;message:string}|null>(null);
@@ -1079,7 +1079,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
             {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
-          <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><TenderBuyerWatch key={workspaceId+":"+userId+":buyer-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderCompetitorWatch key={workspaceId+":"+userId+":competitor-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><div className={styles.overviewInsights}><TenderChangeFeed key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} onSelect={selectTender}/><TenderBidFunnelReport key={`bid-funnel-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div>
+          <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><TenderBuyerWatch key={workspaceId+":"+userId+":buyer-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderCompetitorWatch key={workspaceId+":"+userId+":competitor-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderChangeFeed key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} onSelect={selectTender}/><details className={styles.panel}><summary>Analiza historyczna · oferty, ceny i rozstrzygnięcia</summary><div className={styles.overviewInsights}><TenderBidFunnelReport key={`bid-funnel-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div></details>
         </>}
         {view==="cases"&&<>
           <TenderPersonalProfiles key={"profiles-"+workspaceId} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/>

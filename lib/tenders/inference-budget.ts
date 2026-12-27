@@ -53,7 +53,11 @@ export function inferenceGuard(limitMs:number,callLimit:number,parent?:AbortSign
  };
  const guarded:typeof fetch=async (url,init)=>{
   check();if(calls>=callLimit)throw new InferenceBudgetError("budget");
-  const generation=typeof url==="string"&&(/\/chat\/completions$|:generateContent$/.test(url));
+  // Fetch accepts strings, URL objects and Requests. Count the same
+  // generation even with query parameters; representation cannot bypass the cap.
+  let path="";
+  try{path=new URL(typeof url==="string"?url:url instanceof URL?url.href:url.url).pathname;}catch{/* invalid/relative URL is still subject to the overall call limit */}
+  const generation=/\/chat\/completions$|:generateContent$/.test(path);
   if(generation&&generationAttempts>=1)throw new InferenceBudgetError("budget");
   calls++;if(generation)generationAttempts++;
   return wait(fetcher(url,{...init,signal:AbortSignal.any([signal,...(init?.signal?[init.signal]:[])])}));
