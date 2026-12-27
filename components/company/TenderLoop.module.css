@@ -221,3 +221,13 @@
 .publicAccessChoices { max-height: 20rem; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px 0; margin-bottom: 12px; }
 .publicAccessChoices input[type="checkbox"] { flex: 0 0 auto; margin-top: 3px; }
 .publicAccessChoices span { min-width: 0; }
+/* Final audit: grouped supplementary controls do not displace primary workflows. */
+.auditGroup{min-width:0;background:#fff;border:1px solid #e4e2eb;border-radius:12px;padding:12px 14px;box-shadow:0 1px 3px #28223c06}
+.auditGroup>summary{cursor:pointer;font-size:.88rem;font-weight:700;color:#44365f;line-height:1.4;overflow-wrap:anywhere}
+.auditGroup[open]>summary{padding-bottom:10px;border-bottom:1px solid #ebe8f1;margin-bottom:10px}
+.auditGroup>.stack{gap:9px}
+.mapFilterBar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;min-width:0}
+.mapFilterBar>.mapFilterDisclosure{min-width:0;background:#fff}.mapFilterBar>p,.mapFilterBar>div{grid-column:1/-1}
+@media(max-width:600px){.auditGroup{padding:10px 11px}.mapFilterBar{gap:6px;grid-template-columns:minmax(0,1fr) auto}.mapFilterBar>button{padding:7px;min-height:44px;font-size:.75rem}.mapFilterBar .mapFilterDisclosure summary{font-size:.77rem;align-items:flex-start}}
+@media(max-width:600px){.mapFilterBar:has(.mapFilterDisclosure[open]){grid-template-columns:1fr}.mapFilterBar:has(.mapFilterDisclosure[open])>button{justify-self:end}}
+.documentRevisionPanel{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}

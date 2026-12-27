@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {buildDrawingMatcher,drawingEstimateIndex,type DrawingEstimateIndex,type DrawingPageEvidence,type DrawingLabels} from '@/lib/tenders/drawing-estimate-links';
-import {drawingLinkSource,savedOcrLabels,type DrawingLinkSource} from '@/lib/tenders/reviewed-project-links';
+import {drawingLinkSource,savedOcrLabels,exactDrawingSource,cachedReviewedDrawingPage,type DrawingLinkSource} from '@/lib/tenders/reviewed-project-links';
 import {approvedForSource,reviewedDrawingMatches,ProjectLinkApproval,ProjectLinkStatus} from './TenderReviewedProjectLinks';
 import type {ProjectLinkController} from './useReviewedProjectLinks';
 import {DrawingHotspot,DrawingMatchRows,DrawingMeasurementLinks,drawingComparison} from './TenderDrawingLinks';
@@ -26,7 +26,7 @@ function Drawing({p,kind,id,draft=false,marker}:{p:Point[];kind:Mode;id?:number;
   {id!==undefined&&p[0]&&<text x={p[0].x+marker*1.6} y={Math.max(marker*4,p[0].y-marker*1.5)} fontSize={marker*3.3} fill={color(kind)} stroke="#fff" strokeWidth={marker*.26} paintOrder="stroke">{id}</text>}
  </g>;
 }
-type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;cachedLibrary?:DrawingBatch[];onLibraryChange?:(library:DrawingBatch[])=>void;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
+type Props={workspaceId:string;tenderId:string;estimateRevision:number;documentKey:string;projectMap?:ProjectLinkController;requested?:DrawingLinkSource|null;cachedPages?:DrawingPageEvidence[];cachedLibrary?:DrawingBatch[];onLibraryChange?:(library:DrawingBatch[])=>void;onDrawingEvidence?:(page:DrawingPageEvidence)=>void};
 function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,requested,onDrawingEvidence,cachedLibrary,onLibraryChange}:Props){
  const [file,setFile]=useState<File|null>(null),[page,setPage]=useState(String(requested?.page??1)),[doc,setDoc]=useState<(LocalPdfPage&{url:string})|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[notice,setNotice]=useState(''),[mode,setMode]=useState<Mode>('calibration'),[draft,setDraft]=useState<Point[]>([]),[c,setC]=useState<Calibration|null>(null),[known,setKnown]=useState(''),[unit,setUnit]=useState<'m'|'cm'|'mm'>('m'),[reference,setReference]=useState(''),[label,setLabel]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[rows,setRows]=useState<TakeoffRow[]>([]),[zoom,setZoom]=useState(100),[xText,setXText]=useState(''),[yText,setYText]=useState(''),[editId,setEditId]=useState<number|null>(null),[editValue,setEditValue]=useState(''),[editReason,setEditReason]=useState('');
  const [index,setIndex]=useState<DrawingEstimateIndex|null>(null),[estimateError,setEstimateError]=useState(''),[estimateRefresh,setEstimateRefresh]=useState(0),[inspect,setInspect]=useState(false),[drawingText,setDrawingText]=useState(''),[drawingSelection,setDrawingSelection]=useState<string|null>(null),[pinnedLabel,setPinnedLabel]=useState<string|null>(null),[choices,setChoices]=useState<Record<number,{revision:number;rowId:string;confirmed:boolean}>>({});
@@ -67,6 +67,11 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
   const controller=new AbortController();active.current=controller;
   try{const p=await readLocalPdfPage(file,pageToOpen,controller.signal,true);if(controller.signal.aborted)return;url.current=URL.createObjectURL(p.blob);setDoc({...p,url:url.current});setLabelMode(requested?.kind==='pdf_ocr'&&p.sha256===requested.sha256&&p.page===requested.page?'ocr':'native');
    if(expectedSha&&p.sha256!==expectedSha){setNotice('Otwarty PDF różni się od indeksowanego oryginału. Nie przenosimy oznaczenia.');}
+   else if(requested&&!targetLabel){
+    const l=requested.kind==="pdf_text"?p.drawingLabels?.labels.find(label=>exactDrawingSource(requested,p,label)):savedOcrLabels(savedMap,index?.revision??0,documentKey,p).find(label=>exactDrawingSource(requested,p,label));
+    if(l){const key=drawingLabelKey(l);setLabelMode(requested.kind==="pdf_ocr"?"ocr":"native");setInspect(true);setDrawingText(l.text);setDrawingSelection(key);setPinnedLabel(key);setNotice('Otworzono dokładne oznaczenie zapisanej strony.');}
+    else setNotice('Nie odtworzono dokładnego oznaczenia zapisanej strony. Sprawdź SHA, numer i geometrię oryginału.');
+   }
    else if(targetLabel){const match=p.drawingLabels?.labels.find(l=>drawingLabelKey(l)===targetLabel);if(match){setLabelMode('native');setInspect(true);setDrawingText(match.text);setDrawingSelection(targetLabel);setPinnedLabel(targetLabel);setNotice('Otworzono dokładne oznaczenie z indeksu. Sprawdź jego źródło przed zatwierdzeniem.');}else setNotice('Nie odtworzono dokładnego oznaczenia z indeksu. Sprawdź stronę ręcznie.');}
    else setNotice('Wskaż dwa końce znanego wymiaru albo wybierz licznik symboli.');}
   catch(e){if(!controller.signal.aborted)setNotice(e instanceof Error?e.message:'Błąd PDF.');}
@@ -182,7 +187,21 @@ function Viewer({workspaceId,tenderId,estimateRevision,documentKey,projectMap,re
  </>}
  </div>;
 }
+function CachedDrawingPreview({page,source}:{page:DrawingPageEvidence;source:DrawingLinkSource}){
+ const ref=useRef<HTMLCanvasElement>(null);
+ useEffect(()=>{
+  let alive=true;
+  void createImageBitmap(page.blob).then(image=>{
+   try{const c=ref.current;if(!alive||!c||image.width!==page.geometry.width||image.height!==page.geometry.height)return;const ctx=c.getContext("2d");if(!ctx)return;c.width=image.width;c.height=image.height;ctx.drawImage(image,0,0);ctx.strokeStyle="#2563eb";ctx.lineWidth=Math.max(2,image.width/450);const l=source.label;ctx.strokeRect(l.x,l.y,l.w,l.h);}
+   finally{image.close();}
+  }).catch(()=>{});
+  return()=>{alive=false;};
+ },[page,source]);
+ return <section className={s.card} aria-label="Dokładna zapamiętana strona rysunku"><strong>Strona z bieżącej sesji · {source.name} · {source.page}/{source.total}</strong><small>Rewizja {page.revision} · SHA-256 {source.sha256} · {source.label.text}</small><canvas ref={ref} className={s.cachedPage} width={1} height={1} role="img" aria-label={"Zapamiętany rysunek, zaznaczone oznaczenie: "+source.label.text}/><small>Podgląd wcześniej odczytanej strony, bez ponownego przesyłania. Aby kontynuować pomiary, wybierz ten sam oryginalny PDF poniżej.</small></section>;
+}
 export default function TenderPdfTakeoff(props:Props){
  const [open,setOpen]=useState(!!props.requested);
- return <details id="tender-pdf-takeoff" open={open} className={styles.listItem} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Pomiary 2D na rysunku PDF · długość, powierzchnia, symbole</summary>{open&&<Viewer {...props}/>}</details>;
+ const requested=props.requested;
+ const cached=cachedReviewedDrawingPage(props.projectMap?.list??null,props.estimateRevision,props.documentKey,requested,props.cachedPages??[]);
+ return <details id="tender-pdf-takeoff" open={open} className={styles.listItem+" "+s.viewerPanel} onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open);}}><summary>Pomiary 2D na rysunku PDF · długość, powierzchnia, symbole</summary>{open&&<>{cached&&requested&&<CachedDrawingPreview page={cached} source={requested}/>}<Viewer {...props}/></>}</details>;
 }

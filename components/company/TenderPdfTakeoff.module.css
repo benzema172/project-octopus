@@ -29,3 +29,6 @@
 .ocrHotspot{fill:rgba(217,119,6,.16);stroke:#d97706}
 .ocrHotspot:hover,.ocrHotspot:focus{fill:rgba(217,119,6,.36);stroke:#92400e}
 .drawingPopover:focus-visible{outline:2px solid #6256c8;outline-offset:2px}
+.cachedPage{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:#fff;border:1px solid #d5deea;border-radius:8px}
+.viewerPanel{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.viewerPanel .card{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}.cachedPage{min-width:0;max-width:100%}

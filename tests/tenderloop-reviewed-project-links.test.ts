@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
-import {projectDocumentKey,drawingLinkSource,excerptLinkSource,linkRow,reviewProjectLink,projectLinkIdentity,readProjectLinkEvents,exactDrawingSource,readReviewedProjectLink,PROJECT_LINK_KIND,PROJECT_UNLINK_KIND,PROJECT_LINK_EVENT_LIMIT,currentProjectLinks,type ProjectLinkEvent} from '../lib/tenders/reviewed-project-links';
-import type {DrawingCostRow,DrawingEstimateIndex} from '../lib/tenders/drawing-estimate-links';
+import {projectDocumentKey,drawingLinkSource,excerptLinkSource,linkRow,reviewProjectLink,projectLinkIdentity,readProjectLinkEvents,exactDrawingSource,readReviewedProjectLink,PROJECT_LINK_KIND,PROJECT_UNLINK_KIND,PROJECT_LINK_EVENT_LIMIT,currentProjectLinks,cachedReviewedDrawingPage,type ProjectLinkEvent} from '../lib/tenders/reviewed-project-links';
+import type {DrawingCostRow,DrawingEstimateIndex,DrawingPageEvidence} from '../lib/tenders/drawing-estimate-links';
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const created="2026-12-25T18:00:00Z",doc={id:id(1),title:"Rzut.pdf",version:2,created_at:created},docs=[doc,{...doc,id:id(2),version:"1"}];
 const key=projectDocumentKey(docs)!;
@@ -75,6 +75,21 @@ describe("durable reviewed project links",()=>{
   expect(currentProjectLinks(list,3,"[]")).toHaveLength(0);
   expect(currentProjectLinks({...list,partial:true},3,key)).toHaveLength(0);
   expect(currentProjectLinks({...list,invalid:1},3,key)).toHaveLength(0);
+ });
+ it("cached local raster is available only for exact reviewed current page, row revision and document set",()=>{
+  const links=readProjectLinkEvents([save(5)],idx,"b".repeat(64)).links;
+  const list={links,revision:3,documentKey:key,partial:false,invalid:0,writable:true};
+  const evidence:DrawingPageEvidence={...page,revision:3,documentKey:key,blob:new Blob(["synthetic local raster"]),labels:[{label,matches:[]}]};
+  expect(cachedReviewedDrawingPage(list,3,key,source,[evidence])).toBe(evidence);
+  expect(cachedReviewedDrawingPage(null,3,key,source,[evidence])).toBeUndefined();
+  expect(cachedReviewedDrawingPage({...list,partial:true},3,key,source,[evidence])).toBeUndefined();
+  expect(cachedReviewedDrawingPage({...list,links:links.map(l=>({...l,status:"stale" as const}))},3,key,source,[evidence])).toBeUndefined();
+  expect(cachedReviewedDrawingPage(list,4,key,source,[evidence])).toBeUndefined();
+  expect(cachedReviewedDrawingPage(list,3,"[]",source,[evidence])).toBeUndefined();
+  for(const old of [{...evidence,revision:2},{...evidence,page:1},{...evidence,sha256:"c".repeat(64)},{...evidence,documentKey:"[]"},{...evidence,labels:[{label:{...label,x:101},matches:[]}]}]){
+   expect(cachedReviewedDrawingPage(list,3,key,source,[old])).toBeUndefined();
+  }
+  expect(cachedReviewedDrawingPage(list,3,key,{...source,page:3},[evidence])).toBeUndefined();
  });
  it("partial or corrupt history blocks writes, and malformed metadata cannot carry extra material/prices",()=>{
   expect(readReviewedProjectLink({...link,price:999})).toBeNull();
