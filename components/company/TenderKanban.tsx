@@ -8,16 +8,16 @@ import {KANBAN_DEFAULTS,KANBAN_PHASES,kanbanColumns,kanbanQuery,validateKanbanPa
 import {parseKanbanViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from "./tender-view-memory";
 import TenderQuickDecisions,{type QuickDecisionProps} from "./TenderQuickDecisions";
 import type {QuickDecisionCase,QuickDecisionState,QuickTarget} from "./tender-quick-decision";
-import {deadlineInfo} from "@/lib/tenders/offer-review";
+import TenderDeadlineBadge from "./TenderDeadlineBadge";
+import {formatTenderDeadline} from "../../lib/tenders/offer-review";
 
 type Props={workspaceId:string;userId:string;refreshToken:number;active:boolean;now:number;onSelect:(id:string)=>void;canWrite:boolean;canApprove:boolean;busy:boolean;quickDecision:QuickDecisionState|null;onQuickChange:(row:QuickDecisionCase,target:QuickTarget)=>void;onQuickRefresh:()=>void};
 const dateFormat=new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"});
 function Card({row,now,onSelect,quick}:{row:KanbanRow;now:number;onSelect:(id:string)=>void;quick:Omit<QuickDecisionProps,"row"|"onOpen">}){
- const due=deadlineInfo(row.offer_deadline,now),at=row.offer_deadline?Date.parse(row.offer_deadline):NaN;
  const location=row.location_bucket&&Object.hasOwn(LOCATION_LABELS,row.location_bucket)?LOCATION_LABELS[row.location_bucket as keyof typeof LOCATION_LABELS]:"Nieustalony zasięg";
  return <article className={board.card}><button type="button" className={board.cardTitle} onClick={()=>onSelect(row.id)}>{row.title}</button><small>{row.reference||"Brak numeru"}{row.source?" · "+row.source.toUpperCase():""}</small>{row.buyer&&<small>{row.buyer}</small>}
  <div className={board.location}><strong>{row.work_location||"Nieustalone miejsce robót"}</strong><small>{location}</small></div>
- <div className={board.deadline}><span className={styles.deadline} data-state={due.state}>{due.label}</span><small>{Number.isFinite(at)?dateFormat.format(at):"Termin nieustalony"}</small></div>
+ <div className={board.deadline}><TenderDeadlineBadge date={row.offer_deadline} now={now} status={row.status}/><small>{formatTenderDeadline(row.offer_deadline,"Termin nieustalony")}</small></div>
  <small className={board.participation}>{PHASE_PARTICIPATION[row.status]}</small><TenderQuickDecisions {...quick} row={row} onOpen={onSelect}/></article>;
 }
 export default function TenderKanban({workspaceId,userId,refreshToken,active,now,onSelect,canWrite,canApprove,busy,quickDecision,onQuickChange,onQuickRefresh}:Props){
