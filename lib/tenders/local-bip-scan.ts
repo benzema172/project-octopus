@@ -4,7 +4,8 @@ import {classifyTenderIndustries,type TenderIndustry} from "./industries";
 import {extractWorksite} from "./worksite";
 import {distanceKm,tenderScanDistance} from "./policy";
 export type BipIndexLead={title:string;url:string;sourceId:string;publisher:string;industries:TenderIndustry[];location:"inside"|"borderline"|"unknown";workLocation:string|null;deadlineDate?:string;deadlineEvidence?:string;deadlineSource?:"title"|"row"};
-export type BipIndexResult={sourceId:string;publisher:string;url:string;status:"checked"|"unavailable";links:number;leadCount:number;hasPlatformLink:boolean;limited:boolean;excludedNonProcurement?:number;excludedClosed?:number};
+export type BipArchiveEvidence={title:string;url:string;evidence:string};
+export type BipIndexResult={sourceId:string;publisher:string;url:string;status:"checked"|"unavailable";links:number;leadCount:number;hasPlatformLink:boolean;limited:boolean;excludedNonProcurement?:number;excludedClosed?:number;excludedArchived?:number;archiveEvidence?:BipArchiveEvidence[]};
 export type LocalBipRun={checkedAt:string;results:BipIndexResult[];leads:BipIndexLead[];deferred:number};
 export const localBipCatalog=catalog;
 const MAX_INDEX_BYTES=768*1024,MAX_LEADS_PER_INDEX=12,MAX_SOURCES=32;
@@ -14,7 +15,7 @@ const platformHost=(host:string)=>host==="platformazakupowa.pl"||host==="www.pla
 function target(url:string,base:string){try{const u=new URL(url.replace(/&amp;/g,"&"),base),b=new URL(base);if(u.protocol!=="https:"||u.username||u.password||u.port||u.hash||u.href===b.href||u.href.length>1200)return null;if(u.hostname===b.hostname||platformHost(u.hostname))return u;return null;}catch{return null;}}
 // Only clear administrative-navigation or completed-procedure labels are excluded.
 // Do not infer closing date from publication year, a plan period or a bare date elsewhere.
-const nonProcurement=/^(?:informacj[ae] o (?:dokonanych zgłoszeniach|zgłoszeniu budowy)|decyzj[ae] o ustaleniu warunków zabudowy|(?:wniosek|formularz|zaświadczenie|zgłoszenie) (?:o |budow|przedsięwzięcia)|(?:gminny |projekt |projekt dokumentu )?program rewitalizacji|projekt dokumentu gminnego programu rewitalizacji|(?:obszar|komitet) rewitalizacji|rewitalizacja$|(?:deklaracja przystąpienia|konsultacje|ponowne konsultacje|uchwała|nabór przedsięwzięć) (?:do |społeczne|w sprawie|rewitalizacyjnych)|dotacja celowa|powiatowy inspektorat nadzoru budowlanego|warunki zabudowy i zagospodarowania terenu|zmiana sposobu użytkowania obiektu budowlanego|obwieszczenie (?:burmistrza|wójta|starosty) o (?:braku potrzeby|wydaniu decyzji))/iu;
+const nonProcurement=/^(?:rejestr (?:pozwoleń na budowę|zgłoszeń budowy)|(?:procedura|karta (?:usługi|sprawy)) (?:wydania pozwolenia na budowę|zgłoszenia budowy)|informacj[ae] o (?:dokonanych zgłoszeniach|zgłoszeniu budowy)|decyzj[ae] o ustaleniu warunków zabudowy|(?:wniosek|formularz|zaświadczenie|zgłoszenie) (?:o |budow|przedsięwzięcia)|(?:gminny |projekt |projekt dokumentu )?program rewitalizacji|projekt dokumentu gminnego programu rewitalizacji|(?:obszar|komitet) rewitalizacji|rewitalizacja$|(?:deklaracja przystąpienia|konsultacje|ponowne konsultacje|uchwała|nabór przedsięwzięć) (?:do |społeczne|w sprawie|rewitalizacyjnych)|dotacja celowa|powiatowy inspektorat nadzoru budowlanego|warunki zabudowy i zagospodarowania terenu|zmiana sposobu użytkowania obiektu budowlanego|obwieszczenie (?:burmistrza|wójta|starosty) o (?:braku potrzeby|wydaniu decyzji))/iu;
 const closedLabel=/^(?:informacja z (?:otwarcia|wyboru)|informacja o (?:wyborze|unieważnieniu)|wynik(?:i)? postępowania|ogłoszenie o (?:wyniku|udzieleniu zamówienia|zamiarze zawarcia umowy)|(?:zakończone|unieważnione|archiwalne) postępowanie)\b/iu;
 function localDay(now:Date){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);}
 function labelDeadline(title:string):{date:string;evidence:string}|null{
@@ -27,35 +28,89 @@ function labelDeadline(title:string):{date:string;evidence:string}|null{
   return {date:value.toISOString().slice(0,10),evidence:whole};
 }
 const anchorPattern=/<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]{0,1800}?)<\/a>/giu;
-const explicitClosedCell=/^(?:status\s*:\s*)?(?:zakończon[ey]|unieważnion[ey]|rozstrzygnięt[ey]|archiwalne|po terminie składania ofert)$/iu;
-type IndexRowEvidence={start:number;end:number;closed:boolean;deadline:{date:string;evidence:string}|null;ambiguous:boolean};
+const explicitClosedCell=/^(?:status\s*:\s*)?(?:zakończon[ey]|unieważnion[ey]|rozstrzygnięt[ey]|po terminie składania ofert)$/iu;
+const explicitArchiveCell=/^(?:status\s*:\s*)?(?:archiwalne|archiwum|archiwalne postępowanie)$/iu;
+const datedOutcomeCell=/^(?:data (?:rozstrzygnięcia|unieważnienia|udzielenia zamówienia|wyboru najkorzystniejszej oferty|zawarcia umowy))\s*:\s*(.+)$/iu;
+function pastDatedOutcome(value:string,today:string){
+ const m=value.match(datedOutcomeCell);
+ if(!m)return false;
+ const d=labelDeadline("Termin składania ofert: "+m[1]);
+ return Boolean(d&&d.date<today);
+}
+const hiddenMarkup=/\b(?:hidden|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden)\b/iu;
+type IndexGroup={start:number;end:number;evidence:string};
+// Exact, balanced bounded group, not a document-global year or adjacent heading.
+// A nested heading makes the outer label ambiguous: leave its entries reviewable.
+function archiveGroups(markup:string,today:string):IndexGroup[]{
+ const result:IndexGroup[]=[],stack:{tag:string;start:number;bodyStart:number;attrs:string}[]=[];
+ const year=Number(today.slice(0,4));
+ const tags=/<(\/?)(section|nav|article|div|ul|ol|li|table)\b((?:"[^"]*"|'[^']*'|[^'">]){0,1600})>/giu;
+ for(const tag of markup.matchAll(tags)){
+  const name=tag[2].toLowerCase(),at=tag.index!;
+  if(!tag[1]){if(stack.length>=80){stack.length=0;continue;}stack.push({tag:name,start:at,bodyStart:at+tag[0].length,attrs:tag[3]});continue;}
+  const entry=stack.pop();
+  if(!entry||entry.tag!==name){stack.length=0;continue;}
+  if(at-entry.bodyStart>24000||hiddenMarkup.test(entry.attrs)||stack.some(x=>hiddenMarkup.test(x.attrs)))continue;
+  const body=markup.slice(entry.bodyStart,at);
+  if(hiddenMarkup.test(body))continue;
+  const heading=body.match(/^\s*<(h[1-6]|legend|caption)\b[^>]*>([\s\S]{1,240}?)<\/\1\s*>/iu);
+  const aria=entry.attrs.match(/(?:^|\s)aria-label\s*=\s*(?:"([^"]{1,160})"|'([^']{1,160})')/iu);
+  const label=heading?clean(heading[2]):aria?clean(aria[1]??aria[2]):"";
+  if(!label||/<(?:h[1-6]|legend|caption)\b|\baria-label\s*=/iu.test(body.slice(heading?.[0].length??0)))continue;
+  const archive=/^(?:archiwum(?:\s+(?:zamówień publicznych|przetargów|postępowań))?|(?:zamówienia publiczne|przetargi|postępowania)\s*[-–:]?\s*archiwum)(?:\s*[-–:]?\s*(?:rok\s+)?(20\d{2}))?$/iu.exec(label);
+  const oldSection=/^(?:zamówienia publiczne|przetargi|postępowania)\s*[-–:]?\s*(?:rok\s+)?(20\d{2})$/iu.exec(label);
+  // A dated procurement section is quarantined only if clearly historical (not last year).
+  // An explicit archive may be current-year, but a future year is always ambiguous.
+  if(!(archive&&(!archive[1]||Number(archive[1])<=year)||oldSection&&Number(oldSection[1])<=year-2))continue;
+  if([...body.matchAll(anchorPattern)].length>80)continue;
+  const orphanText=clean(body.replace(/<tr\b[^>]*>[\s\S]{0,12000}?<\/tr\s*>/giu," ").replace(anchorPattern," "));
+  if(/(?:termin\s+(?:składania|złożenia)\s+(?:ofert|propozycji|wniosków)|oferty\s+do)/iu.test(orphanText))continue;
+  result.push({start:entry.bodyStart,end:at,evidence:"Sekcja indeksu: "+label});
+ }
+ return result.sort((a,b)=>a.start-b.start||b.end-a.end);
+}
+type IndexRowEvidence={start:number;end:number;closed:boolean;archive:string|null;deadline:{date:string;evidence:string}|null;ambiguous:boolean};
 // Same bounded, single-link table row only. Never transfer an adjacent row's date or status.
 // Rows with multiple links, hidden markup or ambiguous dates cannot exclude a candidate.
-function rowEvidence(markup:string):IndexRowEvidence[]{
+function rowEvidence(markup:string,today:string):IndexRowEvidence[]{
  const rows:IndexRowEvidence[]=[];
  for(const m of markup.matchAll(/<tr\b([^>]{0,1000})>([\s\S]{0,12000}?)<\/tr\s*>/giu)){
   const body=m[2];
-  if(/<tr\b|<table\b/iu.test(body)||/\b(?:hidden|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden)\b/iu.test(m[1]+body))continue;
+  if(/<tr\b|<table\b/iu.test(body)||hiddenMarkup.test(m[1]+body)){rows.push({start:m.index!,end:m.index!+m[0].length,closed:false,archive:null,deadline:null,ambiguous:true});continue;}
   const anchors=[...body.matchAll(anchorPattern)];
-  if(anchors.length!==1)continue;
+  if(anchors.length!==1){rows.push({start:m.index!,end:m.index!+m[0].length,closed:false,archive:null,deadline:null,ambiguous:true});continue;}
   const cells=[...body.matchAll(/<td\b[^>]*>([\s\S]{0,4000}?)<\/td\s*>/giu)].filter(c=>!/<a\b/iu.test(c[1])).map(c=>clean(c[1]));
   const deadlineTexts=cells.filter(c=>/(?:termin\s+(?:składania|złożenia)\s+(?:ofert|propozycji|wniosków)|oferty\s+do)/iu.test(c));
   const deadline=deadlineTexts.length===1?labelDeadline(deadlineTexts[0]):null;
-  rows.push({start:m.index!,end:m.index!+m[0].length,closed:cells.some(c=>explicitClosedCell.test(c)),deadline,ambiguous:deadlineTexts.length>0&&!deadline});
+  rows.push({start:m.index!,end:m.index!+m[0].length,closed:cells.some(c=>explicitClosedCell.test(c)||pastDatedOutcome(c,today)),archive:cells.find(c=>explicitArchiveCell.test(c))??null,deadline,ambiguous:deadlineTexts.length>0&&!deadline});
  }
  return rows;
 }
 export function parseLocalBipIndex(html:string,source:{id:string;name:string;procurementUrl:string},scope:LocalSourceScope,now=new Date()){
  // Only visible anchor labels. No script, contact, attachment content or external card fetch.
  const markup=html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,"");
- const links=new Set<string>(),leads=new Map<string,BipIndexLead>();let hasPlatformLink=false,limited=false,excludedNonProcurement=0,excludedClosed=0;
- const rows=rowEvidence(markup),today=localDay(now);let rowIndex=0;
+ const links=new Set<string>(),leads=new Map<string,BipIndexLead>(),archived=new Map<string,BipArchiveEvidence>();let hasPlatformLink=false,limited=false,excludedNonProcurement=0,excludedClosed=0;
+ const today=localDay(now),rows=rowEvidence(markup,today),groups=archiveGroups(markup,today);let rowIndex=0,groupIndex=0;let activeGroups:IndexGroup[]=[];
  for(const a of markup.matchAll(anchorPattern)){
   while(rowIndex<rows.length&&rows[rowIndex].end<=a.index!)rowIndex++;
   const row=rows[rowIndex]?.start<=a.index!&&a.index!<rows[rowIndex].end?rows[rowIndex]:undefined;
   const u=target(a[1]??a[2],source.procurementUrl);if(!u)continue;
   if(platformHost(u.hostname))hasPlatformLink=true;
-  const title=clean(a[3]);if(nonProcurement.test(title)){excludedNonProcurement++;continue;}if(closedLabel.test(title)||/\bOGŁOSZENIE O ZAMIARZE ZAWARCIA UMOWY\b/iu.test(title)){excludedClosed++;continue;}const titleDeadline=labelDeadline(title),rowDeadline=row?.deadline;const conflict=Boolean(row?.ambiguous||titleDeadline&&rowDeadline&&titleDeadline.date!==rowDeadline.date);const deadline=conflict?null:titleDeadline??rowDeadline;const deadlineSource=titleDeadline?"title" as const:"row" as const;if(row?.closed&&!conflict||deadline&&deadline.date<today){excludedClosed++;continue;}if(title.length<12||title.length>350||!work.test(title)||/^(?:zamówienia publiczne|plan postępowań|przetargi|informacja z otwarcia|wynik postępowania|ogłoszenie o wyniku|archiwum|dokumentacja|pobierz|załącznik)\b/iu.test(title)||/\.(?:pdf|zip|docx?|xlsx?|rar)(?:$|\?)/iu.test(u.pathname))continue;
+  const title=clean(a[3]);if(nonProcurement.test(title)){excludedNonProcurement++;continue;}
+  while(groupIndex<groups.length&&groups[groupIndex].start<=a.index!)activeGroups.push(groups[groupIndex++]);
+  activeGroups=activeGroups.filter(g=>g.end>a.index!);
+  const titleDeadline=labelDeadline(title),rowDeadline=row?.deadline;
+  const conflict=Boolean(row?.ambiguous||titleDeadline&&rowDeadline&&titleDeadline.date!==rowDeadline.date);
+  const deadline=conflict?null:titleDeadline??rowDeadline;
+  // Even malformed/multiple explicitly labelled deadlines cannot justify exclusion from archive or closed status.
+  const ambiguousTitle=/(?:termin\s+(?:składania|złożenia)\s+(?:ofert|propozycji|wniosków)|oferty\s+do)/iu.test(title)&&!titleDeadline;
+  const protectedEntry=conflict||ambiguousTitle||Boolean(deadline&&deadline.date>=today);
+  const archiveTitle=/^archiwalne postępowanie\b/iu.test(title);
+  if(!protectedEntry&&!archiveTitle&&(closedLabel.test(title)||/\bOGŁOSZENIE O ZAMIARZE ZAWARCIA UMOWY\b/iu.test(title)||row?.closed||deadline&&deadline.date<today)){excludedClosed++;continue;}
+  if(title.length<12||title.length>350||!work.test(title)||/^(?:zamówienia publiczne|plan postępowań|przetargi|informacja z otwarcia|wynik postępowania|ogłoszenie o wyniku|archiwum|dokumentacja|pobierz|załącznik)\b/iu.test(title)||/\.(?:pdf|zip|docx?|xlsx?|rar)(?:$|\?)/iu.test(u.pathname))continue;
+  const archiveReason=archiveTitle?"Tytuł: archiwalne postępowanie":row?.archive?"Wiersz indeksu: "+row.archive:activeGroups.at(-1)?.evidence;
+  if(!protectedEntry&&archiveReason){archived.set(u.href,{title,url:u.href,evidence:archiveReason});continue;}
+  const deadlineSource=titleDeadline?"title" as const:"row" as const;
   links.add(u.href);const industries=classifyTenderIndustries({title});if(!industries.length)continue;
   const w=extractWorksite({title}),d=w.location_review_status==="located"&&Number.isFinite(w.latitude)&&Number.isFinite(w.longitude)?distanceKm(52.808,17.199,w.latitude!,w.longitude!):null;
   const bucket=tenderScanDistance(d,scope.radius,w.location_accuracy_km??null);
@@ -65,7 +120,8 @@ export function parseLocalBipIndex(html:string,source:{id:string;name:string;pro
  }
  const ranked=[...leads.values()].sort((a,b)=>Number(Boolean(b.deadlineDate))-Number(Boolean(a.deadlineDate))||Number(b.location==="inside")-Number(a.location==="inside")||a.title.localeCompare(b.title,"pl")||a.url.localeCompare(b.url));
  limited=ranked.length>MAX_LEADS_PER_INDEX;
- return {links:links.size,leads:ranked.slice(0,MAX_LEADS_PER_INDEX),hasPlatformLink,limited,excludedNonProcurement,excludedClosed};
+ for(const url of leads.keys())archived.delete(url);
+ return {links:links.size,leads:ranked.slice(0,MAX_LEADS_PER_INDEX),hasPlatformLink,limited,excludedNonProcurement,excludedClosed,excludedArchived:archived.size,archiveEvidence:[...archived.values()].slice(0,12)};
 }
 async function boundedHtml(url:string,fetcher:typeof fetch){
  const signal=AbortSignal.timeout(7000),r=await fetcher(url,{method:"GET",redirect:"error",credentials:"omit",cache:"no-store",headers:{Accept:"text/html","User-Agent":"TenderLoop official BIP index monitoring"},signal});
@@ -79,6 +135,6 @@ export async function scanLocalBipIndexes(scope:LocalSourceScope,now:Date,fetche
  // A deterministic daily rotation prevents permanent starvation when the catalogue grows.
  const day=Math.floor((now.valueOf()+3600000)/86400000),rotation=all.length>MAX_SOURCES?(day*MAX_SOURCES)%all.length:0;
  const selected=[...all.slice(rotation),...all.slice(0,rotation)].slice(0,MAX_SOURCES),results:BipIndexResult[]=[],leads=new Map<string,BipIndexLead>();
- for(let i=0;i<selected.length;i+=6){const batch=await Promise.all(selected.slice(i,i+6).map(async source=>{try{const parsed=parseLocalBipIndex(await boundedHtml(source.procurementUrl,fetcher),source,scope,now);return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"checked" as const,links:parsed.links,leadCount:parsed.leads.length,hasPlatformLink:parsed.hasPlatformLink,limited:parsed.limited,excludedNonProcurement:parsed.excludedNonProcurement,excludedClosed:parsed.excludedClosed},leads:parsed.leads};}catch{return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"unavailable" as const,links:0,leadCount:0,hasPlatformLink:false,limited:false},leads:[]};}}));for(const row of batch){results.push(row.result);for(const n of row.leads)if(!leads.has(n.url))leads.set(n.url,n);}}
+ for(let i=0;i<selected.length;i+=6){const batch=await Promise.all(selected.slice(i,i+6).map(async source=>{try{const parsed=parseLocalBipIndex(await boundedHtml(source.procurementUrl,fetcher),source,scope,now);return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"checked" as const,links:parsed.links,leadCount:parsed.leads.length,hasPlatformLink:parsed.hasPlatformLink,limited:parsed.limited,excludedNonProcurement:parsed.excludedNonProcurement,excludedClosed:parsed.excludedClosed,excludedArchived:parsed.excludedArchived,archiveEvidence:parsed.archiveEvidence},leads:parsed.leads};}catch{return {result:{sourceId:source.id,publisher:source.name,url:source.procurementUrl,status:"unavailable" as const,links:0,leadCount:0,hasPlatformLink:false,limited:false},leads:[]};}}));for(const row of batch){results.push(row.result);for(const n of row.leads)if(!leads.has(n.url))leads.set(n.url,n);}}
  return {checkedAt:now.toISOString(),results,leads:[...leads.values()].sort((a,b)=>Number(b.location==="inside")-Number(a.location==="inside")||a.title.localeCompare(b.title,"pl")),deferred:Math.max(0,all.length-selected.length)};
 }

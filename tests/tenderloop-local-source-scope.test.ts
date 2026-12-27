@@ -42,3 +42,34 @@ test("BIP limited index prioritizes explicit viable deadline before date-unknown
  const out=parseLocalBipIndex(raw,s,scope,new Date("2026-12-24T19:00Z"));
  expect(out.limited).toBe(true);expect(out.leads).toHaveLength(12);expect(out.leads[0].url.endsWith("/future")).toBe(true);expect(out.leads.some(l=>l.url.endsWith("/hidden"))).toBe(false);
 });
+
+test("BIP archive quarantine is bounded, reversible by current evidence, and separate from closed entries",()=>{
+ const source={id:"x",name:"BIP test",procurementUrl:"https://bip.example.org/zamowienia"};
+ const link=(id:string,title="Remont budynku w Łeknie")=>'<a href="/article/'+id+'">'+title+'</a>';
+ const row=(id:string,fields:string,title?:string)=>'<tr><td>'+link(id,title)+'</td>'+fields+'</tr>';
+ const html='<section><h2>Zamówienia publiczne – 2020</h2>'+link("old")+link("future","Remont budynku w Łeknie termin składania ofert: 05.01.2027")+link("bad","Remont budynku w Łeknie termin składania ofert: 31.02.2027")+'</section>'+
+ '<section aria-label="Archiwum postępowań"><ul><li>'+link("archive")+'</li><li>'+link("duplicate")+'</li></ul></section>'+
+ '<section><h2>Aktualne postępowania</h2>'+link("duplicate")+link("next")+'</section>'+
+ '<table>'+row("award","<td>Data rozstrzygnięcia: 21.02.2018</td>")+row("publication","<td>Data publikacji: 01.01.2020</td>")+row("archived-row","<td>Status: Archiwalne</td>")+row("contrary","<td>Status: Zakończone</td><td>Termin składania ofert: 05.01.2027</td>")+row("bare","<td>21.02.2018</td>")+'</table>';
+ const out=parseLocalBipIndex(html,source,scope,new Date("2026-12-27T09:00Z"));
+ expect(out.excludedArchived).toBe(3);expect(out.excludedClosed).toBe(1);
+ expect(out.archiveEvidence.map(x=>x.url.split("/").at(-1)).sort()).toEqual(["archive","archived-row","old"]);
+ expect(out.archiveEvidence[0].evidence).toContain("2020");
+ expect(out.leads.map(x=>x.url.split("/").at(-1)).sort()).toEqual(["bad","bare","contrary","duplicate","future","next","publication"]);
+});
+
+test("BIP uncertain archive context does not hide live or ambiguous work",()=>{
+ const source={id:"x",name:"BIP test",procurementUrl:"https://bip.example.org/zamowienia"};
+ const link=(id:string)=>'<a href="/article/'+id+'">Remont budynku w Łeknie</a>';
+ const html='<section><h2>2020</h2>'+link("bareyear")+'</section>'+
+ '<section><h2>Zamówienia publiczne 2025</h2>'+link("recent")+'</section>'+
+ '<section><h2>Archiwum</h2><section><h3>Aktualne</h3>'+link("nested")+'</section></section>'+
+ '<section><h2>Archiwum</h2><p>Termin składania ofert: 05.01.2027</p>'+link("orphan")+'</section>'+
+ '<section><h2>Archiwum</h2><table><tr><td>'+link("multi")+'</td><td><a href="/plik.pdf">Załącznik</a> Termin składania ofert: 05.01.2027</td></tr></table></section>'+
+ '<div hidden><section><h2>Archiwum</h2>'+link("hidden")+'</section></div>'+
+ '<section><h2>Archiwum 2027</h2>'+link("futurearchive")+'</section>'+
+ '<section><h2>Archiwum</h2>'+link("malformed")+'</div>';
+ const out=parseLocalBipIndex(html,source,scope,new Date("2026-12-27T09:00Z"));
+ expect(out.excludedArchived).toBe(0);
+ expect(out.leads).toHaveLength(8);
+});
