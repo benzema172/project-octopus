@@ -1,4 +1,5 @@
 "use client";
+import TenderRoadAccess from "./TenderRoadAccess";
 import TenderIntentAssistant from "./TenderIntentAssistant";
 import TenderDiscussions,{TenderMentionInbox} from "./TenderDiscussions";
 import TenderKanban from "./TenderKanban";
@@ -597,6 +598,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
         <Fact title="Ostatnia aktualizacja rekordu">{displayDate(tender.updated_at)}</Fact>
       </dl>
       <WorksiteDetails tender={tender} profile={profile}/>
+      <TenderRoadAccess key={`road-${tender.id}-${tender.updated_at??""}-${profile.radius_km}`} cases={[tender]} profile={profile}/>
       {tender.notes && <p className={styles.body}>{tender.notes}</p>}
       <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
       {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={id=>{navigateDetail("documents");setTimeout(()=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},100);}}/>}
@@ -1021,6 +1023,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             {pageStatus}
             {indexReady&&<TenderDecisionLearning key={pagingKey+":learning"} workspaceId={workspaceId} onSelect={selectTender} readPage={async(cursor,signal)=>{const data=await api<Index>(`${base}&${buildReadQuery("index",{...filters,phase:"new"},SEMANTIC_MAX_ITEMS,cursor)}`,{signal});assertPaginated(data,"index");return {cases:data.tenders,total:data.counts.total,asOf:data.index.asOf,nextCursor:data.index.nextCursor,hasMore:data.index.hasMore};}}/>}
             {indexReady&&<TenderSemanticSearch key={pagingKey+":semantic"} hasTextFilter={!!stablePhrase.trim()} readPage={async(cursor,signal,includeText)=>{const data=await api<Index>(`${base}&${buildReadQuery("index",{...filters,q:includeText?filters.q:""},SEMANTIC_MAX_ITEMS,cursor)}`,{signal});assertPaginated(data,"index");if((locationFilter==="partial"||locationFilter==="multi")&&!data.counts.worksiteSubsetCounts)throw Error("Serwer nie potwierdził podzbioru lokalizacji. Odśwież aplikację.");return {cases:data.tenders,total:data.counts.total,asOf:data.index.asOf,nextCursor:data.index.nextCursor,hasMore:data.index.hasMore};}} onSelect={selectTender}/>}
+            {indexReady&&visible.length>0&&<TenderRoadAccess key={`road-${indexKey}`} cases={visible} profile={effectiveProfile} onSelect={selectTender}/>}
             {indexReady&&visible.length>0&&<ComparableTenderCards key={indexKey} now={now} {...cardProps} tenders={visible}/>}
             {indexReady&&!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań na tej stronie</h3><p>Zmień filtry lub przejdź do następnej strony, jeżeli jest dostępna.</p></div>}
             {pageControls}
