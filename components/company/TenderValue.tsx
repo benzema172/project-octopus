@@ -1,6 +1,7 @@
 "use client";
 
-import {useEffect,useState,type FormEvent} from "react";
+import {useContext,useEffect,useState,type FormEvent} from "react";
+import {DraftFormContext} from "./tender-draft-context";
 import styles from "./TenderLoop.module.css";
 import valueStyles from "./TenderValue.module.css";
 import {classifyTenderValue,parseTenderValue,parseValueThresholds,positivePln,VALUE_KIND_LABELS,valueBasisLabel,valueThresholds,VALUE_MAX_PLN,type StoredValueThresholds,type TenderValue,type ValueInput,type ValueThresholds} from "@/lib/tenders/value";
@@ -35,23 +36,24 @@ export function TenderValueSettings({settings,canEdit,busy,onSave}:{settings?:St
 }
 
 export function TenderValueEditor({tender,settings,canEdit,busy,onSave}:{tender:TenderValue&{id?:string;offer_deadline?:string|null};settings?:StoredValueThresholds|null;canEdit:boolean;busy:boolean;onSave:(value:ValueInput|null)=>Promise<boolean>}) {
+  const clearDraft=useContext(DraftFormContext);
   const tier=classifyTenderValue(tender,settings),[error,setError]=useState(""),[kind,setKind]=useState(tender.value_kind??"official_estimate"),[clearConfirm,setClearConfirm]=useState(false);
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),30_000);return()=>window.clearInterval(timer);},[]);
   const budgetAvailable=!!tender.offer_deadline&&Date.parse(tender.offer_deadline)<=now;
   async function submit(event:FormEvent<HTMLFormElement>){
-    event.preventDefault();const d=new FormData(event.currentTarget),basis=kind==="buyer_budget"?"gross":d.get("basis");
+    event.preventDefault();const form=event.currentTarget,d=new FormData(form),basis=kind==="buyer_budget"?"gross":d.get("basis");
     const next=parseTenderValue({amount_pln:d.get("amount"),basis,kind,source_url:d.get("source"),evidence:d.get("evidence"),confirmed:d.get("confirmed")==="on"});
     if(!next){setError("Wpisz dodatnią kwotę PLN, źródło HTTPS, opis dowodu i potwierdź dane.");return;}
     if(kind==="buyer_budget"&&!budgetAvailable){setError("Budżet można zapisać dopiero po terminie składania ofert.");return;}
-    setError("");await onSave(next);
+    setError("");if(await onSave(next))clearDraft(form);
   }
   return <section className={styles.panel}>
     <h3>Wartość zamówienia</h3>
     {tier?<><p><strong>{tier} · {currency(tender.value_pln)} {valueBasisLabel(tender.value_basis)}</strong> · {VALUE_KIND_LABELS[tender.value_kind!]}</p>
       <p className={styles.muted}><a href={tender.value_source_url!} target="_blank" rel="noreferrer">Źródło wartości ↗</a> · {tender.value_evidence}</p></>:<p className={styles.muted}>Wartość nieznana. Nie przypisujemy wielkości na podstawie wadium, kodu CPV, cen ofert ani naszego kosztorysu.</p>}
     {canEdit&&<details><summary>{tier?"Zmień lub usuń potwierdzoną wartość":"Dodaj potwierdzoną wartość"}</summary>
-      <form className={styles.stack} onSubmit={submit}>
+      <form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={submit}>
         <label className={styles.field}>Podstawa danych<select name="kind" value={kind} onChange={event=>setKind(event.target.value as typeof kind)}>
           {Object.entries(VALUE_KIND_LABELS).map(([id,label])=><option key={id} value={id} disabled={id==="buyer_budget"&&!budgetAvailable}>{label}{id==="buyer_budget"&&!budgetAvailable?" (dopiero po terminie ofert)":""}</option>)}
         </select></label>

@@ -117,3 +117,28 @@ describe("TenderLoop clarification drafts", () => {
     expect(await draftTenderQuestions(tender, [doc("a", null), doc("b", "")])).toEqual([]);
   });
 });
+
+describe('TenderLoop coverage beyond first twelve sources',()=>{
+ it('finds the same conflict at the end and separately reports local and external coverage',async()=>{
+  vi.stubEnv('TENDER_QUESTIONS_GEMINI_ENABLED','');
+  const fillings=Array.from({length:12},(_,i)=>doc('f'+i,'Opis organizacji placu budowy i harmonogram prac.'));
+  const pair=[doc('a','Termin składania ofert: 05.01.2027 09:00.'),doc('b','Termin składania ofert: 08.01.2027 09:00.')];
+  const report=vi.fn();const result=await draftTenderQuestions(tender,[...fillings,...pair],undefined,undefined,report);
+  expect(result).toHaveLength(1);expect(report).toHaveBeenCalledWith(expect.objectContaining({localDocuments:14,series:14,omitted:[],aiDocuments:0}));
+ });
+ it('selects latest exact title despite different version row IDs, and leaves conflicting versions unanalysed',async()=>{
+  vi.stubEnv('TENDER_QUESTIONS_GEMINI_ENABLED','');
+  const latest={...doc('latest','Termin składania ofert: 05.01.2027 09:00.',2),title:'SWZ'};
+  const old={...doc('old','Termin składania ofert: 08.01.2027 09:00.',1),title:'swz'};
+  const ref=doc('ref','Termin składania ofert: 05.01.2027 09:00.');
+  expect(await draftTenderQuestions(tender,[old,ref,latest])).toHaveLength(0);
+  const report=vi.fn();await draftTenderQuestions(tender,[latest,{...latest,id:'other',content_excerpt:'Termin składania ofert: 09.01.2027 09:00.'},ref],undefined,undefined,report);
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({ambiguousSeries:1,localDocuments:1}));
+ });
+ it('skips saved exact drafts and marks omitted local items',async()=>{
+  vi.stubEnv('TENDER_QUESTIONS_GEMINI_ENABLED','');
+  const pair=[doc('a','Termin składania ofert: 05.01.2027 09:00.'),doc('b','Termin składania ofert: 08.01.2027 09:00.')];
+  const generated=await draftTenderQuestions(tender,pair);expect(generated).toHaveLength(1);
+  const report=vi.fn();const result=await draftTenderQuestions(tender,[...pair,doc('missing',null)],undefined,undefined,report,generated.map(x=>x.dedupe_key));expect(result).toHaveLength(0);expect(report.mock.calls[0][0].omitted[0].reason).toContain('Brak');
+ });
+});

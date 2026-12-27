@@ -698,3 +698,21 @@ it("preserves organization history during generic formal checklist changes",asyn
  expect((await POST(post({action:"update",caseVersion:version,patch:{formal_checklist:{fit_scope:false}}}))).status).toBe(200);
  expect(u.update).toHaveBeenCalledWith({formal_checklist:{fit_scope:false,organization_book:book}});
 });
+
+
+describe("TenderLoop detail history",()=>{
+ it("requires exact company membership and validates pagination before reading the history table",async()=>{
+  mock.membership.mockResolvedValueOnce(null);
+  expect((await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=detail-history&kind=questions&page=1`))).status).toBe(403);
+  expect(mock.service).not.toHaveBeenCalled();
+  mock.from.mockReturnValueOnce(query({id:tenderId}));
+  expect((await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=detail-history&kind=questions&page=301`))).status).toBe(400);
+ });
+ it("uses bounded stable pages scoped to workspace and tender instead of silently omitting questions",async()=>{
+  const tender=query({id:tenderId});const history=query(null) as ReturnType<typeof query>&{range:ReturnType<typeof vi.fn>};
+  history.range=vi.fn().mockResolvedValue({data:[{id:"q",title:"Pytanie",version:1}],count:151,error:null});
+  mock.from.mockReturnValueOnce(tender).mockReturnValueOnce(history);
+  const response=await GET(new Request(`${url}?workspaceId=${workspaceId}&tenderId=${tenderId}&format=detail-history&kind=questions&page=5`));
+  expect(response.status).toBe(200);expect(history.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(history.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(history.range).toHaveBeenCalledWith(150,179);expect(await response.json()).toMatchObject({total:151,page:5,size:30,hasMore:false,rows:[{id:"q"}]});
+ });
+});
