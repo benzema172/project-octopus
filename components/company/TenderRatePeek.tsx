@@ -1,5 +1,6 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {usePreviewInteraction} from "./usePreviewInteraction";
 import {createPortal} from "react-dom";
 import type {RatePreview} from "@/lib/tenders/rate-preview";
 import {ARCHIVE_BASES,type ArchivedRateMatch} from "@/lib/tenders/rate-archive";
@@ -10,8 +11,10 @@ type Result={matches:Match[];matched:number;checkedCases:number;checkedRows:numb
 const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const cost=(n:number|null)=>n===null?"nie wydzielono":money.format(n);
 const today=(v:string)=>new Date(v).toLocaleDateString("pl-PL",{timeZone:"Europe/Warsaw"});
-export default function TenderRatePeek({workspaceId,tenderId,row}:{workspaceId:string;tenderId:string;row:{id:string;label:string;unit:string;quantity:number}}){
- const anchor=useRef<HTMLSpanElement>(null),[open,setOpen]=useState(false),[pinned,setPinned]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null),[data,setData]=useState<Result|null>(null),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+function RatePeek({workspaceId,tenderId,row}:{workspaceId:string;tenderId:string;row:{id:string;label:string;unit:string;quantity:number}}){
+ const anchor=useRef<HTMLSpanElement>(null),[pinned,setPinned]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null),[data,setData]=useState<Result|null>(null),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+ const close=useCallback(()=>setPinned(false),[]);
+ const {open,setPanel,setTrigger,focusPanel,enter,leave,focus,blur,dismiss}=usePreviewInteraction({pinned,onDismiss:close});
  const ready=row.label.trim().length>=3&&row.label.length<=250&&row.unit.trim().length>0&&row.unit.length<=24;
  const popupId="rate-peek-"+row.id;
  const url="/api/company/tenders/rate-preview?"+new URLSearchParams({workspaceId,tenderId,label:row.label,unit:row.unit});
@@ -19,9 +22,7 @@ export default function TenderRatePeek({workspaceId,tenderId,row}:{workspaceId:s
   if(!open)return;
   function place(){const a=anchor.current?.getBoundingClientRect();if(!a)return;const width=Math.min(465,window.innerWidth-16),below=window.innerHeight-a.bottom-12,above=a.top-12;setPos({left:Math.max(8,Math.min(a.left,window.innerWidth-width-8)),...(below>=250||below>=above?{top:a.bottom+6,maxHeight:Math.max(80,below)}:{bottom:window.innerHeight-a.top+6,maxHeight:Math.max(80,above)}),width});}
   place();window.addEventListener("resize",place);window.addEventListener("scroll",place,true);
-  function escape(e:KeyboardEvent){if(e.key==="Escape"){setOpen(false);setPinned(false);}}
-  window.addEventListener("keydown",escape);
-  return()=>{window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);window.removeEventListener("keydown",escape);};
+  return()=>{window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);};
  },[open]);
  useEffect(()=>{
   if(!open||!ready||data)return;
@@ -29,10 +30,10 @@ export default function TenderRatePeek({workspaceId,tenderId,row}:{workspaceId:s
   return()=>{clearTimeout(timer);ctrl.abort();};
  },[open,ready,url,data,retry]);
  if(!ready)return <>{row.label}</>;
- return <><span ref={anchor} className={s.rateAnchor} onPointerEnter={e=>{if(e.pointerType==="mouse")setOpen(true);}} onPointerLeave={()=>{if(!pinned)setOpen(false);}}>
-  <span>{row.label}</span><button type="button" className={s.ratePeekButton} aria-label={"Historia cen: "+row.label} aria-expanded={open} aria-controls={open?popupId:undefined} onFocus={()=>setOpen(true)} onBlur={()=>{if(!pinned)setOpen(false);}} onClick={()=>{if(pinned){setPinned(false);setOpen(false);}else{setPinned(true);setOpen(true);}}}>◷ <span>Historia cen</span></button>
- </span>{open&&pos&&createPortal(<section id={popupId} role="region" aria-label="Historyczne ceny pozycji" className={s.ratePopover} style={pos}>
-  <header><strong>Historyczne ceny jednostkowe</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd cen" onClick={()=>{setPinned(false);setOpen(false);}}>×</button>}</header>
+ return <><span ref={anchor} className={s.rateAnchor} onPointerEnter={enter} onPointerLeave={leave}>
+  <span>{row.label}</span><button ref={setTrigger} type="button" className={s.ratePeekButton} aria-label={"Historia cen: "+row.label} aria-expanded={open} aria-controls={open?popupId:undefined} onFocus={focus} onBlur={blur} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();if(pinned)dismiss(false);else{setPinned(true);focusPanel();}}}} onClick={e=>{if(pinned)dismiss(false);else{setPinned(true);if(e.detail===0)focusPanel();}}}>◷ <span>Historia cen</span></button>
+ </span>{open&&pos&&createPortal(<section ref={setPanel} id={popupId} tabIndex={0} onPointerEnter={enter} onPointerLeave={leave} onFocus={focus} onBlur={blur} role="region" aria-label="Historyczne ceny pozycji" className={s.ratePopover} style={pos}>
+  <header><strong>Historyczne ceny jednostkowe</strong><button type="button" className={base.button} aria-label="Zamknij podgląd cen" onClick={()=>dismiss(true)}>×</button></header>
   <p>{row.label} · {row.unit}</p>
   {!pinned&&<small>Kliknij „Historia cen”, aby zatrzymać podgląd.</small>}
   {!data&&!error&&<p role="status">Szukam podobnych pozycji w zapisanych kosztorysach…</p>}
@@ -52,3 +53,5 @@ export default function TenderRatePeek({workspaceId,tenderId,row}:{workspaceId:s
   <small>Wyłącznie podgląd. Nie zmieniono Twoich cen.</small>
  </section>,document.body)}</>;
 }
+
+export default function TenderRatePeek(props:Parameters<typeof RatePeek>[0]){return <RatePeek key={JSON.stringify([props.workspaceId,props.tenderId,props.row.id,props.row.label,props.row.unit])} {...props}/>;}

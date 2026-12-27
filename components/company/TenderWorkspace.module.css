@@ -51,3 +51,20 @@
 @media(max-width:1050px){.navButton>span.navIcon{width:29px;height:29px;flex-basis:29px}.navButton{gap:7px;padding:8px 9px;min-height:48px}.navButton small{display:none}}
 @media(max-width:720px){.navigation,.navigation[data-selected=true]{grid-template-columns:repeat(2,minmax(0,1fr))}.navButton{min-height:48px;padding:7px 8px}.navButton strong{font-size:.80rem}.navCount{font-size:.69rem;padding:2px 5px}.briefStats{gap:7px}.briefTile{min-height:66px;padding:9px 10px;gap:4px}.briefTile small{font-size:.68rem}.briefTile strong{font-size:1.3rem}.briefTile svg{padding:6px;width:17px;height:17px}}
 @media(prefers-reduced-motion:no-preference){.navButton,.briefTile{transition:background .15s,border-color .15s,box-shadow .15s}}
+/* Final UX audit: one compact, scrollable navigation rail; all destinations remain keyboard reachable. */
+.navigation,.navigation[data-selected=true]{display:flex;align-items:stretch;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;scroll-padding-inline:6px;max-width:100%;min-width:0}
+.navButton{flex:1 0 124px;padding:8px;min-height:48px;gap:6px}
+.navButton strong{font-size:.82rem;overflow-wrap:normal;word-break:normal;hyphens:auto}
+.navButton>span.navIcon{width:26px;height:26px;flex-basis:26px}
+.navButton small{display:none}
+.navCount{padding:2px 5px}
+.nextDecision{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:center;gap:10px;padding:11px 12px;border:1px solid #d6ceef;border-left:4px solid #6256c8;border-radius:10px;background:#f7f5fd;min-width:0}
+.nextDecision>div:first-child{display:grid;gap:3px;min-width:0}
+.nextDecision small{color:#554b79;font-size:.73rem;font-weight:650;text-transform:uppercase;letter-spacing:.04em}
+.nextDecision strong{color:#332957;font-size:.88rem}
+.nextDecision span{color:#625976;font-size:.76rem;overflow-wrap:anywhere}
+.decisionButtons{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:7px;min-width:0}
+.otherDecisions{min-width:0;max-width:100%}.otherDecisions summary{cursor:pointer;font-size:.82rem;font-weight:650;color:#5145a8;padding:8px 6px}
+.otherDecisions[open]{flex-basis:100%}.otherDecisions>div{justify-content:flex-end;padding:6px 0}
+@media(min-width:1500px){.navButton{flex-basis:145px}.navButton small{display:block;font-size:.68rem}}
+@media(max-width:720px){.navButton{flex:0 0 auto;min-height:44px;padding:7px 9px}.navButton>span.navIcon{width:24px;height:24px;flex-basis:24px}.navButton strong{white-space:nowrap;font-size:.78rem}.navigation{padding:5px;gap:4px}.nextDecision{grid-template-columns:minmax(0,1fr);padding:9px;gap:8px}.decisionButtons{justify-content:flex-start}.decisionButtons>button:first-child{width:100%;text-align:left;justify-content:center;white-space:normal}.detailNavigation{gap:4px;padding:5px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.detailNavigation button{padding:6px;font-size:.78rem;min-height:38px;overflow-wrap:anywhere}}

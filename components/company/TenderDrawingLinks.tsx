@@ -1,5 +1,6 @@
 "use client";
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useId,useRef,useState} from 'react';
+import {usePreviewInteraction} from './usePreviewInteraction';
 import {createPortal} from 'react-dom';
 import {canCompareQuantity,type DrawingLabel,type DrawingMatch,type DrawingCostRow} from '@/lib/tenders/drawing-estimate-links';
 import {drawingLabelCitation,OCR_MIN_REVIEW_CONFIDENCE} from '@/lib/tenders/drawing-ocr-layout';
@@ -22,23 +23,22 @@ export function DrawingMatchRows({matches,revision,compact=false}:{matches:Drawi
 export type LabelWithMatches={label:DrawingLabel;matches:DrawingMatch[]};
 // SVG interaction is isolated from measurement clicks. No network request on hover.
 export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClose}:{entry:LabelWithMatches;revision:number;pinned:boolean;otherPinned:boolean;onSelect:()=>void;onClose:()=>void}){
- const ref=useRef<SVGRectElement>(null),[hover,setHover]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null);
- const open=pinned||hover&&!otherPinned;
+ const ref=useRef<SVGRectElement>(null),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null);
+ const popupId=useId();
+ const {open,setPanel,setTrigger,focusPanel,enter,leave,focus,blur,dismiss}=usePreviewInteraction({pinned,onDismiss:onClose,enabled:!otherPinned});
  useEffect(()=>{
   if(!open)return;
   function place(){const a=ref.current?.getBoundingClientRect();if(!a)return;const w=Math.min(440,window.innerWidth-16),below=window.innerHeight-a.bottom-12,above=a.top-12;
    setPos({left:Math.max(8,Math.min(a.left,window.innerWidth-w-8)),...(below>=240||below>=above?{top:a.bottom+5,maxHeight:Math.max(60,below)}:{bottom:window.innerHeight-a.top+5,maxHeight:Math.max(60,above)}),width:w});}
   place();window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
-  function close(e:KeyboardEvent){if(e.key==='Escape'){setHover(false);onClose();}}
-  window.addEventListener('keydown',close);
-  return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);window.removeEventListener('keydown',close);};
- },[open,onClose]);
+  return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);};
+ },[open]);
  const l=entry.label;
- const select=()=>{if(pinned){setHover(false);onClose();}else onSelect();};
- return <><rect ref={ref} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot+" "+(entry.matches.some(m=>m.kind==="user_reviewed")?s.reviewedHotspot:l.ocr?s.ocrHotspot:"")} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} onPointerEnter={e=>{if(e.pointerType==='mouse')setHover(true);}} onPointerLeave={()=>{setHover(false);}} onFocus={()=>setHover(true)} onBlur={()=>{setHover(false);}} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}}}>
+ const select=(keyboard=false)=>{if(pinned)dismiss(false);else{onSelect();if(keyboard)focusPanel();}};
+ return <><rect ref={node=>{ref.current=node;setTrigger(node);}} x={l.x} y={l.y} width={l.w} height={l.h} className={s.hotspot+" "+(entry.matches.some(m=>m.kind==="user_reviewed")?s.reviewedHotspot:l.ocr?s.ocrHotspot:"")} tabIndex={0} role="button" aria-label={'Powiązania kosztorysowe: '+l.text} aria-expanded={open} aria-controls={open?popupId:undefined} onPointerEnter={enter} onPointerLeave={leave} onFocus={focus} onBlur={blur} onClick={e=>{e.stopPropagation();select();}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(true);}}}>
   <title>{l.text}</title>
- </rect>{open&&pos&&createPortal(<section className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
-  <header><strong>{l.text}</strong>{pinned&&<button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>{setHover(false);onClose();}}>×</button>}</header>
+ </rect>{open&&pos&&createPortal(<section id={popupId} ref={setPanel} tabIndex={0} onPointerEnter={enter} onPointerLeave={leave} onFocus={focus} onBlur={blur} className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
+  <header><strong>{l.text}</strong><button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>dismiss(true)}>×</button></header>
   {l.ocr&&<small>{drawingLabelCitation(l)}. {l.ocr.confidence<OCR_MIN_REVIEW_CONFIDENCE?"Niska pewność: nie zatwierdzamy tego odczytu.":"Zweryfikuj odczyt z rysunkiem."}</small>}
   <DrawingMatchRows matches={entry.matches} revision={revision} compact/>
  </section>,document.body)}</>;
