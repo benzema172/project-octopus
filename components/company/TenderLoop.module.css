@@ -233,3 +233,6 @@
 .documentRevisionPanel{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
 
 .shell .cardTitle{min-height:32px}@media(max-width:600px){.shell .cardTitle{min-height:44px}}
+
+.coverageCompact{display:none}
+@media(max-width:600px){.shell [data-tender-coverage-strip=true] .coverageFull{display:none}.shell [data-tender-coverage-strip=true] .coverageCompact{display:block;color:#615b6d;font-size:.73rem}.shell [data-tender-coverage-strip=true]{padding:7px 9px;min-width:0}.shell [data-tender-coverage-strip=true] strong{font-size:.77rem}.shell [data-tender-coverage-strip=true] .button{font-size:.72rem;min-height:44px;padding:5px 7px}.shell [data-tender-coverage-strip=true]>small{font-size:.7rem;line-height:1.2}}

@@ -93,6 +93,8 @@ export default function TenderEstimate({workspaceId,userId,tenderId,canWrite,onS
   },[query,reload]);
   const passages=useMemo(()=>collectLocalDocumentPassages(documents??[]),[documents]);
   const scrolledTarget=useRef<string|null>(null);
+  const mobileOverview=useRef(false);
+  useEffect(()=>{if(loading||!draft||targetRow||mobileOverview.current||!window.matchMedia("(max-width:720px)").matches)return;const frame=requestAnimationFrame(()=>{const section=document.querySelector('section[aria-label="Kosztorys przetargu"]');if(section){section.scrollIntoView({block:"start",behavior:"auto"});mobileOverview.current=true;}});return()=>cancelAnimationFrame(frame);},[loading,draft,targetRow]);
   useEffect(()=>{if(!loading&&draft&&targetRow&&scrolledTarget.current!==targetRow.id){const e=document.getElementById(estimateRowAnchor(targetRow.id));if(e){e.focus({preventScroll:true});e.scrollIntoView({block:"start"});scrolledTarget.current=targetRow.id;}}},[loading,draft,targetRow]);
   const editingRowId=row?.id;
   useEffect(()=>{if(editingRowId){const editor=document.getElementById("tender-estimate-row-editor");editor?.focus({preventScroll:true});editor?.scrollIntoView({block:"start"});}},[editingRowId]);
@@ -132,7 +134,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,canWrite,onS
     const a=document.createElement("a");a.href=url;a.download=`TenderLoop-${tab}-${dirty?"roboczy":"zapisany"}.csv`;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className={`${base.shell} ${base.panel}`} aria-label="Kosztorys przetargu" aria-busy={loading||saving}>
-    <div className={base.toolbar}><div><h2>Kosztorys</h2><p className={base.muted}>Trzy porównywalne warianty. Koszty bezpośrednie netto (materiały, robocizna, sprzęt, logistyka i pozostałe wydatki), narzut i zysk osobno.</p></div>
+    <div className={base.toolbar+" "+s.compactHeader}><div><h2>Kosztorys</h2><p className={s.estimateIntro}>Trzy warianty · koszty bezpośrednie netto · narzut i zysk osobno.</p></div>
       <div className={base.actions}>
         <button type="button" className={base.button} disabled={loading||saving} onClick={()=>{if(unsaved&&!window.confirm("Odrzucić niezapisane zmiany?"))return;setLoading(true);setRow(null);setScope("");setScopeSource("");setPreview(null);setImportIndex(null);setAcceptCosts(false);setError("");setNotice("");setReload(n=>n+1);}}>Wczytaj ponownie</button>
         {canWrite&&<button type="button" className={base.primary} disabled={loading||saving||!dirty||!!row||conflict} onClick={save}>Zapisz kosztorys</button>}
@@ -141,7 +143,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,canWrite,onS
     {error&&<p className={base.alert} role="alert">{error}{conflict&&" Niezapisane pozycje możesz pobrać w CSV."}</p>}
     {notice&&<p className={base.notice} role="status">{notice}</p>}
     {loading&&<p role="status">Wczytywanie kosztorysu…</p>}
-    {!loading&&draft&&<><div className={s.variantGrid} role="group" aria-label="Wariant kosztorysu">{V.map(([key,label])=><button type="button" key={key} className={s.variant} data-variant={key} aria-pressed={tab===key} onClick={()=>setTab(key)}><strong>{label}</strong><span className={s.cardTotal}>{display(result?.variants[key].directCost)}</span><small>{draft.rows.filter(item=>item.applies_to.includes(key)).length} poz. · {result?.variants[key].pendingRows.length??0} bez potwierdzonej ceny</small><span className={s.cardOffer}>Oferta netto: {display(result?.variants[key].total)}</span></button>)}</div>
+    {!loading&&draft&&<><div className={s.variantGrid} role="group" aria-label="Wariant kosztorysu">{V.map(([key,label])=><button type="button" key={key} className={s.variant} data-variant={key} aria-pressed={tab===key} onClick={()=>setTab(key)}><strong>{label}</strong><span className={s.cardTotal}>{display(result?.variants[key].directCost)}</span><small>{draft.rows.filter(item=>item.applies_to.includes(key)).length} poz. · <span className={s.pendingFullLabel}>{result?.variants[key].pendingRows.length??0} bez potwierdzonej ceny</span><span className={s.pendingShortLabel}>{result?.variants[key].pendingRows.length??0} do wyceny</span></small><span className={s.cardOffer}>Oferta netto: {display(result?.variants[key].total)}</span></button>)}</div>
     <details className={s.editor}><summary><strong>Stawka, narzut, zysk i symulacja oferty</strong><small> · {draft.labor_rate.toLocaleString("pl-PL")} zł/r-g · narzut {draft.overhead}% · zysk {draft.profit}%</small></summary><div className={s.groupBody}>
 <div className={s.grid}>{([["labor_rate","Stawka robocizny (zł/r-g)"],["overhead","Narzut (%)"],["profit","Zysk (%)"]] as const).map(([k,label])=><label key={k} className={base.field}>{label}<input type="number" step="any" min={0} value={draft[k]} disabled={!canWrite||saving} onChange={event=>{const n=Number(event.target.value);if(Number.isFinite(n)&&n>=0)setDraft({...draft,[k]:n,scope_checks:k==="labor_rate"&&n!==draft.labor_rate?{}:draft.scope_checks});}}/></label>)}</div>
     <p className={base.muted}>Narzut od kosztu bezpośredniego, zysk od kosztu bezpośredniego powiększonego o narzut.</p>
