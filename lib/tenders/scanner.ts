@@ -16,6 +16,7 @@ import {extractNoticePlanReference,type NoticePlanReference} from "./notice-plan
 import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
+import {parcelHint} from "./worksite-parcel-hint";
 import { isBzpProvince,isRegionalWindow,regionalWindowRange,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
@@ -164,7 +165,20 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
   const scopeSections=[...text.matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
   const description=scopeSections.join("; ");
   const explicit=[...text.matchAll(/(?:miejsce realizacji zamówienia|miejsce wykonania zamówienia|miejsce świadczenia usług|lokalizacja inwestycji|adres inwestycji)\s*:\s*([^;]{2,250}?)(?=\s+\d(?:\.\d){0,2}\.\)?\s|(?<!\b(?:ul|al|pl|os|dz|gm|m|woj|nr|św|dr|prof|gen|im|ks|np|ewid))\.(?=\s*[A-ZĄĆĘŁŃÓŚŹŻ]|$)|;|$)/giu)].map(m=>m[1].trim()).filter(Boolean);
-  const base=extractWorksite({title,officialPlaces:explicit,scope:description,storedLocation});
+  let base=extractWorksite({title,officialPlaces:explicit,scope:description,storedLocation});
+  // When the title admits multiple registry localities, a single, explicit
+  // cadastral scope can disambiguate it. Require the candidate to be the same
+  // registry identity as one of the title aliases, never replace a different
+  // worksite, explicit performance field, area or multi-site result.
+  if(!explicit.length&&scopeSections.length===1&&base.location_review_status==="ambiguous"&&base.work_location){
+    const hint=parcelHint(title,text);
+    if(hint){const hit=lookupRegistry(hint.region,{commune:hint.commune}),prior=lookupRegistry(base.work_location).all;
+      if(hit.matching.length===1&&!hit.outsideCollision&&prior.some(r=>r[1]===hit.matching[0][1])){
+        const refined=extractWorksite({title,officialPlaces:[hint.region+", gmina "+hint.commune],scope:description,storedLocation});
+        if(refined.location_review_status==="located")base={...refined,location_review_source:"Jednoznaczny opis działki i gminy w ogłoszeniu BZP + "+refined.location_registry};
+      }
+    }
+  }
   if(scopeSections.length>1){
     const multi=combineWorksiteLots(scopeSections.map(scope=>extractWorksite({title:"",scope})));
     if(multi){
