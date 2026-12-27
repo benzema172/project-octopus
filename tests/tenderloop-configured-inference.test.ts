@@ -18,3 +18,18 @@ it("valid structured result with reported usage but configured cost remains unkn
  const f=vi.fn().mockResolvedValue(Response.json({usageMetadata:{promptTokenCount:111,candidatesTokenCount:5,totalTokenCount:116},candidates:[{finishReason:"STOP",content:{parts:[{text:'{"concepts":["water"]}'}]}}]}));vi.stubGlobal("fetch",f);let receipt:InferenceReceipt|undefined;
  expect(await configuredInference({...input,report:r=>receipt=r})).toEqual({concepts:["water"]});expect(receipt).toMatchObject({status:"complete",costUsd:null,usage:{input:111,output:5,total:116},outputLimit:128});
 });
+
+it("never substitutes a partial AI selection for a deterministic evidence result",async()=>{
+ for(const candidate of [{finishReason:"MAX_TOKENS",tokens:5},{finishReason:"STOP",tokens:129},{finishReason:undefined,tokens:5}]){
+  const f=vi.fn().mockResolvedValue(Response.json({usageMetadata:{candidatesTokenCount:candidate.tokens},candidates:[{finishReason:candidate.finishReason,content:{parts:[{text:'{"concepts":["water"]}'}]}}]}));
+  vi.stubGlobal("fetch",f);let receipt:InferenceReceipt|undefined;const parse=vi.fn(JSON.parse);
+  expect(await configuredInference({...input,parse,report:r=>receipt=r})).toBeNull();
+  expect(receipt).toMatchObject({status:"partial",reason:"truncated",calls:1});expect(parse).not.toHaveBeenCalled();expect(f).toHaveBeenCalledOnce();
+ }
+});
+it("permits explicitly partial OCR preview without describing it as complete",async()=>{
+ const f=vi.fn().mockResolvedValue(Response.json({candidates:[{finishReason:"MAX_TOKENS",content:{parts:[{text:'{"text":"Fragment","unreadable":true}'}]}}]}));
+ vi.stubGlobal("fetch",f);let receipt:InferenceReceipt|undefined;
+ expect(await configuredInference({...input,task:"ocr",sourceTexts:[],imageBytes:2048,pages:1,report:r=>receipt=r})).toEqual({text:"Fragment",unreadable:true});
+ expect(receipt).toMatchObject({status:"partial",reason:"truncated",calls:1});
+});

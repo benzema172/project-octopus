@@ -35,7 +35,7 @@ it("does not cross into another tender or send when readonly",async()=>{
  const body=await (await POST(req({useAi:true}))).json();expect(body.mode).toBe("search");expect(body.aiUnavailable).toBe(true);expect(f).not.toHaveBeenCalled();
 });
 it("configured Gemini chooses exact source indices only; tampering falls back and no metadata is sent",async()=>{
- const f=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"ids":[1]}' }]}}]}))).mockResolvedValueOnce(new Response(JSON.stringify({candidates:[{content:{parts:[{text:'{"ids":[999]}' }]}}]})));vi.stubGlobal("fetch",f);
+ const f=vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({candidates:[{finishReason:"STOP",content:{parts:[{text:'{"ids":[1]}' }]}}]}))).mockResolvedValueOnce(new Response(JSON.stringify({candidates:[{finishReason:"STOP",content:{parts:[{text:'{"ids":[999]}' }]}}]})));vi.stubGlobal("fetch",f);
  for(let i=0;i<2;i++){mock.from.mockReturnValueOnce(builder({id:tenderId,status:"detailed"})).mockReturnValueOnce(builder(docs));const body=await (await POST(req({useAi:true}))).json();expect(body.mode).toBe(i===0?"ai-evidence":"search");expect(body.citations.every((c:{quote:string})=>docs.some(d=>d.content_excerpt.includes(c.quote)))).toBe(true);}
  const sent=JSON.parse(f.mock.calls[0][1].body);expect(sent.contents[0].parts[0].text).not.toContain("https://example.test/swz");expect(sent.contents[0].parts[0].text).not.toContain(workspaceId);
 });
@@ -49,3 +49,11 @@ it("rejects cross-origin and non-JSON requests without service reads",async()=>{
 it("preserves explicit page markers only from recorded PDF/OCR extraction",()=>{const sha="a".repeat(64);const docs=[{id:"native",title:"SWZ.pdf",version:1,content_excerpt:`[Wyciąg z lokalnego pliku; SHA-256: ${sha}; odczyt natywny]\n[Strona 3]\nGwarancja: 36 miesięcy.\n[Strona 5]\nGwarancja: 60 miesięcy.`},{id:"ocr",title:"Skan — OCR strona 2",version:1,content_excerpt:`[Wyciąg OCR strony 2/6; SHA-256 oryginału: ${sha}; Gemini]\nGwarancja: 48 miesięcy.`},{id:"manual",title:"Ręczny",version:1,content_excerpt:"[Strona 12]\nGwarancja: 24 miesiące."}];const r=searchDocumentExcerpts("Gwarancja",docs);expect(r.citations.find(c=>c.quote.includes("36"))?.pageLabel).toBe(3);expect(r.citations.find(c=>c.quote.includes("60"))?.pageLabel).toBe(5);expect(r.citations.find(c=>c.documentId==="ocr")?.pageLabel).toBe(2);expect(r.citations.find(c=>c.documentId==="manual")).not.toHaveProperty("pageLabel");});
 
 it("uses actual local PDF raster page marker, never manual image page",()=>{const sha="b".repeat(64);const files=[{id:"pdf",title:"Skan PDF",content_excerpt:`[Wyciąg OCR: strona 42/100 (z PDF); SHA-256 PDF: ${sha}; PDFium i Tesseract lokalnie (pol+eng); pewność nieustalona; wymaga weryfikacji]\nWadium 10000 zł.`},{id:"image",title:"Obraz",content_excerpt:`[Wyciąg OCR: strona 42/100 (numer podany ręcznie); SHA-256 obrazu: ${sha}; Tesseract lokalnie (pol+eng); pewność nieustalona]\nWadium 20000 zł.`}];const r=searchDocumentExcerpts("Wadium",files);expect(r.citations.find(c=>c.documentId==="pdf")?.pageLabel).toBe(42);expect(r.citations.find(c=>c.documentId==="image")).not.toHaveProperty("pageLabel");});
+
+it("partial provider selection keeps the original deterministic citations, no second call",async()=>{
+ const f=vi.fn().mockResolvedValue(Response.json({candidates:[{finishReason:"MAX_TOKENS",content:{parts:[{text:'{"ids":[1]}'}]}}]}));vi.stubGlobal("fetch",f);
+ mock.from.mockReturnValueOnce(builder({id:tenderId,status:"detailed"})).mockReturnValueOnce(builder(docs));
+ const result=await (await POST(req({useAi:true}))).json();
+ expect(result).toMatchObject({mode:"search",aiUnavailable:true,receipt:{status:"partial",calls:1}});
+ expect(result.citations).toHaveLength(2);expect(f).toHaveBeenCalledOnce();
+});
