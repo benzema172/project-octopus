@@ -44,3 +44,11 @@
 
 .estimateIntro{font-size:.84rem;color:#625b73;line-height:1.35}.pendingShortLabel{display:none}
 @media(max-width:600px){.compactHeader{gap:5px}.compactHeader h2{font-size:1.1rem}.estimateIntro{font-size:.74rem;line-height:1.3}.variantGrid{gap:4px}.variant{min-height:50px;padding:6px 7px;line-height:1.2;gap:2px 6px;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr)}.variant>strong{font-size:.83rem}.variant>small{font-size:.66rem}.variant .cardTotal{font-size:.91rem;overflow-wrap:anywhere}.variant .cardOffer{font-size:.66rem}.pendingFullLabel{display:none}.pendingShortLabel{display:inline}}
+
+/* Contextual variant navigation: no separate control panel or repeated column. */
+.table{min-width:540px}
+.variantLinks{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:6px 0;min-width:0}
+.variantLinks button{min-height:34px;padding:4px 8px;font-size:.73rem;line-height:1.15;white-space:normal}
+.currentVariant{display:inline-flex;align-items:center;background:#e8e1f3;color:#4d376c;border-radius:8px;padding:5px 8px;font-size:.73rem;font-weight:650}
+.variantStatus{margin:0;color:#59456e;font-size:.85rem;overflow-wrap:anywhere;line-height:1.4}
+@media(max-width:720px){.table .variantLinks>button{min-height:44px!important}.variantLinks{gap:4px}.currentVariant{min-height:28px}}
