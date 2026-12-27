@@ -1,7 +1,7 @@
 /** Native browser AI only; no fetch, cloud fallback, account key, or persistence. */
 import {checkInput,INFERENCE_PRESETS,inferenceGuard,inputSize,unknownUsage,type InferencePreset,type InferenceReceipt} from './inference-budget';
 import type {FreeAiTask} from './free-ai';
-export const LOCAL_AI_TASKS:Record<FreeAiTask,string>={search:'Suggest search synonyms and possible Polish procurement CPV codes as hypotheses; do not claim to search notices.',scope:'Identify construction, sanitary, electrical, road and subcontracting work; flag uncertainty.',formal:'Extract deadlines, bid securities, criteria and eligibility only if in the text; otherwise unknown.',summary:'Summarize scope and risks; separate evidence from hypotheses.',questions:'Suggest neutral clarification questions about actual ambiguities. Do not send anything.',costs:'Identify possible missing cost categories, logistics and technology. Never guess prices or quantities.',change:'Compare before/after excerpts; list explicit changes and possible effects on deadline, scope and costs.'};
+export const LOCAL_AI_TASKS:Record<Exclude<FreeAiTask,'verify'>,string>={search:'Suggest search synonyms and possible Polish procurement CPV codes as hypotheses; do not claim to search notices.',scope:'Identify construction, sanitary, electrical, road and subcontracting work; flag uncertainty.',formal:'Extract deadlines, bid securities, criteria and eligibility only if in the text; otherwise unknown.',summary:'Summarize scope and risks; separate evidence from hypotheses.',questions:'Suggest neutral clarification questions about actual ambiguities. Do not send anything.',costs:'Identify possible missing cost categories, logistics and technology. Never guess prices or quantities.',change:'Compare before/after excerpts; list explicit changes and possible effects on deadline, scope and costs.'};
 export type LocalAiPart='model'|'pl-en'|'en-pl';
 export type LocalAvailability='available'|'downloadable'|'downloading'|'unavailable';
 type ModelApi={availability(options:unknown):Promise<unknown>;create(options:unknown):Promise<ModelSession>};
@@ -26,7 +26,7 @@ async function translate(part:'pl-en'|'en-pl',value:string,signal:AbortSignal,ap
  if(!apis.Translator)throw Error('Tłumacz lokalny niedostępny.');
  const s=await apis.Translator.create({...opts(part),signal});try{const result=await s.translate(value,{signal});if(typeof result!=='string'||!result.trim()||result.length>14000)throw Error('Tłumaczenie niepełne lub za długie.');return result;}finally{s.destroy();}
 }
-export async function runLocalAi(text:string,task:FreeAiTask,language:'pl'|'en',signal:AbortSignal,apis:LocalApis=browserApis(),budget?:InferencePreset){
+export async function runLocalAi(text:string,task:Exclude<FreeAiTask,'verify'>,language:'pl'|'en',signal:AbortSignal,apis:LocalApis=browserApis(),budget?:InferencePreset){
  if(typeof text!=='string'||text.trim().length<15||text.length>5000||!Object.hasOwn(LOCAL_AI_TASKS,task)||(language!=='pl'&&language!=='en'))throw Error('Wprowadź poprawny fragment 15–5000 znaków i wybierz zadanie.');
  if(signal.aborted)throw Error('Anulowano analizę.');
  const preset=budget??'standard',limits=INFERENCE_PRESETS[preset];checkInput(text,preset);

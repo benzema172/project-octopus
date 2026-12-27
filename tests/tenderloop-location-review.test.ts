@@ -81,3 +81,17 @@ describe("offline repair for terminal public titles",()=>{
   expect(event.insert).toHaveBeenCalledTimes(2);
  });
 });
+
+it('keeps verified administrative qualifier for a deferred exact-original locality lookup',async()=>{
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['eq','is','in','or','order','limit','select'])read[k]=vi.fn(()=>read);
+  read.returns=vi.fn(async()=>({data:[{id:'case',source:'bzp',external_id:'test',title:'Remont drogi w Łomnicy',work_location:'Łomnica, gmina Mysłakowice, woj. dolnośląskie',location_review_source:'oryginał BZP – kwalifikator miejsca robót',latitude:null,longitude:null,location_accuracy_km:null,location_review_address:null,updated_at:now.toISOString(),location_review_attempts:0}],error:null}));
+  const write:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['eq','is','update','select'])write[k]=vi.fn(()=>write);write.maybeSingle=vi.fn(async()=>({data:{id:'case'},error:null}));
+  const event={insert:vi.fn(async()=>({error:null}))},db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(write).mockReturnValueOnce(event)};
+  const net=vi.fn(async(input:URL)=>{expect(input.searchParams.get('address')).toBe('Łomnica');return Response.json({type:'city','found objects':2,results:{
+    '1':{city:'Łomnica',commune:'Mysłakowice',county:'karkonoski',voivodeship:'dolnośląskie',x:'15.81',y:'50.85',simc:'0123456',accuracy:'1'},
+    '2':{city:'Łomnica',commune:'Trzcianka',county:'czarnkowsko-trzcianecki',voivodeship:'wielkopolskie',x:'16.5',y:'53.03',simc:'0123457',accuracy:'1'}
+  }})});
+  const result=await reviewPendingLocations({db:db as unknown as Parameters<typeof reviewPendingLocations>[0]['db'],workspaceId:'tenant',settings:defaults,now,notices:[],geocodeFetch:net as unknown as typeof fetch,maxLookups:1});
+  expect(result).toMatchObject({checked:1,located:1,outside:1});expect(net).toHaveBeenCalledTimes(1);
+  expect(write.update).toHaveBeenCalledWith(expect.objectContaining({latitude:50.85,longitude:15.81,location_review_status:'located',location_accuracy_km:5,distance_km:null,location_review_source:expect.stringContaining('kwalifikator miejsca robót')}));
+});

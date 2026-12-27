@@ -4,6 +4,7 @@ import type {DocumentCitation,searchDocumentExcerpts} from "@/lib/tenders/docume
 import type {InferenceReceipt} from "@/lib/tenders/inference-budget";
 import {TenderInferenceReceipt} from "./TenderInferenceReceipt";
 import styles from "./TenderLoop.module.css";
+import TenderActivityMark from "./TenderActivityMark";
 
 type Reply=ReturnType<typeof searchDocumentExcerpts>&{mode:"search"|"ai-evidence";available:boolean;aiUnavailable?:boolean;receipt?:InferenceReceipt};
 type Turn={question:string;reply:Reply};
@@ -29,7 +30,7 @@ export default function TenderDocumentChat({workspaceId,tenderId,canWrite}:{work
     <form className={styles.stack} onSubmit={event=>{event.preventDefault();void ask();}}>
       <label>Pytanie (np. jaki jest okres gwarancji?)<textarea maxLength={500} required value={question} onChange={event=>setQuestion(event.target.value)} disabled={busy}/></label>
       {canWrite&&<label><input type="checkbox" checked={useAi} onChange={event=>setUseAi(event.target.checked)} disabled={busy}/> Jeżeli administrator włączył Gemini, zezwól na wysłanie pytania i dopasowanych cytatów w ramach tego zapytania (do 8 cytatów, 256 tokenów wyjścia, 6 s, jedna próba, koszt API nieustalony). Nie zaznaczaj dla poufnych danych.</label>}
-      <div className={styles.actions}><button type="submit" className={styles.primary} disabled={busy||!question.trim()}>{busy?"Szukam źródeł…":"Zapytaj dokumenty"}</button>
+      <div className={styles.actions}><button type="submit" className={styles.primary} disabled={busy||!question.trim()}>{busy?"Szukam źródeł…":"Zapytaj dokumenty"}</button>{busy&&<TenderActivityMark label="Szukam cytatów w dokumentacji" detail="Trwa bieżące zapytanie; liczba pozostałych cytatów nie jest znana."/>}
       {turns.length>0&&<button type="button" className={styles.button} disabled={busy} onClick={()=>setTurns([])}>Wyczyść rozmowę</button>}</div>
     </form>
     {error&&<p role="alert">{error}</p>}
