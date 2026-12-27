@@ -7,6 +7,10 @@ export type ReadFilters={phase:string;location:LocationFilter;deadline:DeadlineF
 export type IndexCounts={total:number;workspaceTotal:number;mapTotal:number;excludedTotal?:number;phaseCounts:Partial<Record<Phase,number>>;locationCounts:Partial<Record<"inside"|"borderline"|"mixed"|"unknown"|"outside"|"local",number>>;deadlineCounts:Partial<Record<DeadlineFilter,number>>;worksiteSubsetCounts?:{partial:number;multi:number}};
 export type IndexPage={format:"index"|"map";limit:number;asOf:string;hasMore:boolean;truncated:boolean;nextCursor:string|null;order:string;radius:number;phase:string;deadline:DeadlineFilter;location:string};
 export type PageCursor={key:string;cursors:string[];startedAt:number};
+/** Explicit whole-register search does not hide expired, outside, archived or personally hidden cases. */
+export function globalSearchFilters(phrase:string,radius:number|null):ReadFilters|null{
+ const q=phrase.trim().slice(0,100);return q?{phase:"all",location:"all",deadline:"all",q,radius,cpv:"",wadium:"all",exclusions:null}:null;
+}
 export function buildReadQuery(format:"index"|"map",filters:ReadFilters,limit:number,cursor?:string|null){
  const params=new URLSearchParams({format,phase:filters.phase,deadline:filters.deadline,location:filters.location,limit:String(limit)});
  if(filters.exclusions)params.set("exclusions",JSON.stringify(filters.exclusions));

@@ -129,7 +129,7 @@ import { MAX_RADIUS_KM,distanceKm } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
 
 import {PHASES, type Phase, LOCATION_LABELS, type LocationFilter, type LocationBucket, tenderLocation as currentLocation, matchesLocation, worksiteSummary, tenderMapSites, pointLocation, mapPhaseLabel, type WorksiteFields} from "./tender-loop-view";
-import {buildReadQuery,readCursor,exactLocationCount,assertPaginated,currentQueryData,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
+import {buildReadQuery,globalSearchFilters,readCursor,exactLocationCount,assertPaginated,currentQueryData,DEADLINE_FILTERS,type DeadlineFilter,type ReadFilters,type IndexCounts,type IndexPage,type PageCursor} from "./tender-paged-index";
 import {buildAgendaQuery,assertAgenda,agendaGroups,agendaRowKey,AGENDA_LABELS,type AgendaFilters,type AgendaKind,type AgendaPeriod,type AgendaRow,type AgendaCounts,type AgendaPage} from "./tender-agenda-view";
 type Tender = {
   id: string; title: string; external_id?: string | null; reference?: string | null; buyer?: string | null; work_location?: string | null;
@@ -835,6 +835,10 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const rememberMap=useCallback((session:MapSession)=>setMapSession({workspaceId,session}),[workspaceId]);
   const [mapFiltersOpen,setMapFiltersOpen]=useState(false);
   const [phrase, setPhrase] = useState("");
+  const [searchDraft,setSearchDraft]=useState<{scope:string;value:string}|null>(null);
+  const searchScope=workspaceId+":"+userId;
+  const scopedSearch=view==="overview"||view==="cases"||view==="deadlines";
+  const centralPhrase=scopedSearch?phrase:searchDraft?.scope===searchScope?searchDraft.value:phrase;
   const [busy, setBusy] = useState(false);
   const [localScan,setLocalScan]=useState<string|null>(null);
   const [error, setError] = useState("");
@@ -1005,6 +1009,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const currentFavorite:FavoriteCriteria={phase:filter,deadline:deadlineFilter,location:locationFilter,q:phrase,radius:previewRadius,cpv,wadium:wadiumFilter};
   const applyFavorite=(v:FavoriteCriteria)=>{setPaging(null);setAgendaPaging(null);setFilter(v.phase);setDeadlineFilter(v.deadline);setLocationFilter(v.location);setPhrase(v.q);setPreviewRadius(v.radius===null?null:Math.min(radiusMax,v.radius));setCpv(v.cpv);setCpvInput(v.cpv);setCpvError("");setWadiumFilter(v.wadium);};
   const changePhrase=(value:string)=>{setPaging(null);setAgendaPaging(null);setPhrase(value.slice(0,100));};
+  const changeCentralPhrase=(value:string)=>{if(scopedSearch)changePhrase(value);else setSearchDraft({scope:searchScope,value:value.slice(0,100)});};
+  const submitGlobalSearch=(event:FormEvent)=>{event.preventDefault();const next=globalSearchFilters(centralPhrase,previewRadius);if(!next||!navigate("cases"))return;setPaging(null);setAgendaPaging(null);setFilter(next.phase);setLocationFilter(next.location);setDeadlineFilter(next.deadline);setPhrase(next.q);setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");setExclusionMode("all");setSearchDraft(null);};
   const changeRadius=(km:number)=>{setPaging(null);setAgendaPaging(null);setPreviewRadius(Math.max(1,Math.min(radiusMax,Math.round(km))));};
   const nextPage=()=>{if(indexReady&&index?.index.nextCursor)setPaging({key:pagingKey,cursors:[...pageState.cursors,index.index.nextCursor],startedAt:Date.parse(index.index.asOf)||Date.now()});};
   const previousPage=()=>setPaging(pageState.cursors.length>1?{key:pagingKey,cursors:pageState.cursors.slice(0,-1),startedAt:paging?.startedAt??Date.now()}:null);
@@ -1021,7 +1027,6 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const facetNumber=(value:number|null|undefined)=>value??"…";
   const sharedFilters=<div className={styles.filters}>
 
-    <Field label="Szukaj w tytule, numerze, miejscu lub wyciągach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} onClick={()=>changePhrase("")} aria-label="Wyczyść wyszukiwanie">×</button>}</div></Field>
     <PhaseSelect value={filter} onChange={changePhase}/>
     <DeadlineSelect value={deadlineFilter} onChange={changeDeadline} counts={countsData?.deadlineCounts}/>
     <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}{countsData&&exactCount(key as LocationFilter)!=null?` (${exactCount(key as LocationFilter)})`:""}</option>)}</select></Field>
@@ -1051,6 +1056,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         <label className={workspaceStyles.mobileNav}><span>Zakładka TenderLoop</span><select aria-label="Zakładka TenderLoop" value={view} onChange={e=>{const target=e.target.value as WorkspaceView;if(!navigate(target))e.target.value=view;}}>{(Object.entries(WORKSPACE_VIEWS) as [WorkspaceView,{label:string;description:string}][]).filter(([key])=>key!=="detail"||!!selected).map(([key,item])=><option key={key} value={key}>{item.label}{viewCounts[key]!==undefined?` (${viewCounts[key]})`:""}</option>)}</select></label>
         {(Object.entries(WORKSPACE_VIEWS) as [WorkspaceView,{label:string;description:string}][]).filter(([key])=>key!=="detail"||!!selected).map(([key,item])=><button type="button" className={workspaceStyles.navButton} key={key} aria-current={view===key?"page":undefined} onClick={()=>navigate(key)}><span className={workspaceStyles.navIcon}>{(()=>{const Icon=VIEW_ICONS[key];return <Icon size={19} aria-hidden="true"/>;})()}</span><span><strong>{item.label}</strong><small>{item.description}</small></span>{viewCounts[key]!==undefined&&<b className={workspaceStyles.navCount}>{viewCounts[key]}</b>}</button>)}
       </nav>
+      <form className={styles.centralSearch} role="search" aria-label="Centralne wyszukiwanie postępowań" onSubmit={submitGlobalSearch}>
+        <div className={styles.centralSearchField}><Search size={16} aria-hidden="true"/><input type="search" aria-label="Szukaj w tytule, numerze, miejscu lub wyciągach" aria-describedby="tender-search-scope" maxLength={100} value={centralPhrase} onChange={event=>changeCentralPhrase(event.target.value)} placeholder="Szukaj przetargu…"/>{centralPhrase&&<button type="button" className={styles.button} onClick={()=>changeCentralPhrase("")} aria-label="Wyczyść wyszukiwanie">×</button>}</div>
+        <button type="submit" className={styles.button} disabled={!centralPhrase.trim()} aria-label="Szukaj w całym rejestrze postępowań" title="Wszystkie etapy, terminy i miejsca, także ukryte">Cały rejestr →</button>
+        <small id="tender-search-scope">{scopedSearch?"Wpisuj, by filtrować widok. Cały rejestr obejmuje ukryte i archiwum.":"Szukaj również w archiwum i ukrytych postępowaniach."}</small>
+      </form>
       <div className={workspaceStyles.view} aria-label={WORKSPACE_VIEWS[view].label}>
         {view==="overview"&&<>
           <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
@@ -1119,7 +1129,6 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
             <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dni, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
             <div className={styles.agendaFilters}>
-              <Field label="Szukaj w postępowaniach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} aria-label="Wyczyść wyszukiwanie" onClick={()=>changePhrase("")}>×</button>}</div></Field>
               <PhaseSelect value={filter} onChange={changePhase}/>
               <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
               <Field label="Liczba dni"><select value={agendaDays} onChange={event=>changeAgendaDays(Number(event.target.value))}>{[1,7,14,30,60,90].map(days=><option key={days} value={days}>{days} {days===1?"dzień":"dni"}</option>)}</select></Field>
