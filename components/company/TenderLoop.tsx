@@ -19,7 +19,7 @@ import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} fro
 import {useContext} from "react";
 import {DraftFormContext,DraftExitContext} from "./tender-draft-context";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useMemo, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import styles from "./TenderLoop.module.css";
 import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen, Search, Eye, Layers, CalendarClock, Columns3, MessageCircle} from "lucide-react";
 import workspaceStyles from "./TenderWorkspace.module.css";
@@ -68,6 +68,9 @@ import TenderWadiumRegister,{TenderWadiumPortfolio} from "./TenderWadiumRegister
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderDocumentPreview from "./TenderDocumentPreview";
+import TenderImportantChanges from "./TenderImportantChanges";
+import changeStyles from "./TenderImportantChanges.module.css";
+import {documentChangeSignals} from "../../lib/tenders/important-changes";
 import TenderPdfCompare from "./TenderPdfCompare";
 import TenderPdfTakeoff from "./TenderPdfTakeoff";
 import type {DrawingBatch} from "@/lib/tenders/drawing-batch-index";
@@ -310,6 +313,9 @@ function revealDocument(id:string){
 function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,drawingTargetSequence,onDrawing,onRow,onCrossRow,returnRow,onPdfDraftChange,onDocument,onQuestion,cachedLibrary,onLibraryChange,cachedPages }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;drawingTargetSequence:number;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onCrossRow:(nav:CrossRowNavigation)=>void;returnRow:CrossRowNavigation|null;onPdfDraftChange:(dirty:boolean)=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void;cachedPages:DrawingPageEvidence[] }) {
   const clearDraft=useContext(DraftFormContext);
   const [activePreview,setActivePreview]=useState<string|null>(null);
+  const [comparisonTarget,setComparisonTarget]=useState<string|null>(null);
+  const changedDocuments=useMemo(()=>documentChangeSignals(detail.documents),[detail.documents]);
+  const compareDocument=(id:string)=>{const panel=document.getElementById("tender-document-comparison") as HTMLDetailsElement|null;if(!panel)return;panel.open=true;setComparisonTarget(id);requestAnimationFrame(()=>{const target=document.getElementById("tender-document-diff-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});});};
   return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
@@ -320,6 +326,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
       <p className={styles.muted}>{doc.version != null ? `Wersja ${doc.version} · ` : ""}{displayDate(doc.created_at)}</p>
       <div>{sourceLink(doc.source_url, "Otwórz dokument źródłowy")}</div>
       <TenderDocumentPreview key={doc.id+":"+doc.version+":"+doc.created_at} doc={doc} active={activePreview} onActive={setActivePreview}/>
+      {changedDocuments.has(doc.id)&&(()=>{const signal=changedDocuments.get(doc.id)!;return <div className={changeStyles.docBadge} data-state={signal.state}><small>v{signal.priorVersion} → v{signal.currentVersion} · {signal.state==="changed"?"Zapisane wyciągi nieidentyczne; sprawdź wpływ":signal.state==="same"?"Identyczne zapisane wyciągi":"Brak pełnego wyciągu do porównania"}</small><button type="button" className={styles.button} onClick={()=>compareDocument(doc.id)}>Porównaj zapisane wersje</button></div>;})()}
       {returnRow?.source?.kind==="stored_excerpt"&&returnRow.source.documentId===doc.id&&<div>{navAtRevision(returnRow,detail.estimates?.revision??0,documentKey)?<><small>{returnRow.proof==="candidate"?"Kandydat":"Zatwierdzone"} · znak {returnRow.source.offset+1}</small><blockquote className={styles.body}>{returnRow.source.quote}</blockquote><button type="button" className={styles.button} onClick={()=>onCrossRow(returnRow)}>← Wróć do pozycji kosztorysu</button></>:<small>Rewizja lub dokumenty zmieniły się; stare odwołanie nieaktualne.</small>}</div>}
       <ReviewedDocumentRows documentId={doc.id} map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onRow={onRow} onCrossRow={onCrossRow}/>
     </article>)}
@@ -327,10 +334,10 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
 <TenderCaseHistory<TenderEvent> workspaceId={workspaceId} tenderId={detail.tender.id} kind="events" info={detail.history?.events} refreshKey={String(detail.events?.[0]?.id??"")} render={e=><><b>{e.kind}</b><p>{displayDate(e.created_at)}</p>{e.detail?.title&&<p>{e.detail.title}</p>}{e.detail?.source_url&&sourceLink(e.detail.source_url,"Źródło")}{e.detail?.excerpt&&<p className={styles.body}>{e.detail.excerpt}</p>}{e.detail?.resolution&&<p>{e.detail.resolution}</p>}{e.detail?.new_deadline&&<p>Nowy zapisany termin: {displayDate(e.detail.new_deadline)}</p>}</>}/>
 <ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onCrossRow={onCrossRow} onDocument={onDocument}/>
     {canEstimate(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}:${drawingTarget?drawingLabelKey(drawingTarget.label):""}:${drawingTargetSequence}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} onCrossRow={onCrossRow} onPdfDraftChange={onPdfDraftChange} returnRow={returnRow?.source?.kind!==undefined&&returnRow.source.kind!=="stored_excerpt"?returnRow:null} cachedPages={cachedPages} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
-    <details className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
+    <details id="tender-document-comparison" className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
-    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
+    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents} selected={comparisonTarget} onSelected={setComparisonTarget}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
     </div></details>
     {canWrite&&<details className={styles.auditGroup}><summary>Dodawanie dokumentów i OCR</summary><div className={styles.stack}>
@@ -686,17 +693,9 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
     <OfferReviewPanel key={tender.id+":"+detail.estimates?.revision+":"+tender.updated_at} detail={detail} busy={busy} canApprove={canApprove} mutate={mutate}/>
     </>}
     {view==="documents"&&<>
+    <TenderImportantChanges events={detail.events??[]} pending={detail.pendingClarifications} offerDeadline={tender.offer_deadline} partial={detail.history?.events.partial}/>
     <TenderPlatformMessages key={workspaceId+":"+userId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} tender={tender} canWrite={canWrite}/>
-    <section className={styles.panel}>
-      <h3>Zmiany opublikowane w źródłach</h3>
-      {(detail.events ?? []).some((event) => event.kind === "source_change") ? <ul>
-        {(detail.events ?? []).filter((event) => event.kind === "source_change").map((event) => <li key={event.id}>
-          {displayDate(event.created_at)}: {event.detail?.title ?? "Zmiana w ogłoszeniu"} {sourceLink(event.detail?.source_url, "Otwórz źródło")}
-          {event.detail?.old_deadline !== event.detail?.new_deadline && <p>Termin ofert: {displayDate(event.detail?.old_deadline)} → {displayDate(event.detail?.new_deadline)}</p>}
-        </li>)}
-      </ul> : <p className={styles.muted}>Nie zarejestrowano zmian w obsługiwanych źródłach. Odpowiedzi i załączniki sprawdzaj także na karcie zamawiającego.</p>}
-    </section>
-    <section className={styles.panel} aria-label="Odpowiedzi zamawiającego">
+    <section id="tender-clarification-queue" tabIndex={-1} className={styles.panel} aria-label="Odpowiedzi zamawiającego">
       <h3>Odpowiedzi zamawiającego i wpływ na kosztorys</h3>
       <ClarificationQueue key={"ClarificationQueue:"+(tender.id)} workspaceId={workspaceId} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
       {canWrite&&<details><summary>Dodaj odpowiedź zamawiającego</summary>

@@ -17,10 +17,11 @@ function Pair({prior,current}:{prior:Revision;current:Revision}){
   </>}
  </div>;
 }
-export default function TenderDocumentDiff({documents}:{documents:readonly Revision[]}){
- const pairs=latestDocumentPairs(documents),[opened,setOpened]=useState<string|null>(null);
+export default function TenderDocumentDiff({documents,selected,onSelected}:{documents:readonly Revision[];selected?:string|null;onSelected?:(id:string|null)=>void}){
+ const pairs=latestDocumentPairs(documents),[localOpened,setLocalOpened]=useState<string|null>(null);
+ const opened=onSelected?selected:localOpened,setOpened=onSelected??setLocalOpened;
  if(!pairs.length)return null;
  return <section className={styles.stack} aria-label="Porównaj zapisane wersje"><h3>Porównaj zapisane wersje</h3><p className={styles.muted}>Porównanie kolejnych wersji o identycznym tytule wśród pobranych rekordów. Nie zastępuje czytania całych załączników.</p>
- {pairs.map(({prior,current})=><div key={current.id} className={styles.listItem}><button type="button" className={styles.button} aria-expanded={opened===current.id} onClick={()=>setOpened(opened===current.id?null:current.id)}>{current.title} · v{prior.version} → v{current.version}</button>{opened===current.id&&<Pair prior={prior} current={current}/>}</div>)}
+ {pairs.map(({prior,current})=><div key={current.id} className={styles.listItem}><button id={"tender-document-diff-"+current.id} type="button" className={styles.button} aria-expanded={opened===current.id} onClick={()=>setOpened(opened===current.id?null:current.id)}>{current.title} · v{prior.version} → v{current.version}</button>{opened===current.id&&<Pair prior={prior} current={current}/>}</div>)}
  </section>;
 }
