@@ -16,7 +16,7 @@ export default function TenderChangeFeed({workspaceId,userId,refreshToken,onSele
   return ()=>controller.abort();
  },[open,workspaceId,refreshToken,retry,requestVersion]);
  const rows=feed?.rows.filter(r=>filter==="all"||filter==="action"&&r.action==="review"||r.category===filter)??[];
- return <details className={styles.panel} onToggle={e=>{const next=e.currentTarget.open;setOpen(next);if(next)setRetry(v=>v+1);}}>
+ return <details className={styles.panel} onToggle={e=>{if(e.target!==e.currentTarget)return;const next=e.currentTarget.open;setOpen(next);if(next)setRetry(v=>v+1);}}>
   <summary>Centrum monitoringu · zmiany postępowań</summary>
   {open&&<div className={styles.stack}>
    <p className={styles.muted}>Ostatnie maks. 100 zapisanych zdarzeń w tej firmie, niezależnie od filtrów mapy. Nie jest to dowód kompletności źródeł. Automatyczny skan wykrywa wersje ogłoszeń; odpowiedzi, wyniki i dokumenty mogą być dodane ręcznie. „Do sprawdzenia” to wskazówki, nie licznik nieprzeczytanych zmian.</p>

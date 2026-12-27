@@ -58,5 +58,5 @@ function Panel({scope,feed,onSelect}:{scope:string;feed:ChangeFeed|null;onSelect
 }
 export default function TenderProcessExport({workspaceId,userId,feed,onSelect}:Props){
  const [open,setOpen]=useState(false);let scope:string|null=null;try{scope=exportScope(userId,workspaceId);}catch{}
- return <details className={s.panel} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Eksport zdarzeń do CRM / komunikatora</summary>{open&&(scope?<Panel key={scope} scope={scope} feed={feed} onSelect={onSelect}/>:<p className={styles.notice}>Nieprawidłowy zakres użytkownika i firmy.</p>)}</details>;
+ return <details className={s.panel} onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open);}}><summary>Eksport zdarzeń do CRM / komunikatora</summary>{open&&(scope?<Panel key={scope} scope={scope} feed={feed} onSelect={onSelect}/>:<p className={styles.notice}>Nieprawidłowy zakres użytkownika i firmy.</p>)}</details>;
 }
