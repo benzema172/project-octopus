@@ -1,3 +1,4 @@
+import {parcelHint,normalizedParcelName} from "./worksite-parcel-hint";
 /** Server-side, operator-selected BZP recovery. No database or scanning
  * operations here: fixed individual GETs only during an authenticated preview.
  * The caller must enforce authorization, provider cooldown and confirmation. */
@@ -6,7 +7,7 @@ import {reviewBzpRecovery,readExactBzpResponse,type BzpRecoveryInput,type BzpRec
 import {bzpValuePatch} from "./bzp-value";
 import {readNoticePlanReference} from "./notice-plan-references";
 import {warsawTime} from "./scanner";
-import {foldPlace,qualifiersFromTerc} from "./prng-registry";
+import {qualifiersFromTerc} from "./prng-registry";
 import {uldkParcelUrl,validParcelCandidate,parseUldkParcel,type ParcelCandidate,type ParcelResolution} from "./worksite-parcel";
 import {capWagrowiecScope,isWagrowiecCenter} from "./wagrowiec-source-scope";
 import {distanceKm,tenderScanDistance} from "./policy";
@@ -65,24 +66,12 @@ export async function fetchExactBzpNotice(selection:ExactBzpSelection,kind:BzpRe
  if(LOCAL_DAY.format(new Date(reviewed.n.published_at!))!==s.day)reject("Nie potwierdzono wskazanej daty publikacji.");
  return input;
 }
-type ParcelHint={commune:string;region:string;parcel:string};
-function parcelHint(title:string,text:string):ParcelHint|null{
- // Only a single actual procurement scope description, never buyer data.
- const scopes=[...text.matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)];
- const communes=[...title.matchAll(/\bgmin(?:a|ie|y)\s+([\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*){0,2})(?=\s*[–—,.;)]|$)/gu)];
- if(scopes.length!==1||communes.length!==1)return null;
- const scope=scopes[0][1];
- const candidates=[...scope.matchAll(/\bInwestycja zlokalizowana jest w [\p{L} -]{2,80}? na działce o numerze ewidencyjnym (\d{1,6}(?:\/\d{1,6})?)\s*\(obręb ewidencyjny:\s*([\p{L} -]{2,80})\)/giu)];
- if(candidates.length!==1||/\b(?:działki|działkach|odcinek|przebieg trasy)\s*(?:nr\.?|numer(?:y)?|ewidencyjn\p{L}*)?\s*\d+/iu.test(scope))return null;
- return {commune:communes[0][1].trim(),parcel:candidates[0][1],region:candidates[0][2].trim()};
-}
-const normalized=(s:string)=>foldPlace(s).replace(/^(?:gmina|powiat)\s+/u,"").replace(/\s*\((?:miasto|gmina miejska|gmina wiejska)\)\s*$/u,"");
 export function exactParcelCandidate(original:BzpRecoveryInput,id:string){
  const {n,text}=readExactBzpResponse(original,"ContractNotice"),hint=parcelHint(n.title,text);
  const candidate:ParcelCandidate={kind:"id",id,parcel:id.split(".").at(-1)??"",source:"opis przedmiotu zamówienia"};
  if(!hint||!validParcelCandidate(candidate)||candidate.parcel!==hint.parcel)reject("Ogłoszenie nie potwierdza jednoznacznego numeru działki i gminy.");
  const admin=qualifiersFromTerc(id.slice(0,6)+id[7]);
- if(!admin.commune||normalized(admin.commune)!==normalized(hint!.commune))reject("Identyfikator działki nie jest w gminie robót wskazanej w ogłoszeniu.");
+ if(!admin.commune||normalizedParcelName(admin.commune)!==normalizedParcelName(hint!.commune))reject("Identyfikator działki nie jest w gminie robót wskazanej w ogłoszeniu.");
  return {candidate,hint:hint!};
 }
 export type ExactParcelEvidence={point:Extract<ParcelResolution,{status:"located"}>;sha256:string;sourceUrl:string};
@@ -94,7 +83,7 @@ export async function fetchExactParcelEvidence(original:BzpRecoveryInput,id:stri
  const point=parseUldkParcel(200,body,candidate);
  if(point.status!=="located")reject("Nie potwierdzono dokładnej działki w rejestrze GUGiK.");
  const fields=body.trim().split(/\r?\n/)[1]?.split("|");
- if(!fields||normalized(fields[3])!==normalized(hint.commune)||normalized(fields[4])!==normalized(hint.region)||fields[5]!==hint.parcel)reject("Działka nie odpowiada obrębowi i gminie robót z ogłoszenia.");
+ if(!fields||normalizedParcelName(fields[3])!==normalizedParcelName(hint.commune)||normalizedParcelName(fields[4])!==normalizedParcelName(hint.region)||fields[5]!==hint.parcel)reject("Działka nie odpowiada obrębowi i gminie robót z ogłoszenia.");
  return {point:point as Extract<ParcelResolution,{status:"located"}>,sha256:createHash("sha256").update(bytes).digest("hex"),sourceUrl:url.href};
 }
 /** A provider-sourced draft only. Even a verified location/chain does not

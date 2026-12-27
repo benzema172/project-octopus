@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchTenderFeeds,localityPriority } from "../lib/tenders/scanner";
+import { fetchTenderFeeds,localityPriority,extractBzpWorksite } from "../lib/tenders/scanner";
 
 const now = new Date("2025-12-03T19:00:00Z");
 const reference = "ocds-148610-12345678-2222-3333-4444-123456789abc";
@@ -19,6 +19,14 @@ const bzpRow = (overrides = {}) => ({
 const typed = (stub: ReturnType<typeof vi.fn>) => stub as unknown as typeof fetch;
 
 describe("TenderLoop official scanner", () => {
+  it("uses single explicit worksite plot and commune to resolve two same-inflection registry localities, not a buyer address",()=>{
+    const title="Rozbudowa stacji uzdatniania wody w Jabłkowie",phrase="Prace przewiduje się na terenie dz. nr ewid. 77/10 w m. Jabłkowo, gmina Skoki, zatwierdzone decyzją.";
+    const scope=(body:string)=>`<p>1.5.2.) Miejscowość: Poznań.</p><p>4.2.2.) Krótki opis przedmiotu zamówienia ${body}</p><p>4.2.6.) Główny kod CPV: 45231000-5</p>`;
+    expect(extractBzpWorksite(title,scope(phrase))).toMatchObject({work_location:"Jabłkowo",location_review_status:"located",location_registry:expect.stringContaining("0594650"),location_accuracy_km:5});
+    for(const bad of [phrase.replace("77/10 w","77/10 i 77/11 w"),phrase+" Kolejne roboty na działce nr 78/1.",phrase.replace(", gmina Skoki,",","),phrase.replace("gmina Skoki","gmina Wysoka")])expect(extractBzpWorksite(title,scope(bad)).location_review_status).not.toBe("located");
+    expect(extractBzpWorksite(title,`<p>1.5.2.) ${phrase}</p>`).location_review_status).not.toBe("located");
+    expect(extractBzpWorksite("Roboty drogowe w gminie Wysoka na odcinku od A do B",scope(phrase)).location_review_status).toBe("area");
+  });
   it("never derives worksites or amendment deadlines from hidden or truncated HTML",async()=>{
     const source="<script>Miejsce realizacji zamówienia: Wągrowiec.</script><!-- Miejsce realizacji zamówienia: Gołańcz. --><template>Miejsce realizacji zamówienia: Oborniki.</template>";
     const update=bzpRow({noticeType:"NoticeUpdateNotice",noticeNumber:"2025/BZP 00512348/01",orderObject:"Zmiana ogłoszenia",submittingOffersDate:null,htmlBody:"<script>Numer zmienianego ogłoszenia w BZP: 2025/BZP 00512345/01 Termin składania ofert Przed zmianą: 2025-12-12 09:00 Po zmianie: 2025-12-19 12:00</script>"});

@@ -46,6 +46,17 @@ describe("Exact authenticated BZP recovery helpers",()=>{
   const changedScope={number:change.noticeNumber,body:Buffer.from(JSON.stringify([{...change,htmlBody:change.htmlBody.replace("SEKCJA VIII - PROCEDURA","SEKCJA IV - PRZEDMIOT ZAMÓWIENIA")}]))};
   expect(()=>prepareExactBzpDraft(original(current),[changedScope],profile,evidence,now)).toThrow(/zakresu/);
  });
+ it("accepts one exact plot, locality and municipality explicitly stated in the works description, not the buyer or guessed title",async()=>{
+  const plot="302805_5.0008.77/10";const phrase="Przedmiotem zamówienia jest rozbudowa stacji uzdatniania wody w Jabłkowie przewidzianej do realizacji na terenie dz. nr ewid. 77/10 w m. Jabłkowo, gmina Skoki, zatwierdzonej decyzją o pozwoleniu na budowę.";
+  const row={...base,orderObject:"Rozbudowa stacji uzdatniania wody w Jabłkowie",organizationName:"Gmina Skoki",htmlBody:base.htmlBody.replace(/Inwestycja zlokalizowana.*?Wysoczka\)\./,phrase)};
+  expect(exactParcelCandidate(original(row),plot)).toMatchObject({hint:{commune:"Skoki",region:"Jabłkowo",parcel:"77/10"}});
+  const evidenceBody="1\n"+plot+"|wielkopolskie|powiat wągrowiecki|Skoki|Jabłkowo|77/10|SRID=4326;POLYGON((17.270 52.710,17.271 52.710,17.271 52.711,17.270 52.711,17.270 52.710))|EGiB\n";
+  expect((await fetchExactParcelEvidence(original(row),plot,async()=>plain(evidenceBody))).point).toMatchObject({status:"located",id:plot});
+  await expect(fetchExactParcelEvidence(original(row),plot,async()=>plain(evidenceBody.replace("|Jabłkowo|","|Wdzydze|")))).rejects.toThrow();
+  expect(()=>exactParcelCandidate(original(row),"301909_5.0012.77/10")).toThrow(/gminie/);
+  for(const changed of [phrase.replace("77/10 w", "77/10 i 77/11 w"),phrase+" Kolejne roboty na działce nr 78/1.",phrase.replace(", gmina Skoki,",","),phrase.replace("dz. nr ewid. 77/10", "dz. nr ewid. 78/10")])expect(()=>exactParcelCandidate(original({...row,htmlBody:row.htmlBody.replace(phrase,changed)}),plot)).toThrow();
+  expect(()=>exactParcelCandidate(original({...row,orderObject:"Roboty w gminie Wysoka – projekt"}),plot)).toThrow();
+ });
  it("runs a bounded exact preview, stops on a wrong parcel before additional requests",async()=>{
   const fetcher=vi.fn(async(input:RequestInfo|URL)=>{const url=new URL(String(input));return url.hostname==="uldk.gugik.gov.pl"?plain(body):Response.json(url.searchParams.get("NoticeNumber")===selection.number?[current]:[change]);});
   const picked={original:selection,changes:[{number:change.noticeNumber,day:"2026-12-17"}],parcelId};

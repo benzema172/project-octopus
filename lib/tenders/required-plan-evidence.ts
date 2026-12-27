@@ -56,7 +56,10 @@ export function matchRequiredPlan(h:PlanFactHint,snapshots:readonly PlanForecast
  if(!matches.length)return null;
  const candidates:PlanFactCandidate[]=[];
  for(const {plan,observedAt} of matches){
-  if(!sha(plan.sha256)||!Array.isArray(plan.warnings)||plan.warnings.length||norm(plan.publisher)!==norm(h.publisher)||!/^\d{4}-\d{2}-\d{2}$/.test(plan.publicationDate)||!date(plan.publicationDate)||plan.publicationDate>civil(h.publishedAt)||!Array.isArray(plan.records))return null;
+  // Row-specific warnings on other positions do not invalidate this exact
+  // source row. Global page/layout/limit and target-row warnings still fail
+  // closed; this stays provisional evidence, not proof of a complete plan.
+  if(!sha(plan.sha256)||!Array.isArray(plan.warnings)||plan.warnings.some(w=>{const scoped=typeof w==='string'&&/^Strona [1-9]\d{0,3}, poz\. ([12]\.[123]\.[1-9]\d{0,3}): niejednoznaczny lub niepełny wiersz; sprawdź ręcznie\.$/.exec(w);return !scoped||scoped[1]===h.position;})||norm(plan.publisher)!==norm(h.publisher)||!/^\d{4}-\d{2}-\d{2}$/.test(plan.publicationDate)||!date(plan.publicationDate)||plan.publicationDate>civil(h.publishedAt)||!Array.isArray(plan.records))return null;
   const rows=plan.records.filter(r=>r.position===h.position&&r.ref===h.ref);if(rows.length!==1)return null;
   const row=rows[0],amount=positivePln(row.amountNet),source=officialPlanUrl(row.source,h.ref);
   if(amount===null||!source||row.change==='withdrawn'||norm(row.title)!==norm(h.title)||!Number.isSafeInteger(row.page)||row.page<1||!source.endsWith('#page='+row.page))return null;
