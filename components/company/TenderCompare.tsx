@@ -4,11 +4,12 @@ import compareStyles from "./TenderIntelligence.module.css";
 import {PHASES,tenderLocation,type TenderCoordinates,type Phase} from "./tender-loop-view";
 import {classifyTenderValue,positivePln,valueBasisLabel,VALUE_KIND_LABELS,type StoredValueThresholds,type TenderValue} from "../../lib/tenders/value";
 import {classifyPlannedValue,type PlannedTenderValue} from "../../lib/tenders/planned-value";
-import {deadlineInfo} from "../../lib/tenders/offer-review";
+import TenderDeadlineBadge from "./TenderDeadlineBadge";
+import {formatTenderDeadline} from "@/lib/tenders/offer-review";
 import type {ReactNode} from "react";
 type Profile={center_lat:number|null;center_lon:number|null;radius_km:number}&StoredValueThresholds;
 type Candidate={id:string;title:string;status:Phase;reference?:string|null;buyer?:string|null;source?:string|null;source_url?:string|null;procedure_url?:string|null;offer_deadline?:string|null;questions_deadline?:string|null;site_visit_at?:string|null;wadium?:number|string|null;updated_at?:string|null}&TenderCoordinates&TenderValue&PlannedTenderValue;
-const date=(v?:string|null)=>v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat("pl-PL",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Warsaw"}).format(new Date(v)):"Nie ustalono";
+const date=formatTenderDeadline;
 const money=(n:number)=>new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:2}).format(n);
 function link(url:string|null|undefined,label:string){try{const u=new URL(url??"");return ["http:","https:"].includes(u.protocol)&&!u.username&&!u.password?<a href={u.href} target="_blank" rel="noopener noreferrer">{label} ↗</a>:null;}catch{return null;}}
 function amount(row:Candidate,profile:Profile){
@@ -22,7 +23,7 @@ export default function TenderCompare({rows,profile,now,onOpen,onReset}:{rows:re
  if(rows.length<1)return null;
  const fields:{label:string;value:(row:Candidate)=>ReactNode}[]=[
   {label:"Etap",value:row=><span className={styles.chip} data-phase={row.status}>{PHASES[row.status]}</span>},
-  {label:"Termin ofert",value:row=><>{date(row.offer_deadline)}<small className={styles.deadline} data-state={deadlineInfo(row.offer_deadline,now).state}>{deadlineInfo(row.offer_deadline,now).label}</small></>},
+  {label:"Termin ofert",value:row=><>{date(row.offer_deadline)}<TenderDeadlineBadge date={row.offer_deadline} now={now} status={row.status} small/></>},
   {label:"Termin pytań",value:row=>date(row.questions_deadline)},
   {label:"Wizja lokalna",value:row=>date(row.site_visit_at)},
   {label:"Miejsce robót",value:row=><>{row.work_location||"Nie ustalono"}<small>{tenderLocation(row,profile).label}</small></>},

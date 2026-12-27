@@ -16,7 +16,7 @@ const query=(x:unknown):x is string=>typeof x==="string"&&x.length<=100&&!/[\u00
 export function parseMainViewMemory(raw:unknown):MainViewMemory|null{
  if(!object(raw)||!only(raw,["view","criteria","exclusions","agenda","planLayer","elapsedPlans","mapFiltersOpen"])||typeof raw.view!=="string"||raw.view==="detail"||!Object.hasOwn(WORKSPACE_VIEWS,raw.view))return null;
  const criteria=parseFavoriteCriteria(raw.criteria),a=raw.agenda;
- if(!criteria||!known(["visible","hidden","all"],raw.exclusions)||!object(a)||!only(a,["period","days","kind"])||!known(["upcoming","past"],a.period)||typeof a.days!=="number"||![1,7,14,30,60,90].includes(a.days)||!known(["all","offer","questions","visit"],a.kind)||typeof raw.planLayer!=="boolean"||typeof raw.elapsedPlans!=="boolean"||typeof raw.mapFiltersOpen!=="boolean")return null;
+ if(!criteria||!known(["visible","hidden","all"],raw.exclusions)||!object(a)||!only(a,["period","days","kind"])||!known(["upcoming","past"],a.period)||typeof a.days!=="number"||![1,3,7,14,30,60,90].includes(a.days)||!known(["all","offer","questions","visit"],a.kind)||typeof raw.planLayer!=="boolean"||typeof raw.elapsedPlans!=="boolean"||typeof raw.mapFiltersOpen!=="boolean")return null;
  return {view:raw.view as TopView,criteria,exclusions:raw.exclusions as MainViewMemory["exclusions"],agenda:{period:a.period as AgendaPeriod,days:a.days,kind:a.kind as AgendaKind},planLayer:raw.planLayer,elapsedPlans:raw.elapsedPlans,mapFiltersOpen:raw.mapFiltersOpen};
 }
 export function parseKanbanViewMemory(raw:unknown):KanbanFilters|null{

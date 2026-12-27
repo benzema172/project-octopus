@@ -9,6 +9,8 @@ import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
 import TenderScanActivity,{useTenderScanActivity} from "./TenderScanActivity";
 import TenderActivityMark from "./TenderActivityMark";
 import TenderQuickDecisions from "./TenderQuickDecisions";
+import TenderDeadlineBadge from "./TenderDeadlineBadge";
+import {localDate,dateForApi,deadlineFormPatch} from "@/lib/tenders/deadline-form";
 import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan,BulkRequestError,type BulkTarget,type BulkSelection,type BulkOutcome} from "./tender-bulk-cases";
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
@@ -128,7 +130,7 @@ import type { TenderValue,StoredValueThresholds } from "@/lib/tenders/value";
 import type { PlannedTenderValue } from "@/lib/tenders/planned-value";
 import { geoReviewCounts,geoReviewLabel,type GeoReviewFields } from "./tender-geo-review-view";
 import { defaultIndustries, industryChoices, type Industry } from "@/lib/tenders/industries";
-import { deadlineInfo, offerChecks } from "@/lib/tenders/offer-review";
+import { deadlineInfo, formatTenderDeadline, offerChecks } from "@/lib/tenders/offer-review";
 import {isWagrowiecCenter,WAGROWIEC_MAX_SCAN_RADIUS} from "@/lib/tenders/wagrowiec-source-scope";
 import { MAX_RADIUS_KM,distanceKm } from "@/lib/tenders/policy";
 import { BZP_PROVINCES,REGIONAL_WINDOWS,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "@/lib/tenders/bzp-regions";
@@ -158,25 +160,10 @@ type Detail = { history?:{documents:HistoryInfo;questions:HistoryInfo;events:His
 const VIEW_ICONS={overview:MapIcon,cases:ListChecks,kanban:Columns3,mentions:MessageCircle,deadlines:CalendarDays,plans:CalendarClock,scanner:SlidersHorizontal,detail:FolderOpen};
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
 const TZ = "Europe/Warsaw";
-const inputDateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function displayDate(value?: string | null) {
   if (!value) return "Nie ustalono";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short", timeZone: TZ });
-}
-function localDate(value?: string | null) {
-  const date = value ? new Date(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? inputDateFormat.format(date).replace(" ", "T") : "";
-}
-function dateForApi(value: string) {
-  if (!value) return null;
-  // Convert the selected Warsaw time without relying on the browser's locale or time zone.
-  const nominal = Date.parse(`${value}:00Z`);
-  if (!Number.isFinite(nominal)) throw new Error("Nieprawidłowa data lub godzina.");
-  const matched = [1, 2].map((h) => new Date(nominal - h * 3600000)).filter((date) => localDate(date.toISOString()) === value);
-  if (!matched.length) throw new Error("Ta godzina nie istnieje w strefie Europe/Warsaw.");
-  if (matched.length > 1) throw new Error("Godzina jest niejednoznaczna z powodu zmiany czasu. Zapisz termin poza powtarzaną godziną lub wpisz go w notatce do potwierdzenia.");
-  return matched[0].toISOString();
 }
 function parseURL(value?: string | null) {
   try {
@@ -271,7 +258,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
         title: formString(data, "title"),
         wadium: formString(data, "wadium") ? Number(data.get("wadium")) : null,
         ...Object.fromEntries(["reference", "buyer", "work_location", "source_url", "procedure_url", "notes"].map((key) => [key, formString(data, key) || null])),
-        ...Object.fromEntries(["offer_deadline", "questions_deadline", "site_visit_at"].map((key) => [key, dateForApi(formString(data, key))])),
+        ...deadlineFormPatch(tender,key=>formString(data,key)),
         formal_checklist: {...Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),...fitChecklistPatch(data)},
       });
       if(result){clearDraft(form);if(!tender)form.reset();}
@@ -618,7 +605,7 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
   return <div className={styles.stack}>
     <section className={`${styles.panel} ${workspaceStyles.detailSummary}`} aria-label="Wybrane postępowanie">
       <div className={styles.toolbar}><h2>{tender.title}</h2><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status] ?? tender.status}</span></div>
-      <div className={workspaceStyles.detailContext}><span>{tender.reference || "Brak numeru"}</span><span>{tender.worksite_set?currentLocation(tender,profile).label:tender.work_location||"Nieustalone miejsce robót"}</span><span>Oferty: {displayDate(tender.offer_deadline)}</span><span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span></div>
+      <div className={workspaceStyles.detailContext}><span>{tender.reference || "Brak numeru"}</span><span>{tender.worksite_set?currentLocation(tender,profile).label:tender.work_location||"Nieustalone miejsce robót"}</span><span>Oferty: {formatTenderDeadline(tender.offer_deadline)}</span><TenderDeadlineBadge date={tender.offer_deadline} now={now} status={tender.status}/></div>
       {view==="decision"&&canWrite&&<div className={workspaceStyles.nextDecision} aria-label="Następna decyzja">
         <div><small>{actions.length?"Następny krok":"Decyzje dotyczące sprawy"}</small><strong>{tender.status==="new"||tender.status==="observed"?"Najpierw analiza formalna":tender.status==="formal"?"Sprawdź wymagania przed analizą szczegółową":"Zarządzaj etapem postępowania"}</strong><span>Sprawdzenia formalne: {verified.length}/{Object.keys(FORMAL_FIELDS).length} · {detail.pendingClarifications?.length??0} zmian do rozpatrzenia</span></div>
         <div className={workspaceStyles.decisionButtons}>
@@ -651,9 +638,9 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
         <Fact title="Numer referencyjny">{tender.reference}</Fact><Fact title="Zamawiający">{tender.buyer}</Fact>
         <Fact title="Miejsce robót">{tender.worksite_set?tenderMapSites(tender).map(site=>site.label).join(" · "):tender.work_location}</Fact><Fact title="Odległość od środka profilu">{currentLocation(tender,profile).label}</Fact>
         <Fact title="Źródło">{tender.source}</Fact><Fact title="Wadium">{tender.wadium != null ? new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN" }).format(Number(tender.wadium)) : null}</Fact>
-        <Fact title="Termin ofert · czas polski">{displayDate(tender.offer_deadline)} <span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span></Fact>
-        <Fact title="Termin pytań · czas polski">{displayDate(tender.questions_deadline)}</Fact>
-        <Fact title="Wizja lokalna · czas polski">{displayDate(tender.site_visit_at)}</Fact>
+        <Fact title="Termin ofert · czas polski">{formatTenderDeadline(tender.offer_deadline)} <TenderDeadlineBadge date={tender.offer_deadline} now={now} status={tender.status}/></Fact>
+        <Fact title="Termin pytań · czas polski">{formatTenderDeadline(tender.questions_deadline)}</Fact>
+        <Fact title="Wizja lokalna · czas polski">{formatTenderDeadline(tender.site_visit_at)}</Fact>
         <Fact title="Ostatnia aktualizacja rekordu">{displayDate(tender.updated_at)}</Fact>
       </dl>
       <WorksiteDetails tender={tender} profile={profile}/>
@@ -723,7 +710,7 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} userId={userId} tenderId={tender.id} caseExternalId={tender.external_id} caseProcedureUrl={tender.procedure_url}
       key={tender.id} supply={{checklist:tender.formal_checklist,revision:detail.estimates?.revision??0,pending:detail.pendingClarifications?.length??0,busy,now,canReply:canWrite&&["detailed","priced","submitted"].includes(tender.status),canPlan:canWrite&&["detailed","priced","submitted"].includes(tender.status),onPlan:review=>mutate("saveWorkSchedule",{tenderId:tender.id,caseVersion:tender.updated_at,review},"Zapisano harmonogram robót, bez zmiany terminów i kosztorysu."),onSave:review=>mutate("saveSupplyRequest",{tenderId:tender.id,caseVersion:tender.updated_at,review},"Zapisano szkic bez wysyłki."),onReply:(packId,review)=>mutate("recordSupplyReply",{tenderId:tender.id,caseVersion:tender.updated_at,packId,review},"Zapisano odpowiedź bez zmiany kosztorysu.")}} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved} onDraftChange={onDraftChange} drawingPages={drawingPages} documentKey={documentKey} documents={detail.documents} onDocument={openDocument} projectMap={projectMap} targetRow={estimateTarget} onDrawing={openDrawing}/>:<section className={`${styles.panel} ${styles.stack}`}><h3>Kosztorys po decyzji Bierz 2</h3><p className={styles.muted}>Najpierw potwierdź dopuszczenie do analizy formalnej i szczegółowej w zakładce Status i decyzja. Samo obserwowanie przetargu nie uruchamia wyceny.</p><div><button type="button" className={styles.button} onClick={()=>setView("decision")}>Przejdź do statusu i decyzji</button></div></section>)}
     {view==="discussions"&&<TenderDiscussions key={"TenderDiscussions:"+(workspaceId+":"+userId+":"+tender.id)} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>}
-    {view==="market"&&<><TenderMarketComparison key={"TenderMarketComparison:"+(tender.id)} workspaceId={workspaceId} tenderId={tender.id} revision={detail.estimates?.revision??0} canFreeze={canApprove&&["detailed","priced"].includes(tender.status)&&!!tender.offer_deadline&&deadlineInfo(tender.offer_deadline).state!=="past"} canWrite={canWrite} busy={busy} mutate={mutate}/><TenderContractRenewal key={"renewal:"+workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/><TenderMarketLots key={"lot:"+workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/><TenderMarketUnitRates key={"TenderMarketUnitRates:"+(workspaceId+":"+tender.id)} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved} onSelect={onSelect}/></>}
+    {view==="market"&&<><TenderMarketComparison key={"TenderMarketComparison:"+(tender.id)} workspaceId={workspaceId} tenderId={tender.id} revision={detail.estimates?.revision??0} canFreeze={canApprove&&["detailed","priced"].includes(tender.status)&&["urgent","future"].includes(deadlineInfo(tender.offer_deadline,now).state)} canWrite={canWrite} busy={busy} mutate={mutate}/><TenderContractRenewal key={"renewal:"+workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/><TenderMarketLots key={"lot:"+workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/><TenderMarketUnitRates key={"TenderMarketUnitRates:"+(workspaceId+":"+tender.id)} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved} onSelect={onSelect}/></>}
   </div>;
 }
 
@@ -741,19 +728,19 @@ function TenderQuickFacts({tender}:{tender:Tender}){
   return <dl className={styles.quickFacts}>
     <Fact title="Branża · wskazówka">{names.join(", ")||"Nie ustalono"}</Fact>
     <Fact title="Wadium · zapis w karcie">{wadium===null?"Nie ustalono":wadium===0?"0 zł · sprawdź podstawę":money(wadium)}</Fact>
-    <Fact title="Wizja lokalna">{tender.site_visit_at?displayDate(tender.site_visit_at):"Nie ustalono"}</Fact>
+    <Fact title="Wizja lokalna">{tender.site_visit_at?formatTenderDeadline(tender.site_visit_at):"Nie ustalono"}</Fact>
     <Fact title="Referencje">{formal(reference)}{reference.requirement&&reference.source&&<small>Źródło: {reference.source}</small>}</Fact>
     <Fact title="Uprawnienia">{formal(permissions)}{permissions.requirement&&permissions.source&&<small>Źródło: {permissions.source}</small>}</Fact>
     <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
   </dl>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,quickDecision,onQuickRefresh,compareIds,onCompare,exclusionControls,factsById,bulkControl}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;bulkControl?:(row:Tender)=>React.ReactNode;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:QuickDecisionCase,status:QuickTarget)=>void;quickDecision:QuickDecisionState|null;onQuickRefresh:()=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,quickDecision,onQuickRefresh,compareIds,onCompare,exclusionControls,factsById,bulkControl,now}: {tenders:Tender[];now:number;factsById?:ReadonlyMap<string,CaseFacts>;bulkControl?:(row:Tender)=>React.ReactNode;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:QuickDecisionCase,status:QuickTarget)=>void;quickDecision:QuickDecisionState|null;onQuickRefresh:()=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
-    <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
+    <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<TenderDeadlineBadge date={tender.offer_deadline} now={now} status={tender.status}/>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
     {tender.search_reason&&<small className={styles.muted}>Dopasowanie: {tender.search_reason}</small>}<small>{[tender.reference,tender.worksite_set?null:tender.work_location].filter(Boolean).join(" · ")||(tender.worksite_set?"Brak numeru":"Brak numeru lub miejsca robót")}</small>
     <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
-    <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
+    <small>Oferty: <b>{formatTenderDeadline(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <TenderRequiredFactSummary tender={tender} detected={factsById?.get(tender.id)}/>
     <TenderWadiumProof evidence={tender.wadium_no_evidence}/>
     {bulkControl?bulkControl(tender):<TenderQuickDecisions row={tender} canWrite={canWrite} canApprove={canApprove} busy={busy} decision={quickDecision} onChange={onQuickChange} onOpen={onSelect} onRefresh={onQuickRefresh}>{onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}</TenderQuickDecisions>}
@@ -774,7 +761,7 @@ function ComparableTenderCards({now,onBulk,...props}:Parameters<typeof TenderCar
   return <div className={styles.stack}>
     {!bulkMode&&<TenderCompare rows={rows} profile={props.profile} now={now} onOpen={props.onSelect} onReset={()=>setIds([])}/>}
     {props.canWrite&&(!!eligible.length||bulkMode)&&<div className={styles.bulkToolbar}><button type="button" className={styles.button} aria-pressed={bulkMode} disabled={props.busy} onClick={()=>{setBulkMode(v=>!v);clear();}}>{bulkMode?"Zakończ zaznaczanie":"Zaznacz kilka"}</button>{bulkMode&&<><strong>{choices.length}/{BULK_CASE_LIMIT} zaznaczonych</strong><small>Wyłącznie nowe lub obserwowane z tej strony; bez uruchamiania analiz.</small><div className={styles.actions}><button type="button" className={styles.button} disabled={props.busy||!eligible.length} onClick={()=>{setChoices(selectBulkRows(props.tenders,props.canWrite));setTarget(null);}}>{eligible.length>BULK_CASE_LIMIT?"Zaznacz pierwsze 20":"Zaznacz dostępne na stronie"}</button><button type="button" className={styles.button} disabled={props.busy||!choices.length} onClick={clear}>Wyczyść wybór</button><button type="button" className={styles.button} disabled={props.busy||!choices.length&&!showSelected} aria-pressed={showSelected} onClick={()=>setShowSelected(v=>!v)}>{showSelected?"Pokaż całą stronę":"Tylko zaznaczone"}</button></div><div className={styles.actions}><button type="button" className={styles.button} disabled={props.busy||!anyObserve} onClick={()=>setTarget("observed")}>Przygotuj obserwację</button><button type="button" className={styles.button} disabled={props.busy||!anyReject} onClick={()=>setTarget("rejected")}>Przygotuj odrzucenie</button></div>{choices.length>0&&anyReject&&!anyObserve&&<small>Obserwację zbiorczą można nadać wyłącznie nowym sprawom.</small>}{target&&<div className={styles.bulkPreview} role="region" aria-label="Potwierdzenie decyzji zbiorczej">{plan?<><strong>{target==="observed"?"Obserwuj":"Odrzuć"}: {plan.length} postępowań</strong><ul>{plan.map(row=><li key={row.id}>{row.title}</li>)}</ul><small>Zmieni wyłącznie etap wskazanych spraw. Nie rozpoczyna analizy ani nie wysyła niczego na platformy.</small><div className={styles.actions}><button type="button" className={styles.primary} disabled={props.busy} onClick={()=>onBulk(choices,target)}>Potwierdź {plan.length} zmian</button><button type="button" className={styles.button} disabled={props.busy} onClick={()=>setTarget(null)}>Anuluj</button></div></>:<p role="alert">Lista lub wybór zmieniły się. Wybierz aktualne sprawy ponownie.</p>}</div>}</>}</div>}
-    <TenderCards {...props} tenders={bulkMode&&showSelected?props.tenders.filter(t=>choices.some(c=>c.id===t.id)):props.tenders} compareIds={bulkMode?undefined:ids} onCompare={bulkMode?undefined:toggle} bulkControl={bulkMode?selectionControl:undefined}/>
+    <TenderCards {...props} now={now} tenders={bulkMode&&showSelected?props.tenders.filter(t=>choices.some(c=>c.id===t.id)):props.tenders} compareIds={bulkMode?undefined:ids} onCompare={bulkMode?undefined:toggle} bulkControl={bulkMode?selectionControl:undefined}/>
   </div>;
 }
 function ServerPageControls({count,total,page,hasNext,pending,onPrevious,onNext,onFirst,unit="dopasowanych postępowań"}:{count:number;total:number;page:number;hasNext:boolean;pending:boolean;onPrevious:()=>void;onNext:()=>void;onFirst:()=>void;unit?:string}){
@@ -795,7 +782,7 @@ function AgendaRows({rows,onSelect,reference}:{rows:AgendaRow[];onSelect:(id:str
     <div className={workspaceStyles.deadlineList}>{group.rows.map(item=><article className={workspaceStyles.deadlineRow} key={agendaRowKey(item)}>
       <time dateTime={item.at}>{new Date(item.at).toLocaleTimeString("pl-PL",{timeZone:TZ,hour:"2-digit",minute:"2-digit"})}<small>{DEADLINE_LABELS[item.kind]}</small></time>
       <div><b>{item.title}</b><div className={styles.agendaBadges}><span className={styles.chip} data-phase={item.status}>{PHASES[item.status]??item.status}</span><span className={styles.agendaRange} data-location={item.location_bucket}>{LOCATION_LABELS[item.location_bucket]??"Lokalizacja nieustalona"}</span></div></div>
-      <div><span className={styles.deadline} data-state={deadlineInfo(item.at,reference).state}>{deadlineInfo(item.at,reference).label}</span></div>
+      <div><TenderDeadlineBadge date={item.at} now={reference} status={item.status}/></div>
       <button type="button" className={styles.button} onClick={()=>onSelect(item.tenderId)}>Otwórz kartę</button>
     </article>)}</div>
   </section>)}</div>;
@@ -1059,6 +1046,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const previousAgenda=()=>setAgendaPaging(agendaPageState.cursors.length>1?{key:agendaPagingKey,cursors:agendaPageState.cursors.slice(0,-1),startedAt:agendaPaging?.startedAt??Date.now()}:null);
   const changeAgendaPeriod=(period:AgendaPeriod)=>{setAgendaPaging(null);setAgendaPeriod(period);};
   const changeAgendaKind=(kind:AgendaKind)=>{setAgendaPaging(null);setAgendaKind(kind);};
+  const openUrgentAgenda=()=>{if(!navigate("deadlines"))return;setAgendaPaging(null);setAgendaPeriod("upcoming");setAgendaDays(3);setAgendaKind("all");};
   const changeAgendaDays=(days:number)=>{setAgendaPaging(null);setAgendaDays(Math.max(1,Math.min(90,Math.round(days))));};
   const agendaControls=agendaReady&&agendaData?<ServerPageControls unit="terminów" count={agendaData.deadlines.length} total={agendaData.counts.total} page={agendaPageState.page} hasNext={!!agendaData.agenda.nextCursor} pending={agendaPending} onPrevious={previousAgenda} onNext={nextAgenda} onFirst={()=>setAgendaPaging(null)}/>:null;
   const facetNumber=(value:number|null|undefined)=>value??"…";
@@ -1146,8 +1134,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             </section>
           </div>
           <TenderDailyBrief runs={activeMetadata?.runs??[]} onSelect={selectTender} onScanner={()=>navigate("scanner")}/><TenderOpenNexusCandidates key={`overview-csv-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button></div>
-            {indexReady?visible.length?<TenderCards {...cardProps} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button><button type="button" className={styles.button} onClick={openUrgentAgenda}>Terminy do 72 godz. →</button></div></div>
+            {indexReady?visible.length?<TenderCards {...cardProps} now={now} tenders={visible.slice(0,6)}/>:<div className={styles.emptyState}><h3>Brak przetargów w tej kategorii</h3><p>Wybierz inną kategorię lokalizacji, inny termin albo etap.</p>{(mapCounts?.unknown??0)>0&&<button type="button" className={styles.button} onClick={()=>changeLocation("unknown")}>Sprawdź nieustalone miejsca ({mapCounts?.unknown})</button>}</div>:pageStatus}
           </section>
           <TenderResultWatch key={workspaceId+"-result-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender} canWrite={canWrite}/><TenderBuyerWatch key={workspaceId+":"+userId+":buyer-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderCompetitorWatch key={workspaceId+":"+userId+":competitor-watch"} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderChangeFeed key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} onSelect={selectTender}/><details className={styles.panel}><summary>Analiza historyczna · oferty, ceny i rozstrzygnięcia</summary><div className={styles.overviewInsights}><TenderBidFunnelReport key={`bid-funnel-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/><TenderMarketPortfolio key={`market-portfolio-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} onSelect={selectTender}/></div></details>
         </>}
@@ -1181,11 +1169,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender} canWrite={canWrite} canApprove={canApprove} busy={busy} quickDecision={quickDecision} onQuickChange={quickChange} onQuickRefresh={refreshQuickDecision}/></div>}
         {view==="deadlines"&&<>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
-            <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dni, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
+            <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dób od odczytu, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski; pilne do 24 godz., bliskie do 72 godz.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
             <div className={styles.agendaFilters}>
               <PhaseSelect value={filter} onChange={changePhase}/>
               <Field label="Lokalizacja"><select value={locationFilter} onChange={event=>changeLocation(event.target.value as LocationFilter)}>{Object.entries(LOCATION_LABELS).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field>
-              <Field label="Liczba dni"><select value={agendaDays} onChange={event=>changeAgendaDays(Number(event.target.value))}>{[1,7,14,30,60,90].map(days=><option key={days} value={days}>{days} {days===1?"dzień":"dni"}</option>)}</select></Field>
+              <Field label="Liczba dni"><select value={agendaDays} onChange={event=>changeAgendaDays(Number(event.target.value))}>{[1,3,7,14,30,60,90].map(days=><option key={days} value={days}>{days===1?"24 godziny":days===3?"72 godziny · bliskie":days+" dni"}</option>)}</select></Field>
             </div>
             <div className={styles.agendaPeriod} aria-label="Okres terminarza"><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="upcoming"} onClick={()=>changeAgendaPeriod("upcoming")}>Nadchodzące</button><button type="button" className={styles.agendaPeriodButton} aria-pressed={agendaPeriod==="past"} onClick={()=>changeAgendaPeriod("past")}>Minione</button></div>
             <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert, CPV i wadium z rejestru nie ogranicza tego terminarza.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>

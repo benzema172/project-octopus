@@ -80,3 +80,4 @@
 @media(max-width:600px){.countyControls label{grid-template-columns:1fr}.countyControls select{min-height:42px}.countyBadge{bottom:6px;left:6px;max-width:65%;padding:4px 6px;font-size:.66rem}.countyBadge small{font-size:.6rem}}
 @media(prefers-reduced-motion:reduce){.countyLifted{transform:none}}
 @media(max-width:600px){.header{padding:8px 11px 6px}.header div{gap:1px}.header strong{font-size:1.02rem}.mapDock{margin:5px;padding:7px;gap:4px}.dockTitle>svg{padding:5px;width:16px;height:16px}.dockTop{gap:5px}.dockTitle small{font-size:.65rem}.dockFooter{padding-top:5px}.dockValue{padding:4px 7px}.rangeMarks{font-size:.65rem}}
+.pinInfo [data-deadline-priority=critical]{color:#8e2026}.pinInfo [data-deadline-priority=near]{color:#864c0c}.pinInfo [data-deadline-priority=week]{color:#234f85}.pinInfo [data-deadline-priority=inactive]{color:#525c6b}
