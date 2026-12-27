@@ -4,7 +4,7 @@ import {calculateEstimates,exportEstimateCsv,type EstimateInput,type EstimateRow
 import {parseScopeCsv,scopeTemplateHeader} from "@/lib/tenders/scope-import";
 import base from "./TenderLoop.module.css";
 import s from "./TenderEstimate.module.css";
-import { compareEstimateRevisions, estimateBreakdown, costLabels } from "@/lib/tenders/estimate-review";
+import { compareEstimateRevisions } from "@/lib/tenders/estimate-review";
 import {reviewScope} from "@/lib/tenders/scope-review";
 import TenderScopeReview from "./TenderScopeReview";
 import {reviewMissingCosts} from "@/lib/tenders/missing-cost-review";
@@ -31,6 +31,7 @@ import TenderHistoricalEstimateImport from "./TenderHistoricalEstimateImport";
 import TenderWorkbookScope from "./TenderWorkbookScope";
 import TenderPdfScope from "./TenderPdfScope";
 import TenderEstimateCompletion from "./TenderEstimateCompletion";
+import TenderEstimateCostStructure from "./TenderEstimateCostStructure";
 import TenderCostRecipe from "./TenderCostRecipe";
 import TenderSupplyRequests from "./TenderSupplyRequests";
 import TenderMaterialDemand from "./TenderMaterialDemand";
@@ -127,11 +128,11 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
   const missingCosts=useMemo(()=>reviewMissingCosts(draft?.rows??[],result?.variants.full.rows??[]),[draft,result]);
   const linkedSoils=row?[row,...(draft?.rows??[]).filter(r=>r.id!==row.id)].flatMap(r=>r.soil_balance?.exportMode==="transport_plan"&&r.soil_balance.exportRowId===row.id&&soilBalanceMatches(r.soil_balance,r.quantity,r.unit.trim())?[r.soil_balance]:[]):[];
   const view=result?.variants[tab];
-  const rows=draft?.rows.filter(item=>item.applies_to.includes(tab))??[];
+  const rows=useMemo(()=>draft?.rows.filter(item=>item.applies_to.includes(tab))??[],[draft?.rows,tab]);
   const unresolvedScope=draft?.rows.filter(item=>!item.applies_to.includes("full")&&!item.full_scope_note?.trim())??[];
   const lineCosts=new Map(view?.rows.map(line=>[line.row.id,line.lineCost]));
   const changes=comparison?.[tab];
-  const breakdown=useMemo(()=>draft&&result?estimateBreakdown(result,tab,draft.labor_rate):null,[draft,result,tab]);
+  const [costStructureOpen,setCostStructureOpen]=useState(false);
   async function save(){
     if(!working||!dirty||saving||conflict||row||!canWrite)return;
     setSaving(true);setError("");setNotice("");
@@ -176,7 +177,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     {view&&<><div className={base.summary}>{([["Koszt bezpośredni",view.directCost],["Narzut",view.overheadAmount],["Zysk",view.profitAmount],["Suma netto",view.total]] as const).map(([label,n])=><div key={label}><small>{label}</small><strong>{display(n)}</strong></div>)}</div>
       {(view.issues.length>0||view.rows.some(line=>line.lineCost===0))&&<div className={base.notice}><strong>{view.total==null?"Niepełny wariant":"Wycena wymaga sprawdzenia"}</strong>{view.total==null&&view.pricedSubtotal>0&&<p>Poprawnie wycenione pozycje: {display(view.pricedSubtotal)}. To nie jest suma wariantu.</p>}{view.rows.some(line=>line.lineCost===0)&&<p>Sprawdź, czy pozycje z kosztem 0 zł są zamierzone.</p>}{view.issues.length>0&&<ul>{view.issues.slice(0,8).map((issue,i)=><li key={i}>{issue.message}</li>)}{view.issues.length>8&&<li>Pełna lista w CSV.</li>}</ul>}</div>}
       {view.pendingRows.length>0&&<div className={s.pendingNotice} role="status"><strong>{view.pendingRows.length} pozycji do uzupełnienia</strong><p>Nie wliczono ich do sumy; zapisz roboczy zakres, a następnie potwierdź wszystkie składniki cen. Dopiero wtedy powstanie pełna wycena.</p></div>}
-      {breakdown&&<details className={s.editor}><summary>Struktura kosztów bezpośrednich {view.directCost===null?"· tylko wycenione pozycje":""}</summary><div className={s.grid}>{Object.entries(costLabels).filter(([key])=>key!=="rounding"||breakdown.rounding!==0).map(([key,label])=><div key={key} className={s.costTile} data-cost={key}><small>{label}</small><strong>{display(breakdown[key as keyof typeof breakdown])}</strong></div>)}</div><p className={base.muted}>Podział nie obejmuje narzutu ani zysku. Różnice groszowe wynikają z zaokrąglenia każdej pozycji.</p></details>}
+      {result&&<details className={s.editor} open={costStructureOpen} onToggle={e=>{if(e.target===e.currentTarget)setCostStructureOpen(e.currentTarget.open);}}><summary>Struktura kosztów bezpośrednich {view.directCost===null?"· tylko wycenione pozycje":""}</summary>{costStructureOpen&&<TenderEstimateCostStructure result={result} variant={tab} laborRate={draft.labor_rate} rows={rows}/>}</details>}
       {changes&&<details className={s.editor}><summary><strong>Porównaj z rewizją {comparisonBase?.revision} · {changes.rows.length} zmienionych pozycji</strong></summary><p className={base.muted}>{dirty?"Wersja robocza względem ostatnio zapisanej.":"Dwie ostatnie zapisane rewizje."} Nieporównywalne ceny pozostają nieustalone. Stawka r-g: {comparisonBase?.labor_rate} → {draft.labor_rate} zł; narzut {comparisonBase?.overhead} → {draft.overhead}%; zysk {comparisonBase?.profit} → {draft.profit}%.</p><div className={s.grid}><div className={s.costTile}><small>Zmiana kosztów bezpośrednich</small><strong>{signed(changes.directDelta)}</strong></div><div className={s.costTile}><small>Zmiana oferty netto</small><strong>{signed(changes.offerDelta)}</strong></div></div>{changes.rows.length>0&&<div className={s.wrap} tabIndex={0} role="region" aria-label="Różnice pozycji między rewizjami"><table className={s.table}><thead><tr><th>Pozycja</th><th>Zmiana</th><th>Obmiar przed → po</th><th>Netto/j.m. przed → po</th><th>Wartość przed → po</th><th>Różnica</th></tr></thead><tbody>{changes.rows.map(item=><tr key={item.id}><th scope="row">{item.label}</th><td><span className={s.changeChip} data-kind={item.kind}>{item.kind}</span><small>{item.changes.join(" · ")}</small></td><td>{quantity(item.beforeQuantity,item.beforeUnit)} → {quantity(item.afterQuantity,item.afterUnit)}</td><td>{display(item.beforeUnitCost)} → {display(item.afterUnitCost)}</td><td>{display(item.beforeCost)} → {display(item.afterCost)}</td><td>{signed(item.delta)}</td></tr>)}</tbody></table></div>}</details>}</>}
     {tab==="full"&&unresolvedScope.length>0&&<details className={s.pendingNotice} open><summary><strong>{unresolvedScope.length} pozycji bez rozstrzygnięcia w pełnym zakresie</strong></summary><p>Każda pozycja z projektu lub przedmiaru musi być ujęta albo uzasadniona (np. zastąpiona innym obmiarem, aby nie dublować robót). Nie dodajemy jej automatycznie podwójnie.</p>{unresolvedScope.map(item=><div key={item.id} className={base.toolbar}><span><span className={s[item.source]}>{S[item.source]}</span> {item.label} · {item.quantity} {item.unit}</span>{canWrite&&<button type="button" className={base.button} disabled={!!row||saving} onClick={()=>{setAcceptCosts(item.pricing_state==="confirmed"||(item.pricing_state===undefined&&COST.some(([k])=>item[k]>0)));setRow(item);}}>Rozstrzygnij</button>}</div>)}</details>}
     {tab==="full"&&(saved?.revision??0)>0&&saved?.scope_checks===undefined&&<p className={base.muted}>Ta wcześniejsza rewizja nie zawierała kontroli kompletności. Zapisane pliki zachowują historię; nowa wycena musi przejść kontrolę.</p>}
