@@ -6,6 +6,7 @@
 import {foldPlace,lookupRegistry,registryHasAlias,registryHasNationalAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
 import {makeWorksiteSet,type WorksitePoint,type WorksiteSet} from "./worksite-set";
 import {extractAddressQueries,type AddressQuery} from "./worksite-address";
+import {numberedPlotMentions} from "./worksite-parcel-hint";
 export type LocationReviewStatus="pending"|"located"|"ambiguous"|"multi_site"|"area"|"missing"|"provider_error";
 export type WorksiteEvidence={work_location?:string;latitude?:number;longitude?:number;location_accuracy_km?:number;location_registry?:string;locality_query?:string;address_query?:AddressQuery;worksite_set?:WorksiteSet;
   location_review_status:LocationReviewStatus;location_review_reason:string;location_review_source?:string;location_review_candidates?:number;};
@@ -187,13 +188,17 @@ function decision(mentions:Mention[],completeEvidence=false):WorksiteEvidence|un
  if(!mentions.length)return undefined;
  const mapped=mentions.map(m=>({m,...lookupRegistry(m.alias,m.q)}));
  const labels=unique(mapped.map(a=>{const names=unique((a.matching.length?a.matching:a.all).map(r=>r[0]));return names.length===1?names[0]:a.m.label;}));
- if(mapped.some(a=>a.m.plural)||unique(labels.map(foldPlace)).length>1)return multiFromMentions(mentions,labels,completeEvidence);
- // Repeated same-name evidence can add qualifications, but not silently
- // choose between conflicting qualifications.
+ const plural=mapped.some(a=>a.m.plural);
+ // Different inflections of the same official place must not look like
+ // different worksites. A single corroborated SIMC shared by every mention
+ // is stronger than different raw labels. Never collapse an explicit list.
  const candidates=mapped.filter(x=>x.matching.length===1&&!x.outsideCollision);
  const ids=unique(candidates.map(x=>x.matching[0][1]));
- if(ids.length>1)return multiFromMentions(mentions,labels,completeEvidence);
  const hit=candidates[0];
+ if(!plural&&ids.length===1&&hit&&mapped.every(x=>x.matching.some(r=>r[1]===hit.matching[0][1]))&&hit.matching[0][6]!==null&&hit.matching[0][7]!==null)return located(hit.matching[0],hit.m.source);
+ if(plural||unique(labels.map(foldPlace)).length>1||ids.length>1)return multiFromMentions(mentions,labels,completeEvidence);
+ // Repeated same-name evidence can add qualifications, but not silently
+ // choose between conflicting qualifications.
  if(hit&&mapped.every(x=>(!x.all.length&&!Object.keys(x.m.q).length)||x.matching.some(r=>r[1]===hit.matching[0][1]))&&hit.matching[0][6]!==null&&hit.matching[0][7]!==null)return located(hit.matching[0],hit.m.source);
  const chosen=mapped.slice().sort((a,b)=>Object.keys(b.m.q).length-Object.keys(a.m.q).length)[0],name=labels[0];
  // For ambiguous registry cases, an exact official UUG query can only help
@@ -260,7 +265,13 @@ function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];sc
   // replace a confirmed title worksite. Contradictory explicit fields above
   // remain distinguished as multi-site.
   const same=scopes.filter(m=>titles.some(t=>{const a=lookupRegistry(t.alias,t.q).all,b=lookupRegistry(m.alias,m.q).all;return a.some(x=>b.some(y=>x[1]===y[1]));}));
-  if(same.length){const refined=decision([...titles,...same]);if(refined?.location_review_status==="located")return refined;}
+  if(same.length){const refined=decision([...titles,...same]);if(refined?.location_review_status==="located"&&(primary.location_review_status==="located"||numberedPlotMentions(scope)<=1))return refined;
+    // A precise administrative qualifier in the actual scope may require a
+    // registry query when the locality is beyond the compact index. Retain
+    // that qualified pending query; do not revert to the bare ambiguous title.
+    const qualified=decision(same);
+    if(primary.location_review_status!=="located"&&qualified?.location_review_status==="pending"&&qualified.locality_query&&/\b(?:gmina|powiat)\b/u.test(qualified.locality_query)&&!same.some(m=>m.plural))return qualified;
+  }
   if(primary.location_review_status==="located")return primary;
   // A previous official stored name can only refine if it refers to the same locality.
   if(input.storedLocation){const stored=explicitMention(input.storedLocation,"zapisane miejsce z ogłoszenia",q);if(stored){const refined=decision([...titles,...stored]);if(refined?.location_review_status==="located")return refined;}}
@@ -293,6 +304,6 @@ export function extractWorksite(input:Parameters<typeof extractLocalityWorksite>
   // approximate locality points. Keep distinct explicit addresses unresolved.
   return multi(names,candidates[0].source,makeWorksiteSet([],names,false));
  }
- if(candidates.length===1)return {...base,address_query:candidates[0],...(!base.latitude&&{location_review_status:"pending",location_review_reason:"Ogłoszenie wskazuje pełny adres robót; oczekuje na ścisłą weryfikację w rejestrze PRG."})};
+ if(candidates.length===1)return {...base,address_query:simc?{...candidates[0],simcs:[simc]}:candidates[0],...(!base.latitude&&{location_review_status:"pending",location_review_reason:"Ogłoszenie wskazuje pełny adres robót; oczekuje na ścisłą weryfikację w rejestrze PRG."})};
  return base;
 }

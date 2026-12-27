@@ -17,6 +17,7 @@ import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
 import {parcelHint} from "./worksite-parcel-hint";
+import {refineBzpNamedWorksite,incompleteBzpLots} from "./bzp-worksite-context";
 import { isBzpProvince,isRegionalWindow,regionalWindowRange,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
@@ -157,7 +158,7 @@ export function warsawTime(day: string, time: string) {
   return possible.length === 1 ? possible[0] : undefined;
 }
 
-export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?:string|null){
+export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?:string|null,buyer?:{name:string;city:string;province?:string}){
   const text=noticeText(htmlBody);
   // Only explicit worksite labels and procurement-scope sections (including
   // repeated description sections for lots). Organization address and contact
@@ -179,8 +180,10 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
       }
     }
   }
+  if(buyer)base=refineBzpNamedWorksite(title,scopeSections,explicit,base,buyer);
   if(scopeSections.length>1){
-    const multi=combineWorksiteLots(scopeSections.map(scope=>extractWorksite({title:"",scope})));
+    const lots=scopeSections.map(scope=>extractWorksite({title:"",scope}));
+    const multi=combineWorksiteLots(lots)??incompleteBzpLots(lots);
     if(multi){
       if(base.location_review_status==="area"){const set=multi.worksite_set;return {...base,...(set&&{worksite_set:makeWorksiteSet(set.points,[...set.unresolved,"Geometria obszaru lub odcinka niezweryfikowana"],false)??undefined})};}
       return multi;
@@ -208,7 +211,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   // match an earlier technical tender already captured by the workspace.
   // Scope matching belongs to the individual workspace, not a shared feed.
   // Prefer an explicitly labelled performance field even when unknown.
-  const geo=extractBzpWorksite(title,raw.htmlBody);
+  const geo=extractBzpWorksite(title,raw.htmlBody,undefined,{name:str(raw.organizationName),city:str(raw.organizationCity),province:str(raw.organizationProvince)});
   const reference = OCID.test(tenderId) ? tenderId : (prior?.[1] ?? external_id.slice(0, -3));
   const pairs=[...text.matchAll(/Termin składania ofert\s+Przed zmianą:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)\s+Po zmianie:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)(?=\s|$)/gi)];
   const historical=[...text.matchAll(/8\.1\.\)?\s*Termin składania ofert:\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)(?=\s|$)/gi)];

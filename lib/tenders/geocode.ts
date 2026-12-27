@@ -60,22 +60,30 @@ export function parseUugAddress(response:unknown,query:AddressQuery){
  if(!root||root.type!=="address"||!entries||!exactOne(root["only exact numbers"])||!Number.isInteger(returned)||returned<1||returned>15||!Number.isInteger(found)||found<returned||!Number.isInteger(max)||max<returned||found>max||Object.keys(entries).length!==returned)return null;
  const rows=Object.values(entries).map(object);if(rows.some(r=>!r))return null;
  const requestedStreet=addressFold(query.street),requestedCity=addressFold(query.city);
+ // A Polish adjective used in an address in a sentence is genitive.
+ // Accept only this deterministic ending and an optional literal street
+ // prefix, not a fuzzy match or an arbitrary different street name.
+ const nominative=requestedStreet.replace(/(?:owej|skiej|ckiej|kiej|nej)$/u,ending=>({owej:"owa",skiej:"ska",ckiej:"cka",kiej:"ka",nej:"na"}[ending]??ending));
+ const inflected=nominative!==requestedStreet&&requestedStreet.length>=7&&query.simcs.length===1;
+ const streetName=(r:Record<string,unknown>)=>addressFold(text(r.street)).replace(/^(?:ulica|ul) /u,"");
+ const isInflectedMatch=(r:Record<string,unknown>)=>inflected&&streetName(r)===nominative;
+ const positive=(v:unknown)=>["number","string"].includes(typeof v)&&Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=1;
  const matchesCityNumber=(r:Record<string,unknown>)=>addressFold(text(r.city))===requestedCity&&text(r.number).toUpperCase()===query.number.toUpperCase();
  let row:Record<string,unknown>|null;
  if(returned===1){
    row=rows[0]??null;if(!row)return null;
    const actualStreet=addressFold(text(row.street));
    const exactStreet=actualStreet===requestedStreet||(requestedStreet.length>=5&&actualStreet.endsWith(" "+requestedStreet));
-   if(!matchesCityNumber(row)||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactStreet)return null;
+   if(!matchesCityNumber(row)||!exactOne(row.city_accuracy)||!(exactStreet&&exactOne(row.street_part_accuracy)||isInflectedMatch(row)&&positive(row.street_part_accuracy)))return null;
  }else{
    // In a complete returned batch the same numeric address on a fuzzy
    // street may coexist with a fully accurate row (e.g. Gniezno Chrobrego
    // versus Śmiałego). Count exact city/street/number matches nationwide
    // BEFORE filtering SIMC: two genuine namesakes are not a single address.
-   const exactRows=rows.filter((r):r is Record<string,unknown>=>!!r&&matchesCityNumber(r)&&addressFold(text(r.street))===requestedStreet);
+   const exactRows=rows.filter((r):r is Record<string,unknown>=>!!r&&matchesCityNumber(r)&&(addressFold(text(r.street))===requestedStreet||isInflectedMatch(r)));
    if(exactRows.length!==1)return null;
    row=exactRows[0];
-   if(!exactOne(row.accuracy)||!exactOne(row.city_accuracy)||!exactOne(row.street_part_accuracy)||!exactOne(row.street_accuracy))return null;
+   if(!exactOne(row.city_accuracy)||!(exactOne(row.accuracy)&&exactOne(row.street_part_accuracy)&&exactOne(row.street_accuracy)||isInflectedMatch(row)&&positive(row.street_accuracy)&&positive(row.street_part_accuracy)))return null;
  }
  if(!query.simcs.includes(text(row.simc)))return null;
  if(typeof row.street_accuracy!=="string"&&typeof row.street_accuracy!=="number")return null;

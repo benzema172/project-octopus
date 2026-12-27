@@ -242,3 +242,29 @@ describe("TenderLoop official scanner", () => {
     expect(result.notices[0].latitude).toBeUndefined();
   });
 });
+
+describe("worksite with administrative context",()=>{
+ const body=(...scopes:string[])=>scopes.map(s=>'<p>4.2.2.) Krótki opis przedmiotu zamówienia '+s+'</p><p>4.2.6.) Główny kod CPV: 45000000-7</p>').join('');
+ const poznan={name:"Zarząd Zieleni Miejskiej",city:"Poznań",province:"PL30"};
+ it("uses a named city independently present in the work scope and matching authority; never the authority alone",()=>{
+  const title="Modernizacja boiska przy ul. Horacego w Poznaniu",scope="Przedmiot zamówienia obejmuje modernizację boiska przy ul. Horacego w Poznaniu.";
+  expect(extractBzpWorksite(title,body(scope),undefined,poznan)).toMatchObject({work_location:"Poznań",location_review_status:"located",location_accuracy_km:10});
+  expect(extractBzpWorksite("Roboty budowlane",body("Wykonanie prac remontowych."),undefined,poznan).latitude).toBeUndefined();
+  expect(extractBzpWorksite(title,body(scope),undefined,{...poznan,province:"PL04"}).latitude).toBeUndefined();
+ });
+ it("distinguishes a named branch from the unrelated organization headquarters",()=>{
+  const title="Remont budynku Oddział w Poznaniu",scope="Wykonanie remontu budynku Oddział w Poznaniu.";
+  expect(extractBzpWorksite(title,body(scope),undefined,{name:"Instytut – Oddział w Poznaniu",city:"Gliwice",province:"PL24"})).toMatchObject({work_location:"Poznań",location_review_status:"located"});
+ });
+ it("resolves the named municipal road only within a corroborated named commune",()=>{
+  const title="Remont drogi gminnej w miejscowości Mirosław",scope="Remont drogi gminnej w miejscowości Mirosław.";
+  expect(extractBzpWorksite(title,body(scope),undefined,{name:"Gmina Słupno",city:"Słupno",province:"PL14"})).toMatchObject({work_location:"Mirosław",location_review_status:"located",location_registry:expect.stringContaining("0575781")});
+  expect(extractBzpWorksite(title,body(scope+" Miejsce: gmina Inna."),undefined,{name:"Gmina Słupno",city:"Słupno",province:"PL14"}).latitude).toBeUndefined();
+ });
+ it("distinguishes several municipal areas from a single pinpoint and does not pin the first incomplete lot",()=>{
+  const area=extractBzpWorksite("Prace konserwatorskie terenów zieleni w Poznaniu",body("Konserwacja terenów zieleni w Poznaniu.","Konserwacja terenów zieleni w Poznaniu."),undefined,poznan);
+  expect(area.location_review_status).toBe("area");expect(area.latitude).toBeUndefined();
+  const multi=extractBzpWorksite("Roboty budowlane",body("Roboty budowlane w Wągrowcu.","Roboty budowlane według odrębnego wykazu."),undefined,poznan);
+  expect(multi.location_review_status).toBe("multi_site");expect(multi.latitude).toBeUndefined();
+ });
+});

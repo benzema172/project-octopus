@@ -1,4 +1,5 @@
 import {foldPlace} from "./prng-registry";
+export const numberedPlotMentions=(scope:string)=>[...scope.matchAll(/\b(?:dział(?:ka|kę|ki|kach|ce)|dz\.)\s*(?:(?:o\s+numerze|nr\.?|numer(?:y)?)\s*)?(?:ewid(?:encyjn\p{L}*|\.)?\s*)?\d{1,6}(?:\/\d{1,6})?/giu)].length;
 export type ParcelHint={commune:string;region:string;parcel:string};
 export function parcelHint(title:string,text:string):ParcelHint|null{
  // Only a single actual procurement scope description, never buyer data.
@@ -9,8 +10,8 @@ export function parcelHint(title:string,text:string):ParcelHint|null{
  // Reject additional explicitly numbered plots, lists, and linear works.
  // The exact single parcel reference must be the only numbered plot in scope.
  if(/\b(?:działki|działkach|odcinek|przebieg trasy)\s*(?:nr\.?|numer(?:y)?|ewidencyjn\p{L}*)?\s*\d+/iu.test(scope))return null;
- const references=[...scope.matchAll(/\b(?:dział(?:ka|kę|ki|kach|ce)|dz\.)\s*(?:(?:o\s+numerze|nr\.?|numer(?:y)?)\s*)?(?:ewid(?:encyjn\p{L}*|\.)?\s*)?\d{1,6}(?:\/\d{1,6})?/giu)];
- if(references.length!==1)return null;
+ const references=numberedPlotMentions(scope);
+ if(references!==1)return null;
  const old=[...scope.matchAll(/\bInwestycja zlokalizowana jest w [\p{L} -]{2,80}? na działce o numerze ewidencyjnym (\d{1,6}(?:\/\d{1,6})?)\s*\(obręb ewidencyjny:\s*([\p{L} -]{2,80})\)/giu)];
  // Exact alternative used in official BZP scope: 'na terenie dz. nr
  // ewid. 77/10 w m. Jabłkowo, gmina Skoki'. The locality has to be
