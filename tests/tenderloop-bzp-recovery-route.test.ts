@@ -1,4 +1,6 @@
 import {beforeEach,expect,it,vi} from "vitest";
+vi.mock("server-only",()=>({}));
+vi.mock("@/lib/tenders/tender-value-enrichment",()=>import("../lib/tenders/tender-value-enrichment"));
 const m=vi.hoisted(()=>({user:vi.fn(),member:vi.fn(),access:vi.fn(),from:vi.fn(),rpc:vi.fn(),draft:vi.fn()}));
 vi.mock("@/lib/auth",()=>({getRequestUser:m.user}));
 vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:m.member}));
@@ -38,4 +40,14 @@ it("only explicit confirmed digest reaches atomic admission and existing/deferre
  deferred=[];expect((await POST(request({selection,action:"admit",digest,confirmed:true}))).status).toBe(201);
  const admissions=m.rpc.mock.calls.filter(x=>x[0]==="admit_bzp_recovery");expect(admissions).toHaveLength(1);
  expect(admissions[0][1]).toMatchObject({p_workspace_id:ws,p_actor_id:actor,p_settings_version:version,p_data:{external_id:selection.original.number,effective_deadline:"2027-01-05T08:00:00Z"}});
+});
+
+it('retains the exact plan-reference proof on a recovered case, and reports a partial proof separately from committed admission',async()=>{
+ const plan={ref:'2025/BZP 00625923/07/P',positions:['1.1.2'],positionsIncomplete:false,positionTitle:'Budowa boiska'};
+ const fixture={original:{id:selection.original.number,reference:'ocds-148610-281d4877-5efb-4426-9478-aa9b68e03498',historicalDeadline:'2026-12-22T08:00:00Z',title:'Budowa boiska – poprawa warunków',buyer:'Gmina Test',sourceUrl:'https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/11111111-2222-3333-4444-555555555555',publishedAt:'2025-12-07T10:00:00Z',sha256:'b'.repeat(64)},digest,settingsVersion:version,effectiveDeadline:'2027-01-05T08:00:00Z',revisions:[],facts:{officialValue:null,plan}};
+ const insert=vi.fn().mockResolvedValueOnce({error:null}).mockResolvedValueOnce({error:new Error('unavailable')});
+ const prior=m.from.getMockImplementation()!;m.from.mockImplementation(table=>table==='tender_events'?{insert}:prior(table));m.draft.mockResolvedValue(fixture);
+ const response=await POST(request({selection,action:'admit',digest,confirmed:true}));expect(response.status).toBe(201);expect(await response.json()).toMatchObject({ok:true,id:'case-id',factEvidenceStatus:'saved'});
+ expect(insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:ws,tender_id:'case-id',kind:'required_fact_source_checked',detail:expect.objectContaining({source_sha256:'b'.repeat(64),original_plan_reference:plan,notice_title:fixture.original.title})}));
+ const partial=await POST(request({selection,action:'admit',digest,confirmed:true}));expect(partial.status).toBe(201);expect(await partial.json()).toMatchObject({ok:true,id:'case-id',factEvidenceStatus:'partial'});
 });

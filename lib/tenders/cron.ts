@@ -3,6 +3,7 @@ import {captureNexusHistory,NEXUS_RETENTION_HOURS,type NexusSnapshot} from "./so
 import {scanLocalBipIndexes} from "./local-bip-scan";
 import {capWagrowiecScope,wagrowiecSourceScope} from "./wagrowiec-source-scope";
 import {readPlanForecast} from "./plan-forecast";
+import {recheckRequiredBzpFacts} from "./required-facts-source-recheck";
 import {readRequiredPlanPriorities} from "./required-plan-loader";
 import {discoverOfficialPlans} from "./plan-discovery";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -73,6 +74,7 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
         const allowed=new Set(settings.sources);
         const scan=await runTenderScan({workspaceId:settings.workspace_id,settings,mode:regional?"regional":options.repairWorkspace?"repair":"daily",...(regional&&{regionalProvince:regional,...(options.regionalWindow&&{regionalWindow:options.regionalWindow})}),now,...(localScope&&{localScope,loadLocalBips:loadBips}),
           ...(sunday&&!regional&&!options.repairWorkspace&&{loadPlanDiscovery:loadPlans,loadPlanForecast:loadForecast}),
+          ...(!sunday&&!regional&&!options.repairWorkspace&&effective.length===1&&allowed.has("bzp")&&{recheckRequiredFacts:(fresh:Awaited<ReturnType<typeof fetchTenderFeeds>>["notices"])=>recheckRequiredBzpFacts({db,workspaceId:settings.workspace_id,settings,now,fresh})}),
           ...(!regional&&!options.repairWorkspace&&settings.open_nexus_daily_enabled===true&&{loadNexusHistory}),
           loadFeeds:async()=>{const feeds=await loadShared();return {notices:feeds.notices.filter(n=>allowed.has(n.source)),sources:feeds.sources.filter(n=>allowed.has(n.source)),geocoding:feeds.geocoding};}});
         results.push({workspaceId:settings.workspace_id,status:scan.status});

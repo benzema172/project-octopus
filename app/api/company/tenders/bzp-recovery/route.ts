@@ -3,6 +3,7 @@ import {getRequestUser} from "@/lib/auth";
 import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {hasDomainAccess} from "@/lib/authorization";
 import {createServiceSupabaseClient} from "@/lib/supabase/service";
+import {enrichStoredTenderValues} from "@/lib/tenders/tender-value-enrichment";
 import {exactBzpSelection,fetchExactBzpDraft,BzpRecoveryError,type ExactBzpRecoveryProfile} from "@/lib/tenders/bzp-recovery-live";
 export const runtime="nodejs";
 export const maxDuration=30;
@@ -53,5 +54,17 @@ export async function POST(request:Request){try{
   work_location:review.worksite,latitude:review.latitude,longitude:review.longitude,location_accuracy_km:review.accuracyKm,distance_km:review.distanceKm,location_registry:review.registry,parcel:review.parcel,revisions:review.revisions}});
  if(rpc.error)return reply({error:"Nie udało się bezpiecznie zapisać oryginału i historii. Nie potwierdzono operacji."},500);
  if(rpc.data?.state!=="created")return reply({error:"Nie zapisano: konflikt, termin, kolejka lub zmieniony profil. Odśwież podgląd.",state:rpc.data?.state},409);
- return reply({ok:true,id:rpc.data.id,deadline:rpc.data.offer_deadline},201);
+ // The authenticated, confirmed original and its exact digest are also
+ // the provenance for its amount and referenced plan. Store only source
+ // facts, not a manual attestation or any guessed plan amount. Admission
+ // has already committed; report separately if fact evidence fails.
+ let factEvidenceStatus="saved";
+ if(review.facts?.officialValue!==null&&review.facts?.officialValue!==undefined||review.facts?.plan){
+  try{
+   if(review.facts.officialValue!==null){await enrichStoredTenderValues(db,workspaceId,[{source:"bzp",external_id:review.original.id,source_url:review.original.sourceUrl,official_value_pln:Number(review.facts.officialValue)}],now);}
+   const event=await db.from("tender_events").insert({workspace_id:workspaceId,tender_id:rpc.data.id,kind:"required_fact_source_checked",detail:{state:"matched",source_url:review.original.sourceUrl,notice_external_id:review.original.id,notice_title:review.original.title,notice_buyer_name:review.original.buyer,notice_published_at:review.original.publishedAt,source_sha256:review.original.sha256,official_amount_found:review.facts.officialValue!==null,...(review.facts.plan&&{original_plan_reference:review.facts.plan})}});
+   if(event.error)throw event.error;
+  }catch{factEvidenceStatus="partial";}
+ }
+ return reply({ok:true,id:rpc.data.id,deadline:rpc.data.offer_deadline,factEvidenceStatus},201);
  }catch(e){return reply({error:e instanceof BzpRecoveryError?e.message:"Nie udało się bezpiecznie odczytać wybranych ogłoszeń BZP."},400);}}

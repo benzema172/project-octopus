@@ -7,7 +7,7 @@ type Db=ReturnType<typeof createServiceSupabaseClient>;
 const fields='id,title,buyer,source,external_id,source_url,published_at,offer_deadline,value_pln,planned_value_pln,location_review_status,location_review_source,latitude,longitude,location_accuracy_km,worksite_set';
 async function readOrigins(db:Db,workspaceId:string,ids:readonly string[]):Promise<PlanFactOrigin[]>{
  const result:PlanFactOrigin[]=[];
- for(let i=0;i<ids.length;i+=40){const group=ids.slice(i,i+40);const read=await db.from('tender_events').select('tender_id,detail',{count:'exact'}).eq('workspace_id',workspaceId).eq('kind','source_added').in('tender_id',group).limit(100);if(read.error||read.count!==read.data?.length)throw Error('Niekompletny odczyt powiązań planów.');result.push(...(read.data??[]) as unknown as PlanFactOrigin[]);}
+ for(let i=0;i<ids.length;i+=40){const group=ids.slice(i,i+40);const read=await db.from('tender_events').select('tender_id,kind,detail',{count:'exact'}).eq('workspace_id',workspaceId).in('kind',['source_added','required_fact_source_checked']).in('tender_id',group).limit(100);if(read.error||read.count!==read.data?.length)throw Error('Niekompletny odczyt powiązań planów.');result.push(...(read.data??[]) as unknown as PlanFactOrigin[]);}
  return result;
 }
 export async function readRequiredPlanPriorities(db:Db,profiles:readonly(ScanSettings&{workspace_id:string})[],now:Date){
