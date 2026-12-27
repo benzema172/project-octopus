@@ -258,3 +258,5 @@
 @media(max-width:720px){.centralSearch[data-detail=true][data-mobile-open=false]{display:none}.shell .centralSearchToggle{position:absolute;display:inline-flex;align-items:center;gap:4px;right:0;top:0;min-height:44px;padding-inline:8px}.centralSearchHeader:has(.centralSearchToggle)>div>h1{padding-right:86px}}
 
 @media(max-width:720px){.shell[data-detail=true]{gap:10px}}
+
+.shortcutHint{color:#6b6271;white-space:normal}@media(max-width:720px){.shortcutHint{display:none}}
