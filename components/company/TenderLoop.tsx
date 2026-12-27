@@ -568,7 +568,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
       setFormError("Podaj miejsce, prawidłowe współrzędne, HTTPS źródło dokumentacji i potwierdź zgodność z miejscem robót.");return;
     }
     setFormError("");
-    if(await mutate("verifyLocation",{tenderId:tender.id,location:{work_location,latitude,longitude,source_url,accuracy_km,confirmed:true}},"Zapisano potwierdzoną lokalizację robót i przeliczono odległość."))clearDraft(form);
+    if(await mutate("verifyLocation",{tenderId:tender.id,caseVersion:tender.updated_at,location:{work_location,latitude,longitude,source_url,accuracy_km,confirmed:true}},"Zapisano potwierdzoną lokalizację robót i przeliczono odległość."))clearDraft(form);
   };
   return <details className={styles.reviewCard} open={location.bucket==="unknown"||location.bucket==="borderline"}>
     <summary>Weryfikacja geograficzna · {LOCATION_LABELS[location.bucket]}</summary>
@@ -658,8 +658,8 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
       <GeoReviewHint tender={tender}/>
       {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
       {canWrite&&!tender.worksite_set&&<LocationVerification key={tender.updated_at??tender.id} tender={tender} profile={profile} busy={busy} mutate={mutate}/>}
-      <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,value},"Zapisano wartość.")}/>
-      <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,plannedValue},"Zapisano wartość planowaną.")}/>
+      <TenderValueEditor key={`value-${tender.updated_at??tender.id}`} tender={tender} settings={profile} canEdit={canWrite} busy={busy} onSave={value=>mutate("setTenderValue",{tenderId:tender.id,caseVersion:tender.updated_at,value},"Zapisano wartość.")}/>
+      <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,caseVersion:tender.updated_at,plannedValue},"Zapisano wartość planowaną.")}/>
       {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
     <TenderFitScore input={{title:tender.title,formal_checklist:tender.formal_checklist,industries:profile.industries,keywords:profile.keywords,reviewStale:Boolean(detail.pendingClarifications?.length),location:currentLocation(tender,profile),locationVerified:tender.worksite_set!=null?Boolean(worksiteSummary(tender)?.complete):tender.location_review_status==="located"&&Boolean(tender.location_review_source)&&typeof tender.location_accuracy_km==="number"&&Number.isFinite(tender.location_accuracy_km)&&tender.location_accuracy_km>=0}} onEdit={canWrite?()=>{const editor=document.getElementById("tender-formal-editor") as HTMLDetailsElement|null;if(editor){editor.open=true;editor.scrollIntoView({block:"start"});}}:undefined}/>

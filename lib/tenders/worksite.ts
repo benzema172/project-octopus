@@ -3,7 +3,7 @@
  * extracted procurement description. A city point is representative (+/-5km),
  * not a precise construction address. Ambiguity and multi-site stay unpinned.
  */
-import {foldPlace,lookupRegistry,registryHasAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
+import {foldPlace,lookupRegistry,registryHasAlias,registryHasNationalAlias,qualifiersFromTerc,qualifiersFromNuts,PRNG_METADATA,type RegistryPlace,type PlaceQualifiers} from "./prng-registry";
 import {makeWorksiteSet,type WorksitePoint,type WorksiteSet} from "./worksite-set";
 import {extractAddressQueries,type AddressQuery} from "./worksite-address";
 export type LocationReviewStatus="pending"|"located"|"ambiguous"|"multi_site"|"area"|"missing"|"provider_error";
@@ -39,7 +39,7 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
  // Require all four labels and a single canonical locality, not buyer fields.
  if(source==="miejsce wskazane w ogłoszeniu"){
   const structured=/^gmina\s+([\p{L}][\p{L} .–-]{0,80}?)\s+powiat\s+([\p{L}][\p{L}–-]{0,60})\s+województwo\s+([\p{L}][\p{L}–-]{0,60})\s+miejscowość\s*[:–-]\s*([\p{L}][\p{L} .–-]{0,80}?)(?=\s+(?:ul\.|ulica\b|działk\w*\b)|\s*$)/iu.exec(s);
-  if(structured&&registryHasAlias(structured[4])){
+  if(structured&&registryHasNationalAlias(structured[4])){
    const [,commune,county,province,alias]=structured;
    return [{alias,label:alias,source,q:mergeQualifiers(nuts,{commune,county,province})}];
   }
@@ -85,7 +85,15 @@ function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},forc
    // An organization's destination/title is not a statement of the worksite.
    const before=foldPlace(text.slice(Math.max(0,(m.index??0)-110),m.index));
    if(/\b(?:dla|na rzecz|na potrzeby|siedziba zamawiajacego|zasobu geodezyjnego|zgloszeniem do|zgloszenie do|urzedzie|starostwie|kontakt z|uzgodnien z)\b[^;.:]{0,65}$/u.test(before)&&!/(?:ul\.|ulic|zlokalizowan|polozon|adres|lokalizacj)/u.test(before))continue;
-   let hit="";for(let i=words.length;i>=1;i--){const phrase=words.slice(0,i).join(" ");if(registryHasAlias(phrase)){hit=phrase;break;}}
+   let hit="";for(let i=words.length;i>=1;i--){const phrase=words.slice(0,i).join(" ");if((strong?registryHasNationalAlias(phrase):registryHasAlias(phrase))){hit=phrase;break;}}
+   // An explicit locality phrase continued by a proper name must not be
+   // shortened to a familiar prefix when the compact index lacks the full
+   // name (e.g. Lipnica Wielka versus Lipnica). Ask the exact registry for
+   // the whole name; no coordinates until independently confirmed.
+   if(strong&&hit){const prefixLength=hit.split(/\s+/u).length;
+     const suffix=words.slice(prefixLength).filter((w,i,all)=>all.slice(0,i+1).every(part=>/^\p{Lu}/u.test(part)&&! /^(?:Gmina|Powiat|Województwo|Ul|Ulica|I|II|III|IV|V)$/u.test(part)));
+     if(suffix.length)hit=[hit,...suffix].join(" ");
+   }
    if(!hit){
     // Name outside the bounded offline index: obtain a strictly exact
     // official lookup only from explicit locality wording.
@@ -102,7 +110,7 @@ function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},forc
    matches.push({alias:hit,label:hit,q,source,plural});
    if(plural){
       const another=/^\s*(?:,\s*)?(?:i|oraz|lub)\s+(?:miejscowości\s+)?([\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*){0,3})/u.exec(tail)?.[1];
-      if(another&&registryHasAlias(another))matches.push({alias:another,label:another,q,source});
+      if(another&&registryHasNationalAlias(another))matches.push({alias:another,label:another,q,source});
    }
  }
  // A locality immediately followed by a street name in a stated object
@@ -209,7 +217,7 @@ function extractLocalityWorksite(input:{title:string;officialPlaces?:string[];sc
  const q=mergeQualifiers(nuts,cadastral);
 
  const ftitle=foldPlace(title);
- const broad=/\b(?:na terenie (?:powiatu|gminy|wojewodztwa)|na terenie dzialania|obwodnic\w*\s+[^;]{0,70}\s+i\s+|od\s+m\.?\s+[^;]{0,100}\bdo\b)/u.test(ftitle);
+ const broad=/\b(?:na terenie (?:powiatu|gminy|wojewodztwa)|na terenie dzialania|obwodnic\w*\s+[^;]{0,70}\s+i\s+|od\s+m\.?\s+[^;]{0,100}\bdo\b|na odcinku od\s+[^;]{1,100}\bdo\s+[^;]{1,100})/u.test(ftitle);
  const places=unique((input.officialPlaces??[]).map(clean).filter(Boolean));
  if(broad){
   const ms=places.flatMap(p=>explicitMention(p,"miejsce wskazane w ogłoszeniu",q)??[]);

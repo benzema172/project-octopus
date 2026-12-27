@@ -23,7 +23,7 @@ import { regionalDeadlineEvidence,regionalRevisionMatches,conflictingRevisionIns
 import { enrichStoredSourceLinks } from "./source-link-enrichment";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
 import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
-import { reviewPatch,reviewPendingLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
+import { reviewPatch,reviewPendingLocations,reviewTerminalTitleLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
 type Notice = Feeds["notices"][number];
@@ -89,6 +89,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const noticePlanHints:NoticePlanHint[]=[];
   let geocoding:Feeds["geocoding"];
   let locationReview:LocationReviewSummary|undefined;
+  let terminalLocationReview:Awaited<ReturnType<typeof reviewTerminalTitleLocations>>|undefined;
   const deferredSummary={queued:null as number|null,admitted:0,replayed:0,overflow:0,exhausted:0,notEligible:0,failed:0};
   const deferredEntries:DeferredEntry[]=[];
   const deferredDone:Pick<DeferredEntry,"source"|"external_id">[]=[];
@@ -379,6 +380,9 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
       try{locationReview=await reviewPendingLocations({db,workspaceId,settings,now,notices:sorted,maxLookups:geocoding?.blocked?0:6,maxAddressLookups:geocoding?.blocked?0:Math.max(0,5-addressAttempted)});geolocationUpdated+=locationReview.located;}
       catch{locationReview={...EMPTY_LOCATION_REVIEW,failed:1};}
     }
+    if(mode==="daily"&&input.reprocessExisting!==false){
+      try{terminalLocationReview=await reviewTerminalTitleLocations({db,workspaceId,settings,now});geolocationUpdated+=terminalLocationReview.located;failed+=terminalLocationReview.failed;}catch{failed++;}
+    }
     const successfulSources=sourceResults.filter(s=>s.status==="ok"||s.status==="partial").length;
     status=successfulSources===0?"error":failed||revisionConflicts||deferredSummary.failed||deferredSummary.overflow||locationReview?.failed||sourceResults.some(s=>s.status!=="ok")?"partial":"ok";
   }catch{status="error";}
@@ -389,7 +393,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
   const planForecast=await planForecastPromise;
   const localBipIndexes=await localBipPromise;
   if(status==="ok"&&(input.loadLocalBips&&(!localBipIndexes||localBipIndexes.deferred>0||localBipIndexes.results.some(r=>r.status!=="checked"||r.limited))||input.loadPlanForecast&&(!planForecast||planForecast.deferred>0||planForecast.unavailable.length>0||planForecast.plans.some(p=>p.warnings.length>0))))status="partial";
-  const summary={...(sourceHistoryNexus&&{sourceHistoryNexus}),scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),mode,...scope,day:slot.date};
+  const summary={...(sourceHistoryNexus&&{sourceHistoryNexus}),scanProfile:{area:settings.area_label,radius:settings.radius_km,sources:settings.sources,...(localScope&&{localScope})},highlights:rankDailyHighlights(highlights),noticePlanHints:collectNoticePlanHints(noticePlanHints),...(openNexusDaily&&{openNexusDaily}),...(planDiscovery&&{planDiscovery}),...(planForecast&&{planForecast}),...(localBipIndexes&&{localBipIndexes}),created,updated,valueUpdated,sourceLinksUpdated,geolocationUpdated,multiComplete,multiPartial,multiMixed,multiEnriched,confirmedInside,unknown,borderline,unknownDeferred,outside,filtered,unmatchedUpdates,unmatchedUpdateLedger:unmatchedLedger(unmatchedUpdates,unmatchedObservations),revisionConflicts,failed,duplicate,sources:sourceResults,geocoding,...(deferredEnabled&&{deferredReview:deferredSummary}),...(locationReview&&{locationReview}),...(terminalLocationReview&&{terminalLocationReview}),mode,...scope,day:slot.date};
   const done=await db.from("tender_scan_runs").update({status,summary,finished_at:new Date().toISOString()})
     .eq("workspace_id",workspaceId).eq("id",runId);
   if(done.error)throw done.error;

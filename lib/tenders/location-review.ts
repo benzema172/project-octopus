@@ -84,3 +84,39 @@ export async function reviewPendingLocations(input:{db:Db;workspaceId:string;set
   }
   return summary;
 }
+
+/** Revisit previously terminal titles when local recognition improves. This
+ * is an offline pass only: no extra requests, no stored buyer address, no
+ * change to active participation, amended scope or manual verification. */
+export async function reviewTerminalTitleLocations(input:{db:Db;workspaceId:string;settings:ScanSettings;now:Date}){
+ const {db,workspaceId,settings,now}=input;
+ const result=await db.from("tender_cases").select("id,title,source_url,updated_at,work_location,location_review_status,location_review_attempts,location_review_source")
+  .eq("workspace_id",workspaceId).eq("status","new").in("source",["bzp","ted"]).in("location_review_source",["tytuł ogłoszenia","opis przedmiotu zamówienia"])
+  .in("location_review_status",["ambiguous","missing"]).is("latitude",null).is("longitude",null).is("worksite_set",null).is("source_revision_published_at",null)
+  .gt("offer_deadline",now.toISOString()).order("offer_deadline",{ascending:true}).order("id",{ascending:true}).limit(50);
+ if(result.error)throw result.error;
+ const summary={checked:0,corrected:0,located:0,failed:0};
+ for(const row of result.data??[]){
+  summary.checked++;
+  try{
+   const n=extractWorksite({title:row.title});
+   // A previous exact address was already rejected. Do not retry it from
+   // the same saved title. Only a genuinely longer explicit name or a newly
+   // recognized area/verified locality is eligible for a correction.
+   const previous=(row.work_location??"").trim().toLocaleLowerCase("pl-PL"),next=(n.work_location??"").trim().toLocaleLowerCase("pl-PL");
+   const fullName=Boolean(previous&&next.startsWith(previous+" ")&&next.length>previous.length&&n.location_review_source==="tytuł ogłoszenia"&&!n.address_query);
+   const located=n.location_review_status==="located"&&n.latitude!==undefined&&n.longitude!==undefined&&n.location_accuracy_km!==undefined&&Boolean(n.location_registry);
+   const area=n.location_review_status==="area"&&n.location_review_source==="tytuł ogłoszenia";
+   if(!(area||row.location_review_source==="tytuł ogłoszenia"&&(fullName||located))||!n.work_location||n.address_query&&!located||!row.updated_at)continue;
+   const p=reviewPatch({...n,...(n.location_review_status==="pending"&&{location_lookup_deferred:true})},now,row.location_review_attempts??0),range=located?distanceKm(settings.center_lat,settings.center_lon,n.latitude!,n.longitude!):null;
+   const bucket=located?tenderScanDistance(range,settings.radius_km,n.location_accuracy_km!):null;
+   const patch={...p,work_location:n.work_location.slice(0,250),...(located&&{latitude:n.latitude,longitude:n.longitude,location_accuracy_km:n.location_accuracy_km,distance_km:bucket==="inside"?range:null})};
+   const updated=await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",row.id).eq("status","new").eq("updated_at",row.updated_at).eq("location_review_source",row.location_review_source).is("latitude",null).is("longitude",null).is("source_revision_published_at",null).select("id").maybeSingle();
+   if(updated.error)throw updated.error;if(!updated.data)continue;
+   const audit=await db.from("tender_events").insert({workspace_id:workspaceId,tender_id:row.id,kind:"location_enriched",detail:{source_url:row.source_url,origin:"offline_full_title_review",previous_location:row.work_location,work_location:patch.work_location,status:p.location_review_status,location_state:bucket,location_registry:n.location_registry??null}});
+   if(audit.error)throw audit.error;
+   summary.corrected++;if(located)summary.located++;
+  }catch{summary.failed++;}
+ }
+ return summary;
+}

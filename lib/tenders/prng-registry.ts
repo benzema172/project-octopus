@@ -67,6 +67,10 @@ export function qualifiersFromNuts(values:readonly string[]):PlaceQualifiers{
  return {province,...(counties&&{counties})};
 }
 export function registryHasAlias(alias:string){return registry().has(foldPlace(alias));}
+/** Known national collision aliases, including blocked homonyms omitted from
+ * the compact coordinate index. This is not a full nationwide name catalogue.
+ * Membership supplies no point or qualification. */
+export function registryHasNationalAlias(alias:string){const key=foldPlace(alias);return registry().has(key)||Boolean(blockers?.has(key));}
 export function registryCoverage(){return {aliases:registry().size,...PRNG_METADATA};}
 
 let tercIndex:Record<string,[string,string,string]>|undefined;

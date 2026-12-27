@@ -245,14 +245,26 @@ describe("Tender size API",()=>{
     expect(mock.service).not.toHaveBeenCalled();
   });
   it("explicit unknown clears the existing planned fallback and preserves prior evidence in the audit",async()=>{
-    const row={id:tenderId,value_pln:500000,planned_value_pln:180000,planned_value_plan_ref:"2026/BZP 00001447/03/P",planned_value_position:"1.1.13",planned_value_evidence:"confirmed plan"};
-    const existing=query(row),updated={update:vi.fn(),eq:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{...row,value_pln:null,planned_value_pln:null},error:null})};
+    const row={id:tenderId,updated_at:"2026-12-27T10:00:00Z",value_pln:500000,planned_value_pln:180000,planned_value_plan_ref:"2026/BZP 00001447/03/P",planned_value_position:"1.1.13",planned_value_evidence:"confirmed plan"};
+    const existing=query(row),updated={update:vi.fn(),eq:vi.fn(),select:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:{...row,value_pln:null,planned_value_pln:null},error:null})};
     for(const f of [updated.update,updated.eq,updated.select])f.mockReturnValue(updated);
     const audit={insert:vi.fn().mockResolvedValue({data:null,error:null})};
     mock.from.mockReturnValueOnce(existing).mockReturnValueOnce(updated).mockReturnValueOnce(audit);
-    expect((await POST(post({action:"setTenderValue",value:null}))).status).toBe(200);
+    expect((await POST(post({action:"setTenderValue",caseVersion:row.updated_at,value:null}))).status).toBe(200);
+    expect(updated.eq).toHaveBeenCalledWith("updated_at",row.updated_at);
     expect(updated.update).toHaveBeenCalledWith(expect.objectContaining({value_pln:null,planned_value_pln:null,planned_value_plan_ref:null,planned_value_position:null,planned_value_source_url:null,planned_value_evidence:null,planned_value_recorded_at:null}));
     expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"tender_value_changed",detail:expect.objectContaining({previous:expect.objectContaining({planned_value_pln:180000,planned_value_evidence:"confirmed plan"}),current:expect.objectContaining({planned_value_pln:null})})}));
+  });
+  it("rejects stale mandatory-fact edits and an intervening database change",async()=>{
+    const updated_at="2026-12-27T10:00:00Z",row={id:tenderId,updated_at};
+    for(const action of ["setTenderValue","setPlannedTenderValue","verifyLocation"]){
+      mock.from.mockReturnValueOnce(query(row));expect((await POST(post({action,caseVersion:"stale",value:null,plannedValue:null}))).status).toBe(409);
+    }
+    const updated={update:vi.fn(),eq:vi.fn(),select:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:null,error:null})};
+    for(const f of [updated.update,updated.eq,updated.select])f.mockReturnValue(updated);
+    mock.from.mockReturnValueOnce(query(row)).mockReturnValueOnce(updated);
+    expect((await POST(post({action:"setTenderValue",caseVersion:updated_at,value:null}))).status).toBe(409);
+    expect(updated.eq).toHaveBeenCalledWith("updated_at",updated_at);
   });
   it("saves only the value thresholds in the authenticated workspace, preserving scanner settings",async()=>{
     const builder={upsert:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{...thresholds},error:null})};

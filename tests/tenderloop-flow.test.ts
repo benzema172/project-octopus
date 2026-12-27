@@ -169,10 +169,11 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect((await (await get()).json()).tender.formal_checklist).toMatchObject({scope:true,fit_references:true,qualification_matrix:{rows:{references:matrixRows.references}},preparation_tasks:{formal:{status:"done"}}});
     await post("update",{patch:{formal_checklist:{preparation_tasks:true}}},400);
 
+    const versionNow=async()=>((await (await get()).json()).tender.updated_at);
     const confirmedValue={amount_pln:500000,basis:"net",kind:"official_estimate",source_url:"https://example.test/notice",evidence:"Syntetyczny dokument: punkt 4",confirmed:true};
-    await post("setTenderValue",{value:{...confirmedValue,confirmed:false}},400);
-    await post("setTenderValue",{value:{...confirmedValue,kind:"buyer_budget",basis:"gross"}},400);
-    const valued=await post("setTenderValue",{value:confirmedValue},200);
+    await post("setTenderValue",{caseVersion:await versionNow(),value:{...confirmedValue,confirmed:false}},400);
+    await post("setTenderValue",{caseVersion:await versionNow(),value:{...confirmedValue,kind:"buyer_budget",basis:"gross"}},400);
+    const valued=await post("setTenderValue",{caseVersion:await versionNow(),value:confirmedValue},200);
     expect(valued.tender).toMatchObject({status:"new",value_basis:"net",value_kind:"official_estimate"});
     expect(Number(valued.tender.value_pln)).toBe(500000);
     // Cross-tenant ID cannot mutate or disclose the row, even with access to that tenant.
@@ -182,7 +183,7 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     expect((await get()).status).toBe(200);
     const listed=await GET(new Request(endpoint+"?workspaceId="+workspaceId));
     expect(listed.status).toBe(200);expect((await listed.json()).tenders).toEqual(expect.arrayContaining([expect.objectContaining({id:tenderId,value_tier:"$"})]));
-    const cleared=await post("setTenderValue",{value:null},200);
+    const cleared=await post("setTenderValue",{caseVersion:await versionNow(),value:null},200);
     expect(cleared.tender).toMatchObject({status:"new",value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null});
     const valueEvents=await db.query("select kind,detail from public.tender_events where tender_id=$1 and kind='tender_value_changed' order by created_at",[tenderId]);
     expect(valueEvents.rows).toHaveLength(2);
@@ -204,11 +205,11 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     for(const invalid of [{...publicAddress,private:"unexpected"},{...publicAddress,simcs:["not-simc"]},{...publicAddress,source:"buyer address"}]){
       await expect(db.query("update public.tender_cases set location_review_address=$1::jsonb where id=$2",[JSON.stringify(invalid),tenderId])).rejects.toThrow();
     }
-    await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:false}},400);
-    await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},409);
+    await post("verifyLocation",{caseVersion:await versionNow(),location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:false}},400);
+    await post("verifyLocation",{caseVersion:await versionNow(),location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},409);
     const correction=await post("update",{patch:{work_location:"Skorygowane jedno miejsce robót"}},200);
     expect(correction.tender).toMatchObject({worksite_set:null,location_review_status:"pending"});
-    const pin=await post("verifyLocation",{location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},200);
+    const pin=await post("verifyLocation",{caseVersion:await versionNow(),location:{work_location:"Syntetyczny adres robót",latitude:52.81,longitude:17.2,source_url:"https://example.test/plan",accuracy_km:0,confirmed:true}},200);
     expect(pin.tender).toMatchObject({status:"new",latitude:52.81,longitude:17.2,location_review_status:"located",location_review_source:"ręczna weryfikacja użytkownika",location_review_address:null,worksite_set:null});expect(Number(pin.tender.location_accuracy_km)).toBe(0);
     const changed=await post("update",{patch:{work_location:"Zmieniona lokalizacja"}},200);
     expect(changed.tender).toMatchObject({latitude:null,longitude:null,distance_km:null,location_review_status:"pending",location_review_source:"ręczna edycja użytkownika"});

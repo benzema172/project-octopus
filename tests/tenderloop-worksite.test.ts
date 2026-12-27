@@ -52,3 +52,16 @@ describe("documented worksite registry and evidence",()=>{
   expect(extractWorksite({title:"Roboty",officialPlaces:["miasto Poznań"]})).toMatchObject({location_review_status:"located",work_location:"Poznań",location_accuracy_km:10});
  });
 });
+
+describe("full national names and linear works",()=>{
+ it("retains the explicit full name of a locality outside the compact coordinate index",()=>{
+  const result=extractWorksite({title:"Remont oczyszczalni ścieków w miejscowości Lipnica Wielka w roku 2027"});
+  expect(result.work_location).toBe("Lipnica Wielka");
+  expect(result.latitude).toBeUndefined();
+  expect(["pending","ambiguous"]).toContain(result.location_review_status);
+ });
+ it("does not put a single point on a named road section from one village to another",()=>{
+  const result=extractWorksite({title:"Budowa drogi na odcinku od Strzelewa do Zielonczyna - etap I"});
+  expect(result.location_review_status).toBe("area");expect(result.latitude).toBeUndefined();
+ });
+});
