@@ -38,3 +38,18 @@ if(pdfTotal>6*1024*1024)throw Error('Tender PDF OCR: przekroczono budÅ¼et zasobÃ
 await writeFile(path.join(output,'pdfium-capped.wasm'),capped);
 for(const [name,source] of pdfFiles)await copyFile(source,path.join(output,name));
 console.log('Tender PDF OCR: zasoby lokalne',pdfTotal,'B');
+
+// IFC is isolated under the same least-privilege WASM asset policy. Loaded only on explicit file selection.
+const {capIfcMemory,IFC_JS_SHA256}=await import('./ifc/cap-ifc-memory.mjs');
+const {createHash}=await import('node:crypto');
+const ifc=path.dirname(require.resolve('web-ifc/web-ifc.wasm'));
+const ifcOutput=path.join(output,'ifc-081');await mkdir(ifcOutput,{recursive:true});
+const ifcJs=await readFile(path.join(ifc,'web-ifc-api.js'));
+if(createHash('sha256').update(ifcJs).digest('hex')!==IFC_JS_SHA256)throw Error('Unexpected IFC browser engine');
+const ifcWasm=capIfcMemory(await readFile(path.join(ifc,'web-ifc.wasm')));
+const ifcFiles=[['LICENSE.md',path.join(ifc,'LICENSE.md')],['UPSTREAM.txt',path.join(process.cwd(),'scripts/ifc/UPSTREAM.txt')],['inspect.mjs',path.join(process.cwd(),'scripts/ifc/inspect.mjs')],['run.mjs',path.join(process.cwd(),'scripts/ifc/run.mjs')]];
+let ifcTotal=ifcJs.length+ifcWasm.length;for(const [,p] of ifcFiles)ifcTotal+=(await stat(p)).size;
+if(ifcTotal>9*1024*1024)throw Error('Tender IFC: limit 9 MiB');
+await writeFile(path.join(ifcOutput,'web-ifc-browser.mjs'),ifcJs);await writeFile(path.join(ifcOutput,'web-ifc-capped.wasm'),ifcWasm);
+for(const [name,p] of ifcFiles)await copyFile(p,path.join(ifcOutput,name));
+console.log('Tender IFC: lokalne zasoby',ifcTotal,'B; 256 MiB maks. WASM');
