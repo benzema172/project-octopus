@@ -2,20 +2,21 @@ import {classifyTenderValue,positivePln,type TenderValue} from './value';
 import {classifyPlannedValue,type PlannedTenderValue} from './planned-value';
 import {parseWorksiteSet} from './worksite-set';
 import {externalLink} from './policy';
+import type {PlanFactCandidate} from "./required-plan-evidence";
 export const REQUIRED_FACT_LIMIT=500;
-export const REQUIRED_FACT_FIELDS='id,title,reference,status,source,external_id,source_url,procedure_url,offer_deadline,source_revision_published_at,work_location,latitude,longitude,location_accuracy_km,location_review_status,location_review_source,worksite_set,value_pln,value_basis,value_kind,value_source_url,value_evidence,value_recorded_at,planned_value_pln,planned_value_plan_ref,planned_value_position,planned_value_source_url,planned_value_evidence,planned_value_recorded_at,planned_value_items';
-export type RequiredFactCase=TenderValue&PlannedTenderValue&{id:string;title:string;reference?:string|null;status:string;source?:string|null;external_id?:string|null;source_url?:string|null;procedure_url?:string|null;offer_deadline?:string|null;source_revision_published_at?:string|null;work_location?:string|null;latitude?:number|null;longitude?:number|null;location_accuracy_km?:number|null;location_review_status?:string|null;location_review_source?:string|null;worksite_set?:unknown};
+export const REQUIRED_FACT_FIELDS='id,title,reference,buyer,published_at,status,source,external_id,source_url,procedure_url,offer_deadline,source_revision_published_at,work_location,latitude,longitude,location_accuracy_km,location_review_status,location_review_source,worksite_set,value_pln,value_basis,value_kind,value_source_url,value_evidence,value_recorded_at,planned_value_pln,planned_value_plan_ref,planned_value_position,planned_value_source_url,planned_value_evidence,planned_value_recorded_at,planned_value_items';
+export type RequiredFactCase=TenderValue&PlannedTenderValue&{id:string;title:string;reference?:string|null;buyer?:string|null;published_at?:string|null;status:string;source?:string|null;external_id?:string|null;source_url?:string|null;procedure_url?:string|null;offer_deadline?:string|null;source_revision_published_at?:string|null;work_location?:string|null;latitude?:number|null;longitude?:number|null;location_accuracy_km?:number|null;location_review_status?:string|null;location_review_source?:string|null;worksite_set?:unknown};
 export type FactState='known'|'review'|'missing';
 export type RequiredFact={state:FactState;label:string;source?:string|null;amount?:number;basis?:'net'|'gross';kind?:'official'|'plan';date?:string;accuracy?:number};
 export type CaseFacts={id:string;title:string;reference:string|null;status:string;date:RequiredFact;amount:RequiredFact;location:RequiredFact;complete:boolean};
 const nonempty=(x:unknown):x is string=>typeof x==='string'&&!!x.trim();
 const finite=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=max;
 const link=(v:unknown)=>typeof v==='string'?externalLink(v):null;
-export function requiredFacts(t:RequiredFactCase):CaseFacts{
+export function requiredFacts(t:RequiredFactCase,candidate?:PlanFactCandidate):CaseFacts{
  const source=link(t.procedure_url)||link(t.source_url);
  const date:RequiredFact=nonempty(t.offer_deadline)&&Number.isFinite(Date.parse(t.offer_deadline))?{state:source?'known':'review',label:source?'Termin zapisany ze wskazanym źródłem':'Termin bez źródła',date:t.offer_deadline,source}:{state:'missing',label:'Termin składania ofert nieustalony',source};
  const value=positivePln(t.value_pln),planned=positivePln(t.planned_value_pln);
- const amount:RequiredFact=classifyTenderValue(t)&&value!==null?{state:'known',label:t.value_kind==='buyer_budget'?'Budżet zamawiającego':t.value_kind==='official_estimate'?'Oszacowanie zamówienia':'Wartość potwierdzona ręcznie',amount:value,basis:t.value_basis!,kind:'official',source:t.value_source_url}:classifyPlannedValue(t)&&planned!==null?{state:'review',label:'Plan netto - nie potwierdza budżetu tego postępowania',amount:planned,basis:'net',kind:'plan',source:t.planned_value_source_url}:{state:value!==null||planned!==null?'review':'missing',label:value!==null||planned!==null?'Kwota bez pełnego potwierdzenia źródła':'Kwota nieujawniona lub nieodczytana',source};
+ const amount:RequiredFact=classifyTenderValue(t)&&value!==null?{state:'known',label:t.value_kind==='buyer_budget'?'Budżet zamawiającego':t.value_kind==='official_estimate'?'Oszacowanie zamówienia':'Wartość potwierdzona ręcznie',amount:value,basis:t.value_basis!,kind:'official',source:t.value_source_url}:classifyPlannedValue(t)&&planned!==null?{state:'review',label:'Plan netto - nie potwierdza budżetu tego postępowania',amount:planned,basis:'net',kind:'plan',source:t.planned_value_source_url}:candidate&&value===null&&planned===null?{state:'review',label:`Odczytany plan BZP ${candidate.ref}, poz. ${candidate.position}, s. ${candidate.page} - wymaga potwierdzenia zakresu`,amount:candidate.amount,basis:'net',kind:'plan',source:candidate.source}:{state:value!==null||planned!==null?'review':'missing',label:value!==null||planned!==null?'Kwota bez pełnego potwierdzenia źródła':'Kwota nieujawniona lub nieodczytana',source};
  const set=parseWorksiteSet(t.worksite_set);
  let location:RequiredFact;
  if(t.worksite_set!=null){location=set?.completeness==='complete'?{state:'known',label:set.points.map(p=>p.label).join(' · '),accuracy:Math.max(...set.points.map(p=>p.accuracy_km)),source}:{state:'review',label:'Niepełny lub niepotwierdzony zestaw miejsc robót',source};}
@@ -25,8 +26,8 @@ export function requiredFacts(t:RequiredFactCase):CaseFacts{
  }else location={state:nonempty(t.work_location)?'review':'missing',label:nonempty(t.work_location)?t.work_location+' - miejsce robót do potwierdzenia':'Miejsce robót nieustalone',source};
  return {id:t.id,title:t.title,reference:t.reference??null,status:t.status,date,amount,location,complete:[date,amount,location].every(f=>f.state==='known')};
 }
-export function summarizeRequiredFacts(rows:readonly RequiredFactCase[],count:number|null){
- const cases=rows.map(requiredFacts),partial=count===null||count!==cases.length;
+export function summarizeRequiredFacts(rows:readonly RequiredFactCase[],count:number|null,candidates?:ReadonlyMap<string,PlanFactCandidate>){
+ const cases=rows.map(row=>requiredFacts(row,candidates?.get(row.id))),partial=count===null||count!==cases.length;
  const counts={complete:cases.filter(c=>c.complete).length,date:cases.filter(c=>c.date.state!=='known').length,amount:cases.filter(c=>c.amount.state!=='known').length,location:cases.filter(c=>c.location.state!=='known').length};
  return {cases,counts,read:cases.length,total:count,partial};
 }
