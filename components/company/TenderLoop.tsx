@@ -4,6 +4,9 @@ import TenderIntentAssistant from "./TenderIntentAssistant";
 import TenderDiscussions,{TenderMentionInbox} from "./TenderDiscussions";
 import TenderKanban from "./TenderKanban";
 import TenderCaseHistory,{type HistoryInfo} from "./TenderCaseHistory";
+import TenderDocumentFacts from "./TenderDocumentFacts";
+import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
+import type {CaseFacts} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
 import {useContext} from "react";
@@ -24,7 +27,7 @@ import TenderSourceHistory from "./TenderSourceHistory";
 import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
 import TenderNoticeFormalEvidence,{TenderNoticePlanEvidence} from "./TenderNoticeFormalEvidence";
 import TenderWadiumFilter,{TenderWadiumProof,type NoWadiumEvidence} from "./TenderWadiumFilter";
-import {industryHints,latestDailyRun,scanBrief} from "@/lib/tenders/daily-brief";
+import {industryHints,latestDailyRun} from "@/lib/tenders/daily-brief";
 import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
@@ -582,7 +585,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
     </form>
   </details>;
 }
-function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWrite, canApprove, canSettings, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit,onSelect,onOrganizationSaved }: { onOrganizationSaved:()=>void;initialView?:TenderDetailView;onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; canSettings:boolean; busy: boolean; mutate: Mutate }) {
+function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, profile, canWrite, canApprove, canSettings, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit,onSelect,onOrganizationSaved }: { detectedFacts?:CaseFacts;onOrganizationSaved:()=>void;initialView?:TenderDetailView;onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; canSettings:boolean; busy: boolean; mutate: Mutate }) {
   const clearDraft=useContext(DraftFormContext);
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>(initialView??"decision");
@@ -621,7 +624,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
           </div></details>}
         </div>
       </div>}
-      <TenderRequiredFactSummary tender={tender}/>
+      <TenderRequiredFactSummary tender={tender} detected={detectedFacts}/>
       <div className={styles.actions}>
         {sourceLink(tender.source_url, "Ogłoszenie źródłowe")}
         {sourceLink(tender.procedure_url, "Otwórz platformę postępowania")}
@@ -631,7 +634,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>navigateDetail(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
-    <section className={styles.panel}><TenderRequiredFactRow tender={tender}/></section>
+    <section className={styles.panel}><TenderRequiredFactRow tender={tender} detected={detectedFacts}/><TenderDocumentFacts workspaceId={workspaceId} tenderId={tender.id} documentKey={documentKey} count={detail.documents.length} onDocument={openDocument}/></section>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else navigateDetail(target);}}/>
     <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <TenderNoticePlanEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
@@ -737,16 +740,16 @@ function TenderQuickFacts({tender}:{tender:Tender}){
     <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
   </dl>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare,exclusionControls}: {tenders:Tender[];exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,compareIds,onCompare,exclusionControls,factsById}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:Tender,status:Phase)=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
     {tender.search_reason&&<small className={styles.muted}>Dopasowanie: {tender.search_reason}</small>}<small>{[tender.reference,tender.worksite_set?null:tender.work_location].filter(Boolean).join(" · ")||(tender.worksite_set?"Brak numeru":"Brak numeru lub miejsca robót")}</small>
     <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
-    <TenderRequiredFactSummary tender={tender}/>
+    <TenderRequiredFactSummary tender={tender} detected={factsById?.get(tender.id)}/>
     <TenderWadiumProof evidence={tender.wadium_no_evidence}/>
-    <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderRequiredFactRow tender={tender}/><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
+    <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderRequiredFactRow tender={tender} detected={factsById?.get(tender.id)}/><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
     {exclusionControls?.(tender)}
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
@@ -834,6 +837,9 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
+  const [factProjection,setFactProjection]=useState<{key:string;rows:CaseFacts[]}|null>(null);
+  const onFactRead=useCallback((generation:number,rows:CaseFacts[])=>setFactProjection({key:`${workspaceId}:${generation}`,rows}),[workspaceId]);
+  const factsById=new Map((factProjection?.key===`${workspaceId}:${reload}`?factProjection.rows:[]).map(r=>[r.id,r]));
   const [showPlanLayer,setShowPlanLayer]=useState(false),[showElapsedPlans,setShowElapsedPlans]=useState(false);
   const [planLayerData,setPlanLayerData]=useState<{workspaceId:string;key:string;data:ForecastRow[]}|null>(null);
   const [planLayerError,setPlanLayerError]=useState<{key:string;message:string}|null>(null);
@@ -1018,10 +1024,9 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const quickChange=(tender:Tender,status:Phase)=>{
     void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano etap: ${PHASES[status].toLowerCase()}.`).then(ok=>{if(ok&&status==="formal")selectTender(tender.id);});
   };
-  const cardProps={profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
+  const cardProps={factsById,profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
   const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
   const lastDaily=latestDailyRun(activeMetadata?.runs??[]);
-  const lastBrief=lastDaily?scanBrief(lastDaily):null;
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
   return <DraftExitContext.Provider value={confirmExit}><DraftFormContext.Provider value={clearFormDraft}><main className={`co-page ${styles.shell}`} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
     <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
@@ -1042,8 +1047,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");changeAgendaDays(90);navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Trwa przyjmowanie ofert</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
-          {lastBrief&&lastBrief.status!=="ok"&&<div className={styles.notice} role="status"><strong>Skan {lastBrief.day??"dziennego zakresu"}: {lastBrief.statusLabel}.</strong> Brak nowych wyników nie potwierdza pełnego pokrycia. <button className={styles.button} type="button" onClick={()=>navigate("scanner")}>Sprawdź źródła</button></div>}
-          <TenderRequiredFacts workspaceId={workspaceId} generation={reload} onSelect={selectTender}/>
+          {lastDaily&&<TenderScanCoverageStrip run={lastDaily} onSources={()=>navigate("scanner")}/>}
+          <TenderRequiredFacts workspaceId={workspaceId} generation={reload} onSelect={selectTender} onRead={onFactRead}/>
           <section className={styles.mapFilterBar} aria-label="Zakres mapy">
             <details className={styles.mapFilterDisclosure} open={mapFiltersOpen} onToggle={e=>{if(e.target===e.currentTarget)setMapFiltersOpen(e.currentTarget.open);}}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
             <button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button>
@@ -1158,7 +1163,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           </div></details>}
           {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail detectedFacts={factsById.get(selected)} onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
   </main></DraftFormContext.Provider></DraftExitContext.Provider>;

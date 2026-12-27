@@ -3,6 +3,7 @@ import {captureNexusHistory,NEXUS_RETENTION_HOURS,type NexusSnapshot} from "./so
 import {scanLocalBipIndexes} from "./local-bip-scan";
 import {capWagrowiecScope,wagrowiecSourceScope} from "./wagrowiec-source-scope";
 import {readPlanForecast} from "./plan-forecast";
+import {readRequiredPlanPriorities} from "./required-plan-loader";
 import {discoverOfficialPlans} from "./plan-discovery";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -61,7 +62,7 @@ export async function tenderDailyCron(request: Request, secret: string | undefin
     const sunday=tenderPlanScanDay(now);
     const loadPlans=()=>plans??=discoverOfficialPlans(fetch,undefined,localScope??undefined);
     let forecast:ReturnType<typeof readPlanForecast>|undefined;
-    const loadForecast=()=>forecast??=loadPlans().then(d=>readPlanForecast(d.candidates,now));
+    const loadForecast=()=>forecast??=Promise.all([loadPlans(),readRequiredPlanPriorities(db,effective,now).catch(()=>[])]).then(([d,priority])=>readPlanForecast(d.candidates,now,undefined,priority));
     let localBips:ReturnType<typeof scanLocalBipIndexes>|undefined;
     const loadBips=()=>localBips??=scanLocalBipIndexes(localScope!,now);
     let nexusHistory:Promise<NexusSnapshot|null>|undefined;

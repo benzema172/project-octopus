@@ -1,6 +1,6 @@
 import {beforeEach,describe,it,expect,vi} from 'vitest';
 const mock=vi.hoisted(()=>({user:vi.fn(),role:vi.fn(),access:vi.fn(),service:vi.fn(),from:vi.fn()}));
-vi.mock('@/lib/auth',()=>({getRequestUser:mock.user}));vi.mock('@/lib/data/workspace',()=>({getWorkspaceRoleForUser:mock.role}));vi.mock('@/lib/authorization',()=>({hasDomainAccess:mock.access}));vi.mock('@/lib/supabase/service',()=>({createServiceSupabaseClient:mock.service}));vi.mock('@/lib/tenders/required-facts',()=>import('../lib/tenders/required-facts'));
+vi.mock('@/lib/auth',()=>({getRequestUser:mock.user}));vi.mock('@/lib/data/workspace',()=>({getWorkspaceRoleForUser:mock.role}));vi.mock('@/lib/authorization',()=>({hasDomainAccess:mock.access}));vi.mock('@/lib/supabase/service',()=>({createServiceSupabaseClient:mock.service}));vi.mock('@/lib/tenders/required-facts',()=>import('../lib/tenders/required-facts'));vi.mock('@/lib/tenders/required-plan-loader',()=>({readRequiredPlanEvidence:async()=>new Map()}));
 import {GET} from '../app/api/company/tenders/required-facts/route';
 const wid='00000000-0000-4000-8000-000000000001';const url='https://example.test/api/company/tenders/required-facts?workspaceId='+wid;
 beforeEach(()=>{vi.resetAllMocks();mock.user.mockResolvedValue({id:'actor'});mock.role.mockResolvedValue('member');mock.access.mockResolvedValue(true);mock.service.mockReturnValue({from:mock.from});});
