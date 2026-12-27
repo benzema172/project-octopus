@@ -3,13 +3,14 @@ import type { createServiceSupabaseClient } from "@/lib/supabase/service";
 import { distanceKm,tenderScanDistance } from "./policy";
 import { parseWorksiteSet } from "./worksite-set";
 import { extractWorksite,type LocationReviewStatus } from "./worksite";
-import { enrichLocalities,validAddressQuery } from "./geocode";
+import { enrichLocalities,validAddressQuery,parseLocalityQuery } from "./geocode";
 import type {TenderFeedNotice} from "./scanner";
 import type {ScanSettings} from "./run-scan";
 
 type Db=ReturnType<typeof createServiceSupabaseClient>;
 type ReviewFields=Pick<TenderFeedNotice,"worksite_set"|"address_query"|"address_attempted"|"locality_attempted"|"location_lookup_deferred"|"address_resolution"|"work_location"|"latitude"|"longitude"|"location_accuracy_km"|"location_registry"|"locality_query"|"location_review_status"|"location_review_reason"|"location_review_source"|"location_review_candidates">;
 export type LocationReviewSummary={checked:number;located:number;inside:number;borderline:number;outside:number;ambiguous:number;multi_site:number;area:number;missing:number;pending:number;provider_error:number;failed:number;budgetDeferred:number;geocoding?:Awaited<ReturnType<typeof enrichLocalities>>};
+export const ORIGINAL_QUALIFIED_LOCATION_SOURCE="oryginał BZP – kwalifikator miejsca robót";
 export const EMPTY_LOCATION_REVIEW:LocationReviewSummary={checked:0,located:0,inside:0,borderline:0,outside:0,ambiguous:0,multi_site:0,area:0,missing:0,pending:0,provider_error:0,failed:0,budgetDeferred:0};
 const isBudgetDeferred=(n:ReviewFields)=>n.location_lookup_deferred===true&&!n.address_attempted&&!n.locality_attempted;
 export function reviewPatch(n:ReviewFields,now:Date,priorAttempts=0){
@@ -45,7 +46,9 @@ export async function reviewPendingLocations(input:{db:Db;workspaceId:string;set
     // Fresh original official source is more complete than a stored title. A
     // feed whose provider budget was exhausted is only attempted below if
     // it explicitly remains pending; no additional BZP/TED queries are made.
-    const evidence:ReviewFields=manual?extractWorksite({title:"",officialPlaces:row.work_location?[row.work_location]:[]}):feed?{...feed}:extractWorksite({title:row.title,storedLocation:row.work_location});
+    const savedQualified=!manual&&!feed&&row.source==="bzp"&&row.location_review_source===ORIGINAL_QUALIFIED_LOCATION_SOURCE&&typeof row.work_location==="string"?parseLocalityQuery(row.work_location):null;
+    const qualified=Boolean(savedQualified?.qualifiers.some(q=>q.field==="county"||q.field==="commune"));
+    const evidence:ReviewFields=manual?extractWorksite({title:"",officialPlaces:row.work_location?[row.work_location]:[]}):feed?{...feed}:qualified?{work_location:row.work_location!,locality_query:row.work_location!,location_review_status:"pending",location_review_source:ORIGINAL_QUALIFIED_LOCATION_SOURCE,location_review_reason:"Oczekuje na ścisły odczyt urzędowego rejestru dla miejsca robót z oryginału BZP."}:extractWorksite({title:row.title,storedLocation:row.work_location});
     if(!manual&&!evidence.address_query&&validAddressQuery(row.location_review_address))evidence.address_query=row.location_review_address;
     // Keep an existing approximate position as a fallback; a stored full
     // address may come from an older scope that is no longer in today's feed.

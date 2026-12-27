@@ -20,7 +20,7 @@ describe('bounded original BZP fact recovery',()=>{
   expect(validateRecheckedFact(row,notice,'a'.repeat(64),'2027-01-07T08:00:00Z')).toBeNull();
  });
  it('halts at first provider failure with no retry and records unavailable, not a fictional value',async()=>{
-  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','gt','order'])read[k]=vi.fn(()=>read);read.limit=vi.fn(async()=>({data:[row,{...row,id:'b',external_id:'2026/BZP 00000003/01'}],error:null}));
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','or','gt','order'])read[k]=vi.fn(()=>read);read.limit=vi.fn(async()=>({data:[row,{...row,id:'b',external_id:'2026/BZP 00000003/01'}],error:null}));
   const events:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','in'])events[k]=vi.fn(()=>events);events.limit=vi.fn(async()=>({data:[],count:0,error:null}));
   const audit={insert:vi.fn(async()=>({error:null}))},db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(events).mockReturnValueOnce(audit)};
   const fetcher=vi.fn(async()=>new Response('busy',{status:429}));
@@ -32,7 +32,7 @@ describe('bounded original BZP fact recovery',()=>{
 
 it('rechecks the original source fields, writes only the exact statutory net value with CAS, and records the hashed plan evidence',async()=>{
  const raw={noticeType:'ContractNotice',noticeNumber:external_id,objectId:'11111111-2222-3333-4444-555555555555',tenderId:reference,organizationName:buyer,orderObject:title,publicationDate:published_at,submittingOffersDate:offer_deadline,cpvCode:'45000000-7',htmlBody:`<p>Ogłoszenie nr 2026/BZP 00000002 z dnia 2026-12-22</p><p>Identyfikator postępowania: ${reference}</p><h2>SEKCJA II – INFORMACJE PODSTAWOWE</h2><h3>2.8.) Zamówienie albo umowa ramowa zostały ujęte w planie postępowań: Tak</h3><h3>2.9.) Numer planu postępowań w BZP: 2026/BZP 00000001/03/P</h3><h3>2.10.) Identyfikator pozycji planu postępowań: 1.1.1 Remont szkoły</h3><h2>SEKCJA III – INFORMACJE DODATKOWE</h2><h2>SEKCJA IV – PRZEDMIOT ZAMÓWIENIA</h2><h3>4.1.4.) Zamawiający udziela zamówienia w częściach, z których każda stanowi przedmiot odrębnego postępowania: Nie</h3><h3>4.1.5.) Wartość zamówienia: 125000,00 PLN</h3><h3>4.1.8.) Możliwe jest składanie ofert częściowych: Nie</h3><h3>4.2. Informacje szczegółowe odnoszące się do przedmiotu zamówienia:</h3><p>8.1.) Termin składania ofert: 2027-01-05 09:00</p>`};
- function q(data:unknown,count?:number){const chain:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','gt','order','update'])chain[k]=vi.fn(()=>chain);chain.limit=vi.fn(async()=>({data,count,error:null}));chain.maybeSingle=vi.fn(async()=>({data,error:null}));return chain;}
+ function q(data:unknown,count?:number){const chain:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','or','gt','order','update'])chain[k]=vi.fn(()=>chain);chain.limit=vi.fn(async()=>({data,count,error:null}));chain.maybeSingle=vi.fn(async()=>({data,error:null}));return chain;}
  const read=q([row]),history=q([],0),current=q({...row,updated_at:'stamp',value_pln:null,planned_value_pln:null}),edits=q([]),saved=q({id:row.id}),audit={insert:vi.fn(async()=>({error:null}))};
  const db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(history).mockReturnValueOnce(current).mockReturnValueOnce(edits).mockReturnValueOnce(saved).mockReturnValueOnce(audit).mockReturnValueOnce(audit)};
  const fetcher=vi.fn(async()=>Response.json([raw]));
@@ -53,7 +53,7 @@ it('reserves one existing recheck slot for an unresolved original, never a manua
 it('recovers the exact original worksite with one CAS, no participation change or buyer-only coordinates',async()=>{
  const geo={...row,title:"Modernizacja boiska przy ul. Horacego w Poznaniu",buyer:"Zarząd Zieleni Miejskiej",status:'new',latitude:null,longitude:null,location_accuracy_km:null,location_review_status:'ambiguous',location_review_source:'tytuł ogłoszenia'};
  const raw={noticeType:'ContractNotice',noticeNumber:external_id,objectId:'11111111-2222-3333-4444-555555555555',tenderId:reference,organizationName:geo.buyer,organizationCity:'Poznań',organizationProvince:'PL30',orderObject:geo.title,publicationDate:published_at,submittingOffersDate:offer_deadline,cpvCode:'45000000-7',htmlBody:`<p>Ogłoszenie nr 2026/BZP 00000002 z dnia 2026-12-22</p><p>Identyfikator postępowania: ${reference}</p><p>4.2.2.) Krótki opis przedmiotu zamówienia: Modernizacja boiska przy ul. Horacego w Poznaniu.</p><p>4.2.6.) Główny kod CPV: 45000000-7</p><p>8.1.) Termin składania ofert: 2027-01-05 09:00</p>`};
- function q(data:unknown,count?:number){const chain:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','gt','order','update'])chain[k]=vi.fn(()=>chain);chain.limit=vi.fn(async()=>({data,count,error:null}));chain.maybeSingle=vi.fn(async()=>({data,error:null}));return chain;}
+ function q(data:unknown,count?:number){const chain:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','or','gt','order','update'])chain[k]=vi.fn(()=>chain);chain.limit=vi.fn(async()=>({data,count,error:null}));chain.maybeSingle=vi.fn(async()=>({data,error:null}));return chain;}
  const read=q([geo]),history=q([],0),current=q({...geo,updated_at:'stamp',value_pln:null,planned_value_pln:null}),saved=q({id:geo.id}),audit={insert:vi.fn(async()=>({error:null}))};
  const db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(history).mockReturnValueOnce(current).mockReturnValueOnce(saved).mockReturnValueOnce(audit).mockReturnValueOnce(audit)};
  const fetcher=vi.fn(async()=>Response.json([raw]));
@@ -63,4 +63,26 @@ it('recovers the exact original worksite with one CAS, no participation change o
  expect(saved.eq).toHaveBeenCalledWith('updated_at','stamp');expect(saved.is).toHaveBeenCalledWith('latitude',null);
  expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({kind:'location_enriched',detail:expect.objectContaining({origin:'exact_original_scope_review',source_sha256:expect.stringMatching(/^[a-f0-9]{64}$/)})}));
  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('does not drop the location queue merely because the source amount is already known; prefers plausible nearby name without claiming location',()=>{
+ const g={...row,status:'new',latitude:null,longitude:null,location_accuracy_km:null,location_review_status:'ambiguous',location_review_source:'tytuł ogłoszenia'};
+ const distant={...g,id:'far',work_location:'Warszawa',offer_deadline:'2027-01-03T08:00:00Z',value_pln:504000};
+ const nearby={...g,id:'near',work_location:'Poznań',offer_deadline:'2027-01-09T08:00:00Z',value_pln:125000};
+ const complete={...row,id:'complete',planned_value_pln:100000};
+ expect(selectRequiredBzpRechecks([complete,distant,nearby],[],defaults,now).map(r=>r.id)).toEqual(['near','far']);
+ expect(selectRequiredBzpRechecks([complete],[],defaults,now)).toEqual([]);
+});
+
+it('preserves a qualified locality for the existing registry queue instead of treating the old bare name as final',async()=>{
+ const geo={...row,title:"Remont publicznej drogi gminnej w Łomnicy",buyer:"Gmina Mysłakowice",status:'new',latitude:null,longitude:null,location_accuracy_km:null,location_review_status:'ambiguous',location_review_source:'tytuł ogłoszenia',value_pln:125000};
+ const raw={noticeType:'ContractNotice',noticeNumber:external_id,objectId:'11111111-2222-3333-4444-555555555555',tenderId:reference,organizationName:geo.buyer,organizationCity:'Mysłakowice',organizationProvince:'PL02',orderObject:geo.title,publicationDate:published_at,submittingOffersDate:offer_deadline,cpvCode:'45000000-7',htmlBody:`<p>Ogłoszenie nr 2026/BZP 00000002 z dnia 2026-12-22</p><p>Identyfikator postępowania: ${reference}</p><p>4.2.2.) Krótki opis przedmiotu zamówienia: Remont drogi gminnej w miejscowości Łomnica (gmina Mysłakowice).</p><p>4.2.6.) Główny kod CPV: 45000000-7</p><p>8.1.) Termin składania ofert: 2027-01-05 09:00</p>`};
+ function q(data:unknown,count?:number){const chain:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ['select','eq','is','in','or','gt','order','update'])chain[k]=vi.fn(()=>chain);chain.limit=vi.fn(async()=>({data,count,error:null}));chain.maybeSingle=vi.fn(async()=>({data,error:null}));return chain;}
+ const read=q([geo]),history=q([],0),current=q({...geo,updated_at:'stamp',planned_value_pln:null}),saved=q({id:geo.id}),audit={insert:vi.fn(async()=>({error:null}))};
+ const db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(history).mockReturnValueOnce(current).mockReturnValueOnce(saved).mockReturnValueOnce(audit).mockReturnValueOnce(audit)};
+ const fetcher=vi.fn(async()=>Response.json([raw]));
+ expect(await recheckRequiredBzpFacts({db:db as unknown as Parameters<typeof recheckRequiredBzpFacts>[0]['db'],workspaceId:'tenant',settings:defaults,now,fresh:[],fetcher:fetcher as unknown as typeof fetch})).toMatchObject({selected:1,checked:1,amountUpdated:0,locationUpdated:1});
+ expect(read.or).toHaveBeenCalledWith(expect.stringContaining('location_review_status.in.'));
+ expect(saved.update).toHaveBeenCalledWith(expect.objectContaining({work_location:'Łomnica, gmina Mysłakowice, woj. dolnośląskie',location_review_status:'pending',location_review_attempts:0,latitude:null,longitude:null}));
+ expect(saved.update.mock.calls[0][0]).not.toHaveProperty('value_pln');expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -1,6 +1,8 @@
+import {CROSSCHECK_INSTRUCTION} from "./ai-crosscheck";
 import {inputSize,checkInput,inferencePreset,INFERENCE_PRESETS,providerUsage} from "./inference-budget";
 /** Public-only, manually invoked TenderLoop free-model lab. No private workspace context. */
 export const FREE_AI_TASKS = {
+  verify: CROSSCHECK_INSTRUCTION,
   search: "Zaproponuj polskie synonimy i frazy wyszukiwania zamówień, możliwe kody CPV oznacz jako hipotezy. Każdą maksymalnie 70-znakową konkretną frazę umieść w osobnym wierszu w formacie FRAZA: tekst. Maksymalnie 12 fraz. Nie umieszczaj kodów CPV ani odsyłaczy w wierszach FRAZA. Nie twierdź, że wyszukałeś ogłoszenia.",
   scope: "Wyodrębnij roboty budowlane, sanitarne, elektryczne, drogowe i możliwe podwykonawstwo. Wypisz niepewności.",
   formal: "Wskaż terminy, wadium, kryteria, warunki udziału i ryzyka wyłącznie jeżeli występują w fragmencie; brak oznacz jako nieznany.",

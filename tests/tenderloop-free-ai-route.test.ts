@@ -72,3 +72,28 @@ it("provider truncated success is a partial receipt with true usage and verified
  const response=await POST(new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,budget:"short"})}));
  expect(response.status).toBe(200);expect(await response.json()).toMatchObject({answer:"podpowiedź niepełna",receipt:{status:"partial",reason:"truncated",costUsd:0,costEvidence:"provider-zero",usage:{input:75,output:250,total:325}}});expect(fetcher).toHaveBeenCalledTimes(3);
 });
+it("crosscheck is bounded, same excerpt for two explicit free models, with no writes or fallback",async()=>{
+ const ws="00000000-0000-4000-8000-000000000141";vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",ws);
+ const second={...model,id:"a/c:free"},fragment="Termin składania ofert: 05.01.2027 09:00";
+ const req=(models:unknown,publicOnly=true)=>new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws+"&mode=crosscheck",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({models,fragment,publicOnly})});
+ const pick=(id:string)=>({provider:"openrouter",model:id});
+ expect((await POST(req([pick(model.id),pick(model.id)]))).status).toBe(400);
+ expect((await POST(req([pick(model.id),pick('openrouter/free')]))).status).toBe(400);
+ expect((await POST(req([pick(model.id),pick(second.id)],false))).status).toBe(400);expect(fetcher).not.toHaveBeenCalled();
+ fetcher.mockImplementation(async (url:string,opts:RequestInit)=>{
+  if(url.endsWith('/key'))return Response.json({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}});
+  if(url.endsWith('/models'))return Response.json({data:[model,second]});
+  const body=JSON.parse(String(opts.body));expect(body.messages[1].content).toBe(fragment);expect(body.provider.allow_fallbacks).toBe(false);expect(body.max_tokens).toBe(650);
+  if(body.model===second.id)return Response.json({}, {status:429});
+  return Response.json({model:body.model,usage:{cost:0},choices:[{finish_reason:"stop",message:{content:JSON.stringify({deadline:fragment,amount:null,quantity:null,location:null})}}]});
+ });
+ const res=await POST(req([pick(model.id),pick(second.id)]));expect(res.status).toBe(200);const data=await res.json();expect(data.runs).toMatchObject([{returnedModel:model.id,status:'complete',observations:{deadline:{status:'literal',value:'2027-01-05 09:00'}}},{requestedModel:second.id,status:'failed'}]);expect(data.receipts).toMatchObject([{generationAttempts:1,costUsd:0},{generationAttempts:1,reason:'quota',costUsd:null}]);expect(fetcher).toHaveBeenCalledTimes(6);
+ expect((await POST(req([pick(model.id),pick(second.id)]))).status).toBe(429);expect(fetcher).toHaveBeenCalledTimes(6);
+});
+it("crosscheck an unavailable dedicated Gemini never uses Octopus key and no paid request",async()=>{
+ const ws="00000000-0000-4000-8000-000000000142";vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",ws);vi.stubEnv('TENDERLOOP_GEMINI_FREE_ENABLED','false');vi.stubEnv('GEMINI_API_KEY','global-key-not-authorized');
+ const fragment="Miejsce wykonania robót: Łekno";
+ fetcher.mockImplementation(async (url:string)=>{if(url.endsWith('/key'))return Response.json({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}});if(url.endsWith('/models'))return Response.json({data:[model]});return Response.json({model:model.id,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:JSON.stringify({deadline:null,amount:null,quantity:null,location:fragment})}}]});});
+ const response=await POST(new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws+"&mode=crosscheck",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({publicOnly:true,fragment,models:[{provider:'gemini',model:'gemini-3.5-flash-lite'},{provider:'openrouter',model:model.id}]})}));
+ expect(response.status).toBe(200);const data=await response.json();expect(data.runs).toMatchObject([{status:'failed',reason:expect.stringContaining('Brak dedykowanego')},{status:'complete',returnedModel:model.id}]);expect(data.receipts[0]).toMatchObject({calls:0,generationAttempts:0,costUsd:null});expect(fetcher).toHaveBeenCalledTimes(3);expect(fetcher.mock.calls.every(c=>String(c[0]).startsWith('https://openrouter.ai/'))).toBe(true);
+});

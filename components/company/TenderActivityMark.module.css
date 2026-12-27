@@ -1,0 +1,16 @@
+.mark{position:relative;display:inline-flex;align-items:center;vertical-align:middle;line-height:1;max-width:100%;margin-inline:2px}
+.mark button{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;min-height:28px;padding:3px 4px;border:0;border-radius:6px;color:#245a82;background:transparent;font-family:inherit;font-weight:600;font-size:.72rem;line-height:1.1;cursor:help;white-space:nowrap}
+.mark button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.mark button:hover{background:#e8f2f8}
+.mark[data-state=unconfirmed] button,.mark[data-state=unavailable] button{color:#91520b}
+.mark[data-state=partial] button{color:#91520b}
+.mark[data-state=idle] button{color:#615b6d}
+.icon{display:inline-grid;place-items:center;flex:none;width:15px;height:15px}
+.spin{border:2px solid currentColor;border-right-color:transparent;border-radius:50%;box-sizing:border-box;animation:tenderActivityOrbit .85s linear infinite}
+.tip{display:none;position:absolute;z-index:12;top:calc(100% + 3px);left:0;box-sizing:border-box;width:max-content;max-width:min(235px,calc(100vw - 46px));padding:8px 10px;border:1px solid #d5e0e9;border-radius:8px;background:#fff;color:#24374a;font:500 .75rem/1.35 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;box-shadow:0 6px 16px #17314b29;text-align:left;pointer-events:auto}
+.mark:has(button:focus-visible),.mark[data-open=true]{z-index:30}.mark:has(button:focus-visible) .tip,.mark[data-open=true] .tip{display:block}
+@media(hover:hover){.mark:hover{z-index:30}.mark:hover .tip{display:block}}
+@media(max-width:600px){.mark button{min-width:44px;min-height:44px;padding:3px}.mark .tip{position:fixed;left:12px;right:12px;top:auto;bottom:15px;width:auto;max-width:none}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+@keyframes tenderActivityOrbit{to{transform:rotate(360deg)}}
+.srOnly{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

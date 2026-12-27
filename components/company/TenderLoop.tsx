@@ -6,6 +6,8 @@ import TenderKanban from "./TenderKanban";
 import TenderCaseHistory,{type HistoryInfo} from "./TenderCaseHistory";
 import TenderDocumentFacts from "./TenderDocumentFacts";
 import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
+import TenderScanActivity,{useTenderScanActivity} from "./TenderScanActivity";
+import TenderActivityMark from "./TenderActivityMark";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
@@ -834,6 +836,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [mapFiltersOpen,setMapFiltersOpen]=useState(false);
   const [phrase, setPhrase] = useState("");
   const [busy, setBusy] = useState(false);
+  const [localScan,setLocalScan]=useState<string|null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
@@ -896,6 +899,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const indexReady=indexResult?.key===indexKey&&!rawPending;
   const mapReady=mapResult?.key===mapKey&&!rawPending;
   const activeMetadata=metadata?.workspaceId===workspaceId?metadata:null;
+  const scannerRunning=localScan===workspaceId;
+  const scanActivity=useTenderScanActivity(workspaceId,view==="overview"||view==="scanner",reload,scannerRunning);
   useEffect(()=>{
     // Debounce search/radius and cancel superseded reads before another one starts.
     if(rawPending||agendaView||kanbanView)return;
@@ -944,6 +949,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const navigate=(next:WorkspaceView)=>{if(next!==view&&view==="detail"&&!confirmExit())return false;setError("");setView(next);return true;};
   const mutate: Mutate = async (action, extra = {}, message = "") => {
     if (busy || (!canWrite && !canApprove && !canSettings)) return false;
+    const scanAction=action==="scan"||action==="regionalScan";
+    if(scanAction)setLocalScan(workspaceId);
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await api<{ tender?: Tender; settings?: Partial<Settings>; scan?: { message?: string }; message?: string }>("/api/company/tenders", {
@@ -958,7 +965,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     } catch (err) {
       setError(err instanceof Error ? err.message : "Operacja nie powiodła się.");
       return false;
-    } finally { setBusy(false); }
+    } finally { if(scanAction)setLocalScan(current=>current===workspaceId?null:current);setBusy(false); }
   };
   const profile: Settings={...DEFAULTS,...(activeMetadata?.settings??{}),keywords:activeMetadata?.settings?.keywords??[],sources:activeMetadata?.settings?.sources??DEFAULTS.sources,industries:activeMetadata?.settings?.industries??DEFAULTS.industries};
   const radiusMax=isWagrowiecCenter({center_lat:profile.center_lat??NaN,center_lon:profile.center_lon??NaN,radius_km:profile.radius_km})?WAGROWIEC_MAX_SCAN_RADIUS:MAX_RADIUS_KM;
@@ -1024,7 +1031,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     <div className={styles.full}><TenderExclusions key={workspaceId+":"+userId} {...exclusion} mode={exclusionMode==="all"?"all":exclusionQuery?exclusionMode:"visible"} count={countsData?.excludedTotal} onMode={mode=>{setPaging(null);setExclusionMode(mode);}}/></div>
     <div className={styles.filterTools}><TenderIntentAssistant key={phrase} workspaceId={workspaceId} phrase={phrase} canWrite={canWrite} onSelect={changePhrase}/><small>Wyszukiwanie w ogłoszeniach i do 40 zapisanych wyciągach, nie w całych dokumentach.</small></div>
   </div>;
-  const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki…</p>:null;
+  const pageStatus=currentIndexError?<div role="alert" className={styles.alert}><p>{currentIndexError}</p><button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>:pendingIndex?<p role="status" className={styles.notice}>Aktualizuję wyniki i liczniki… <TenderActivityMark label="Odczyt wyników i liczników" detail="Oczekiwanie na dane serwera."/></p>:null;
   const quickChange=(tender:Tender,status:Phase)=>{
     void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano etap: ${PHASES[status].toLowerCase()}.`).then(ok=>{if(ok&&status==="formal")selectTender(tender.id);});
   };
@@ -1052,11 +1059,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeDeadline("open");navigate("cases");}}><CalendarClock size={20} aria-hidden="true"/><small>Trwa przyjmowanie ofert</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
-          {lastDaily&&<TenderScanCoverageStrip run={lastDaily} onSources={()=>navigate("scanner")}/>}
+          {lastDaily&&<TenderScanCoverageStrip run={lastDaily} onSources={()=>navigate("scanner")} activity={<TenderScanActivity read={scanActivity} localRunning={scannerRunning}/>}/>}
           <TenderRequiredFacts workspaceId={workspaceId} generation={reload} onSelect={selectTender} onRead={onFactRead}/>
           <section className={styles.mapFilterBar} aria-label="Zakres mapy">
             <details className={styles.mapFilterDisclosure} open={mapFiltersOpen} onToggle={e=>{if(e.target===e.currentTarget)setMapFiltersOpen(e.currentTarget.open);}}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
-            <button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button>
+            <button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button>{!lastDaily&&<TenderScanActivity read={scanActivity} localRunning={scannerRunning}/>}
             {pageStatus}
           </section>
           <div className={styles.mapDashboard}>
@@ -1131,8 +1138,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         </>}
         {view==="plans"&&<><TenderRenewalRadar key={"renewal-radar:"+workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} industries={profile.industries} onSelect={selectTender}/><TenderPlannedInvestments workspaceId={workspaceId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/></>}
         {view==="scanner"&&<>
-          <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł</h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
-            {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
+          <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł <TenderScanActivity read={scanActivity} localRunning={scannerRunning}/></h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
+            {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{scannerRunning ? "Skanowanie…" : "Sprawdź źródła teraz"}</button>}
             <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
           </div></div></section>
           <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
@@ -1168,7 +1175,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           </div></details>}
           {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
         </>}
-        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail detectedFacts={factsById.get(selected)} onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
+        {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail detectedFacts={factsById.get(selected)} onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły… <TenderActivityMark label="Odczyt szczegółów postępowania"/></p>}</section>}
       </div>
     </>}
   </main></DraftFormContext.Provider></DraftExitContext.Provider>;
