@@ -3,21 +3,25 @@ import {useEffect,useState} from "react";
 import type {ChangeFeed} from "@/lib/tenders/change-feed";
 import {PHASES} from "./tender-loop-view";
 import styles from "./TenderLoop.module.css";
+import TenderProcessExport from "./TenderProcessExport";
 const fmt=(v:string|null)=>v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}).format(new Date(v)):"nieustalona";
 const filters={all:"Wszystkie",action:"Do sprawdzenia",source:"Ogłoszenia",clarification:"Odpowiedzi",market:"Wyniki",document:"Dokumenty",internal:"Edycje własne"} as const;
-export default function TenderChangeFeed({workspaceId,refreshToken,onSelect}:{workspaceId:string;refreshToken:number;onSelect:(id:string)=>void}){
- const [open,setOpen]=useState(false),[feed,setFeed]=useState<ChangeFeed|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0),[filter,setFilter]=useState<keyof typeof filters>("all");
+export default function TenderChangeFeed({workspaceId,userId,refreshToken,onSelect}:{workspaceId:string;userId:string;refreshToken:number;onSelect:(id:string)=>void}){
+ const [open,setOpen]=useState(false),[feed,setFeed]=useState<ChangeFeed|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0),[filter,setFilter]=useState<keyof typeof filters>("all"),[feedVersion,setFeedVersion]=useState("");
+ const requestVersion=workspaceId+":"+refreshToken+":"+retry;
  useEffect(()=>{
   if(!open)return;
   const controller=new AbortController();
-  fetch("/api/company/tenders/change-feed?"+new URLSearchParams({workspaceId}),{cache:"no-store",signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!v.feed||!Array.isArray(v.feed.rows))throw Error();return v.feed as ChangeFeed;}).then(v=>{if(!controller.signal.aborted){setFeed(v);setError(false);}}).catch(()=>{if(!controller.signal.aborted){setFeed(null);setError(true);}});
+  fetch("/api/company/tenders/change-feed?"+new URLSearchParams({workspaceId}),{cache:"no-store",signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!v.feed||!Array.isArray(v.feed.rows))throw Error();return v.feed as ChangeFeed;}).then(v=>{if(!controller.signal.aborted){setFeed(v);setFeedVersion(requestVersion);setError(false);}}).catch(()=>{if(!controller.signal.aborted){setFeed(null);setError(true);}});
   return ()=>controller.abort();
- },[open,workspaceId,refreshToken,retry]);
+ },[open,workspaceId,refreshToken,retry,requestVersion]);
  const rows=feed?.rows.filter(r=>filter==="all"||filter==="action"&&r.action==="review"||r.category===filter)??[];
- return <details className={styles.panel} onToggle={e=>setOpen(e.currentTarget.open)}>
+ return <details className={styles.panel} onToggle={e=>{const next=e.currentTarget.open;setOpen(next);if(next)setRetry(v=>v+1);}}>
   <summary>Centrum monitoringu · zmiany postępowań</summary>
   {open&&<div className={styles.stack}>
    <p className={styles.muted}>Ostatnie maks. 100 zapisanych zdarzeń w tej firmie, niezależnie od filtrów mapy. Nie jest to dowód kompletności źródeł. Automatyczny skan wykrywa wersje ogłoszeń; odpowiedzi, wyniki i dokumenty mogą być dodane ręcznie. „Do sprawdzenia” to wskazówki, nie licznik nieprzeczytanych zmian.</p>
+   <TenderProcessExport key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} feed={feedVersion===requestVersion&&!error?feed:null} onSelect={onSelect}/>
+   {feed&&feedVersion!==requestVersion&&!error&&<p role="status" className={styles.muted}>Aktualizuję zapisane zmiany. Poprzedni odczyt może być nieaktualny.</p>}
    {error&&<div role="alert" className={styles.alert}>Nie udało się odczytać zmian. <button className={styles.button} onClick={()=>{setError(false);setRetry(v=>v+1);}}>Ponów</button></div>}
    {!feed&&!error&&<p role="status">Wczytuję zapisane zmiany…</p>}
    {feed&&<>
