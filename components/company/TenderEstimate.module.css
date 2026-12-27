@@ -41,3 +41,6 @@
 @media(max-width:600px){.variantGrid{grid-template-columns:1fr;gap:5px}.variant{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:3px 6px;padding:8px}.variant>strong,.variant>small{grid-column:1}.variant .cardTotal,.variant .cardOffer{grid-column:2;justify-self:end;text-align:right}.variant .cardTotal{grid-row:1}.variant .cardOffer{grid-row:2;font-size:.72rem;overflow-wrap:anywhere}.variant>small{font-size:.68rem;line-height:1.3}.legend{gap:5px}.legend>strong{flex-basis:100%}}
 .mobileOrigin{display:none}
 @media(max-width:600px){.mobileOrigin{display:block;margin-bottom:4px}.mobileOrigin>span{font-size:.71rem}}
+
+.estimateIntro{font-size:.84rem;color:#625b73;line-height:1.35}.pendingShortLabel{display:none}
+@media(max-width:600px){.compactHeader{gap:5px}.compactHeader h2{font-size:1.1rem}.estimateIntro{font-size:.74rem;line-height:1.3}.variantGrid{gap:4px}.variant{min-height:50px;padding:6px 7px;line-height:1.2;gap:2px 6px;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr)}.variant>strong{font-size:.83rem}.variant>small{font-size:.66rem}.variant .cardTotal{font-size:.91rem;overflow-wrap:anywhere}.variant .cardOffer{font-size:.66rem}.pendingFullLabel{display:none}.pendingShortLabel{display:inline}}
