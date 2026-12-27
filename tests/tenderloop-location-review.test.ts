@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 vi.mock("server-only",()=>({}));
-import {reviewPatch,reviewPendingLocations} from "../lib/tenders/location-review";
+import {reviewPatch,reviewPendingLocations,reviewTerminalTitleLocations} from "../lib/tenders/location-review";
 import {defaults} from "../lib/tenders/policy";
 const now=new Date("2026-12-22T23:00:00Z");
 describe("durable worksite review",()=>{
@@ -57,4 +57,27 @@ describe("durable worksite review",()=>{
   expect(event.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"location_enriched",detail:expect.objectContaining({origin:"precise_address_upgrade"})}));
  });
 
+});
+
+
+describe("offline repair for terminal public titles",()=>{
+ it("corrects the full locality and linear scope with no provider call, leaving unchanged ambiguities alone",async()=>{
+  const rows=[
+   {id:"full",title:"Remont oczyszczalni ścieków w miejscowości Lipnica Wielka w roku 2027",work_location:"Lipnica",location_review_source:"tytuł ogłoszenia"},
+   {id:"linear",title:"Budowa drogi na odcinku od Strzelewa do Zielonczyna - etap I",work_location:"Zielonczyn",location_review_source:"opis przedmiotu zamówienia"},
+   {id:"same",title:"Modernizacja boiska przy ul. Horacego w Poznaniu",work_location:"Poznań",location_review_source:"tytuł ogłoszenia"}
+  ].map(r=>({...r,source_url:"https://example.test/notice",updated_at:now.toISOString(),location_review_attempts:1}));
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","in","gt","order","select"])read[k]=vi.fn(()=>read);
+  read.limit=vi.fn(async()=>({data:rows,error:null}));
+  const write:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","update","select"])write[k]=vi.fn(()=>write);write.maybeSingle=vi.fn(async()=>({data:{id:"case"},error:null}));
+  const event={insert:vi.fn(async()=>({error:null}))},db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(write).mockReturnValueOnce(event).mockReturnValueOnce(write).mockReturnValueOnce(event)};
+  const result=await reviewTerminalTitleLocations({db:db as unknown as Parameters<typeof reviewTerminalTitleLocations>[0]["db"],workspaceId:"tenant",settings:defaults,now});
+  expect(result).toEqual({checked:3,corrected:2,located:0,failed:0});
+  expect(read.is).toHaveBeenCalledWith("source_revision_published_at",null);
+  expect(write.eq).toHaveBeenCalledWith("updated_at",now.toISOString());
+  expect(write.update.mock.calls[0][0]).toMatchObject({work_location:"Lipnica Wielka",location_review_status:"pending",location_review_attempts:1});
+  expect(write.update.mock.calls[1][0]).toMatchObject({location_review_status:"area"});
+  expect(write.update.mock.calls[0][0]).not.toHaveProperty("latitude");
+  expect(event.insert).toHaveBeenCalledTimes(2);
+ });
 });

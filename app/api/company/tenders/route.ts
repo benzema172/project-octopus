@@ -576,6 +576,7 @@ export async function POST(request:Request){
       return reply({ok:true,tender:row});
     }
     if(action==="setPlannedValue"||action==="setPlannedTenderValue"){
+      if(typeof b.caseVersion!=="string"||b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Odśwież przed zapisem.",409);
       const plan=b.plannedValue===null?null:parsePlannedValue(b.plannedValue,tender);
       if(b.plannedValue!==null&&!plan)throw new InputError("Potwierdź wszystkie dokładne pozycje planu BZP, jego numer i wersję, zgodność pełnego zakresu i tytułu, kwotę netto oraz oficjalny PDF z dowodem.");
       const updated=checked(await db.rpc("set_tender_planned_value",{p_workspace:workspaceId,p_tender:tenderId,p_actor:user.id,p_expected_updated_at:tender.updated_at,p_plan:plan?{...plan,case_title:tender.title}:null}));
@@ -583,17 +584,20 @@ export async function POST(request:Request){
       return reply({ok:true,tender:updated,message:plan?"Zapisano orientacyjną wartość planowaną netto, nie budżet ani ofertę.":"Usunięto wartość planowaną."});
     }
     if(action==="setTenderValue"){
+      if(typeof b.caseVersion!=="string"||b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Odśwież przed zapisem.",409);
       const value=b.value===null?null:parseTenderValue(b.value);
       if(b.value!==null&&!value)throw new InputError("Podaj potwierdzoną dodatnią wartość PLN, podstawę netto/brutto i źródło HTTPS z opisem dowodu. Budżet zamawiającego jest kwotą brutto.");
       if(value?.kind==="buyer_budget"&&(!tender.offer_deadline||!Number.isFinite(Date.parse(tender.offer_deadline))||Date.parse(tender.offer_deadline)>Date.now()))throw new InputError("Zapisuj budżet zamawiającego po potwierdzonym upływie terminu składania ofert.");
       const patch=value?{value_pln:value.amount_pln,value_basis:value.basis,value_kind:value.kind,value_source_url:value.source_url,value_evidence:value.evidence,value_recorded_at:new Date().toISOString()}:
         {value_pln:null,value_basis:null,value_kind:null,value_source_url:null,value_evidence:null,value_recorded_at:null,...EMPTY_PLANNED_VALUE};
       const previous=Object.fromEntries(Object.keys(patch).map(key=>[key,tender[key]??null]));
-      const updated=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      const updated=checked(await db.from("tender_cases").update(patch).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!updated)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"tender_value_changed",{previous,current:patch});
       return reply({ok:true,tender:updated,message:value?"Zapisano potwierdzoną wartość zamówienia bez zmiany etapu.":"Usunięto oznaczenie wielkości; wartość pozostaje nieznana."});
     }
     if(action==="verifyLocation"){
+      if(typeof b.caseVersion!=="string"||b.caseVersion!==(typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString()))throw new InputError("Karta postępowania zmieniła się. Odśwież przed zapisem.",409);
       const x=object(b.location);
       if(x.confirmed!==true)throw new InputError("Potwierdź, że współrzędne dotyczą miejsca robót zgodnego ze źródłem.");
       if(["multi_site","area"].includes(tender.location_review_status)||parseWorksiteSet(tender.worksite_set))throw new InputError("Postępowanie obejmuje kilka miejsc lub obszar. Pojedyncza pinezka nie zastąpi zakresu robót. Skoryguj opis miejsca tylko jeśli oficjalne źródło potwierdza jedno miejsce.",409);
@@ -603,7 +607,8 @@ export async function POST(request:Request){
       const location_accuracy_km=num(x.accuracy_km??2,0,150,"niepewność lokalizacji");
       const settings=checked(await db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle<ScanSettings>())??defaults;
       const range=distanceKm(settings.center_lat,settings.center_lon,latitude,longitude),locationState=tenderScanDistance(range,settings.radius_km,location_accuracy_km);
-      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).select("*").single());
+      const updated=checked(await db.from("tender_cases").update({work_location,latitude,longitude,location_accuracy_km,distance_km:locationState==="inside"?range:null,location_review_status:"located",location_review_reason:"Miejsce robót potwierdzone ręcznie.",location_review_source:"ręczna weryfikacja użytkownika",location_review_checked_at:new Date().toISOString(),location_review_next_at:null,location_review_candidates:null,location_review_address:null,worksite_set:null,location_review_attempts:0}).eq("workspace_id",workspaceId).eq("id",tenderId).eq("updated_at",tender.updated_at).select("*").maybeSingle());
+      if(!updated)throw new InputError("Karta zmieniła się. Odśwież przed zapisem.",409);
       await insertEvent(db,workspaceId,tenderId,user.id,"location_user_verified",{work_location,source_url,latitude,longitude,location_accuracy_km,location_state:locationState,previous:{work_location:tender.work_location,latitude:tender.latitude,longitude:tender.longitude}});
       return reply({ok:true,tender:updated,message:"Zapisano wskazane miejsce robót, bez zmiany etapu udziału."});
     }
