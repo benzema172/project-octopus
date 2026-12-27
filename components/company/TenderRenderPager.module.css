@@ -1,0 +1,5 @@
+.pager{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0;color:var(--text-muted,#64748b);font-size:.8rem;min-width:0}
+.controls{display:flex;align-items:center;gap:6px;max-width:100%;min-width:0}
+.controls select{min-width:0;max-width:100%;height:36px;border:1px solid var(--border,#cbd5e1);border-radius:8px;background:var(--surface,#fff);color:var(--text,#1e293b);padding:4px 8px;font:inherit}
+.controls button{min-width:36px}
+@media(max-width:720px){.pager .controls select,.pager .controls button{min-height:44px}.pager .controls button{min-width:44px}.controls{gap:4px}.pager{justify-content:flex-start}}

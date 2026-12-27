@@ -27,6 +27,8 @@ import {resolveTenderShortcut,tenderNavShortcut,TENDER_SEARCH_SHORTCUT} from "./
 import {MAIN_VIEW_DEFAULTS,parseMainViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from "./tender-view-memory";
 import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, approveDraftExit, tenderDecisionActions, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
+import TenderRenderPager from "./TenderRenderPager";
+import {DOCUMENT_PAGE_SIZE,renderPage,exactItemPage} from "@/lib/tenders/render-window";
 import TenderRealizationReview from "./TenderRealizationReview";
 import TenderRadiusMap,{type MapSession} from "./TenderRadiusMap";
 import TenderRotationSettings from "./TenderRotationSettings";
@@ -312,18 +314,31 @@ function revealDocument(id:string){
  const excerpt=target?.querySelector<HTMLDetailsElement>("details[data-document-excerpt]");if(excerpt)excerpt.open=true;
  target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});
 }
-function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,drawingTargetSequence,onDrawing,onRow,onCrossRow,returnRow,onPdfDraftChange,onDocument,onQuestion,cachedLibrary,onLibraryChange,cachedPages }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;drawingTargetSequence:number;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onCrossRow:(nav:CrossRowNavigation)=>void;returnRow:CrossRowNavigation|null;onPdfDraftChange:(dirty:boolean)=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void;cachedPages:DrawingPageEvidence[] }) {
+function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,drawingTargetSequence,onDrawing,onRow,onCrossRow,returnRow,onPdfDraftChange,onDocument,documentTarget,onQuestion,cachedLibrary,onLibraryChange,cachedPages }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;drawingTargetSequence:number;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onCrossRow:(nav:CrossRowNavigation)=>void;returnRow:CrossRowNavigation|null;onPdfDraftChange:(dirty:boolean)=>void;onDocument:(id:string)=>void;documentTarget:{id:string}|null;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void;cachedPages:DrawingPageEvidence[] }) {
   const clearDraft=useContext(DraftFormContext);
   const [activePreview,setActivePreview]=useState<string|null>(null);
   const [comparisonTarget,setComparisonTarget]=useState<string|null>(null);
+  const [comparisonSequence,setComparisonSequence]=useState(0);
+  const [comparisonMounted,setComparisonMounted]=useState(false),[technicalMounted,setTechnicalMounted]=useState(false);
+  const [documentWindow,setDocumentWindow]=useState<{page:number;target:typeof documentTarget}|null>(null);
+  const automaticPage=documentTarget&&documentTarget!==documentWindow?.target?exactItemPage(detail.documents,documentTarget.id,DOCUMENT_PAGE_SIZE):null;
+  const rendered=useMemo(()=>renderPage(detail.documents,automaticPage??documentWindow?.page??0,DOCUMENT_PAGE_SIZE),[detail.documents,automaticPage,documentWindow]);
+  const focusedDocument=useRef<typeof documentTarget>(null);
+  useEffect(()=>{
+    if(!documentTarget||focusedDocument.current===documentTarget)return;
+    const frame=requestAnimationFrame(()=>{if(document.getElementById("tender-document-"+documentTarget.id)){revealDocument(documentTarget.id);focusedDocument.current=documentTarget;}});
+    return()=>cancelAnimationFrame(frame);
+  },[documentTarget,rendered.page]);
+
   const changedDocuments=useMemo(()=>documentChangeSignals(detail.documents),[detail.documents]);
-  const compareDocument=(id:string)=>{const panel=document.getElementById("tender-document-comparison") as HTMLDetailsElement|null;if(!panel)return;panel.open=true;setComparisonTarget(id);requestAnimationFrame(()=>{const target=document.getElementById("tender-document-diff-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});});};
+  const compareDocument=(id:string)=>{const panel=document.getElementById("tender-document-comparison") as HTMLDetailsElement|null;if(!panel)return;panel.open=true;setComparisonMounted(true);setComparisonTarget(id);setComparisonSequence(n=>n+1);requestAnimationFrame(()=>{const target=document.getElementById("tender-document-diff-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});});};
   return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
     {detail.history?.documents.partial&&<p className={styles.notice} role="alert">Odczytano {detail.documents.length} z {detail.history.documents.total??"?"} wersji. Analizy oparte na tym widoku mogą być częściowe. Otwórz historię dokumentów.</p>}
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
-    {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
+    <TenderRenderPager label="Strony dokumentów" {...rendered} size={DOCUMENT_PAGE_SIZE} onPage={page=>{setActivePreview(null);setDocumentWindow({page,target:documentTarget});}}/>
+    {rendered.items.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
       <p className={styles.muted}>{doc.version != null ? `Wersja ${doc.version} · ` : ""}{displayDate(doc.created_at)}</p>
       <div>{sourceLink(doc.source_url, "Otwórz dokument źródłowy")}</div>
@@ -336,12 +351,12 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
 <TenderCaseHistory<TenderEvent> workspaceId={workspaceId} tenderId={detail.tender.id} kind="events" info={detail.history?.events} refreshKey={String(detail.events?.[0]?.id??"")} render={e=><><b>{e.kind}</b><p>{displayDate(e.created_at)}</p>{e.detail?.title&&<p>{e.detail.title}</p>}{e.detail?.source_url&&sourceLink(e.detail.source_url,"Źródło")}{e.detail?.excerpt&&<p className={styles.body}>{e.detail.excerpt}</p>}{e.detail?.resolution&&<p>{e.detail.resolution}</p>}{e.detail?.new_deadline&&<p>Nowy zapisany termin: {displayDate(e.detail.new_deadline)}</p>}</>}/>
 <ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onCrossRow={onCrossRow} onDocument={onDocument}/>
     {canEstimate(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}:${drawingTarget?drawingLabelKey(drawingTarget.label):""}:${drawingTargetSequence}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} onCrossRow={onCrossRow} onPdfDraftChange={onPdfDraftChange} returnRow={returnRow?.source?.kind!==undefined&&returnRow.source.kind!=="stored_excerpt"?returnRow:null} cachedPages={cachedPages} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
-    <details id="tender-document-comparison" className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
+    <details id="tender-document-comparison" className={styles.auditGroup} onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open)setComparisonMounted(true);}}><summary>Porównywanie i kompletność dokumentacji</summary>{comparisonMounted&&<div className={styles.stack}>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
-    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents} selected={comparisonTarget} onSelected={setComparisonTarget}/>
+    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents} selected={comparisonTarget} focusSequence={comparisonSequence} onSelected={setComparisonTarget}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
-    </div></details>
+    </div>}</details>
     {canWrite&&<details className={styles.auditGroup}><summary>Dodawanie dokumentów i OCR</summary><div className={styles.stack}>
     {canWrite && <details>
       <summary>Dodaj wersję, zapis odpowiedzi lub korektę</summary>
@@ -365,13 +380,13 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {canWrite&&["detailed","priced"].includes(detail.tender.status)&&<TenderOcrQueue key={`ocr-queue:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowaną stronę OCR.")}/>}
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
     </div></details>}
-    <details className={styles.auditGroup}><summary>Kontrola projektu, branż i warunki umowy</summary><div className={styles.stack}>
-    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>}
+    <details className={styles.auditGroup} onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open)setTechnicalMounted(true);}}><summary>Kontrola projektu, branż i warunki umowy</summary>{technicalMounted&&<div className={styles.stack}>
+    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={onDocument}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={onDocument}/>}
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
 
     <TenderContractRisk documents={detail.documents}/>
-    </div></details>
+    </div>}</details>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPageAnnotations key={`${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} questions={detail.questions} onDocument={onDocument} onRow={onRow} onQuestion={onQuestion}/>}
   </section>;
 }
@@ -603,25 +618,24 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>(initialView??"decision");
   const [drawingPages,setDrawingPages]=useState<DrawingPageEvidence[]>([]),[drawingLibrary,setDrawingLibrary]=useState<DrawingBatch[]>([]);
-  const documentKey=projectDocumentKey(detail.documents)??"unknown:"+JSON.stringify(detail.documents.map(d=>[d.id,d.version,d.created_at]));
+  const documentKey=useMemo(()=>projectDocumentKey(detail.documents)??"unknown:"+JSON.stringify(detail.documents.map(d=>[d.id,d.version,d.created_at])),[detail.documents]);
   const [drawingTargetSequence,setDrawingTargetSequence]=useState(0);
   const [drawingTarget,setDrawingTarget]=useState<DrawingLinkSource|null>(null),[estimateTarget,setEstimateTarget]=useState<RowNavigation|null>(null),[crossReturn,setCrossReturn]=useState<CrossRowNavigation|null>(null),[navigationIssue,setNavigationIssue]=useState("");
   const projectMap=useReviewedProjectLinks(workspaceId,tender.id,documentKey,detail.estimates?.revision??0,view==="documents"||view==="estimate",canWrite&&["detailed","priced"].includes(tender.status));
   const onDrawingEvidence=useCallback((page:DrawingPageEvidence)=>setDrawingPages(old=>upsertDrawingEvidence(old,page)),[]);
-  const documentTarget=useRef<string|null>(null);
-  const openDrawing=(source:DrawingLinkSource,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(source);setDrawingTargetSequence(n=>n+1);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
+  const [documentTarget,setDocumentTarget]=useState<{id:string}|null>(null);
+  const openDrawing=(source:DrawingLinkSource,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDocumentTarget(null);setDrawingTarget(source);setDrawingTargetSequence(n=>n+1);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
   useEffect(()=>{if(view==="documents"&&drawingTarget)document.getElementById("tender-pdf-takeoff")?.scrollIntoView({block:"start"});},[view,drawingTarget]);
   const openRow=(id:string,variants:string[])=>{if(!confirmExit())return;if(view!=="estimate")onFeedbackClear();setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id,variants});setView("estimate");};
   const openCrossRow=(nav:CrossRowNavigation)=>{if(!navAtRevision(nav,detail.estimates?.revision??0,documentKey)||!canEstimate(tender.status)){setNavigationIssue("Odniesienie nie dotyczy bieżącej rewizji kosztorysu. Odśwież kartę.");return;}if(!confirmExit())return;if(view!=="estimate")onFeedbackClear();setNavigationIssue("");setCrossReturn(null);setEstimateTarget({id:nav.id,variants:nav.variants,cross:nav});setView("estimate");};
-  const openDocument=(id:string,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!detail.documents.some(d=>d.id===id)){setNavigationIssue("Nie ma tej wersji dokumentu w aktualnym odczycie.");return;}if((view!=="documents"||drawingTarget)&&!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(null);if(view==="documents"){revealDocument(id);return;}documentTarget.current=id;setView("documents");};
+  const openDocument=(id:string,origin?:CrossRowNavigation)=>{if(origin&&!navAtRevision(origin,detail.estimates?.revision??0,documentKey)){setNavigationIssue("Rewizja lub dokumenty zmieniły się. Sprawdź aktualne powiązanie.");return;}if(!detail.documents.some(d=>d.id===id)){setNavigationIssue("Nie ma tej wersji dokumentu w aktualnym odczycie.");return;}if((view!=="documents"||drawingTarget)&&!confirmExit())return;if(view!=="documents")onFeedbackClear();setNavigationIssue("");setCrossReturn(origin??null);setDrawingTarget(null);setDocumentTarget({id});if(view!=="documents")setView("documents");};
   const openCrossSource=(nav:CrossRowNavigation)=>{if(!nav.source)return;if(nav.source.kind==="stored_excerpt"){const source=nav.source;if(!collectLocalDocumentPassages(detail.documents).passages.some(p=>JSON.stringify(excerptLinkSource(p))===JSON.stringify(source))){setNavigationIssue("Cytat zmienił się lub nie jest dostępny w aktualnej wersji dokumentu.");return;}openDocument(source.documentId,nav);}else openDrawing(nav.source,nav);};
-  useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;revealDocument(id);},[view]);
   const annotationQuestionTarget=useRef<string|null>(null);
   const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;if(view!=="questions")onFeedbackClear();annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
   useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist).filter(([to])=>!["detailed","submitted"].includes(to)||canApprove);
-  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;onFeedbackClear();if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setCrossReturn(null);setNavigationIssue("");setView(next);};
+  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;onFeedbackClear();if(next==="estimate")setEstimateTarget(null);if(next==="documents"){setDrawingTarget(null);setDocumentTarget(null);}setCrossReturn(null);setNavigationIssue("");setView(next);};
   const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
   const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
   return <div className={styles.stack}>
@@ -670,7 +684,7 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
       <TenderRoadAccess key={`road-${tender.id}-${tender.updated_at??""}-${profile.radius_km}`} cases={[tender]} profile={profile}/>
       {tender.notes && <p className={styles.body}>{tender.notes}</p>}
       <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
-      {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={id=>{navigateDetail("documents");setTimeout(()=>{revealDocument(id);},100);}}/>}
+      {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={openDocument}/>}
       <p className={styles.phase}>Nowe → Bierz 1 (analiza formalna) → Bierz 2 (analiza szczegółowa) → wycena. Obserwacja nie wydaje zgody na analizę.</p>
       <GeoReviewHint tender={tender}/>
       {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
@@ -713,9 +727,9 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
     </section>
-    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} drawingTargetSequence={drawingTargetSequence} onDrawing={openDrawing} onRow={openRow} onCrossRow={openCrossRow} returnRow={crossReturn} onPdfDraftChange={onPdfDraftChange} onDocument={openDocument} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} cachedPages={drawingPages} onLibraryChange={setDrawingLibrary} />
+    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} drawingTargetSequence={drawingTargetSequence} onDrawing={openDrawing} onRow={openRow} onCrossRow={openCrossRow} returnRow={crossReturn} onPdfDraftChange={onPdfDraftChange} onDocument={openDocument} documentTarget={documentTarget} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} cachedPages={drawingPages} onLibraryChange={setDrawingLibrary} />
     <details className={styles.auditGroup}><summary>Podgląd IFC i wyszukiwanie</summary><div className={styles.stack}>
-    <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>
+    <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={openDocument}/>
     <TenderDocumentChat key={"TenderDocumentChat:"+(tender.id)} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
 
     </div></details>
