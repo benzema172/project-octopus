@@ -42,3 +42,13 @@ describe("strict actual-worksite address",()=>{
    expect(net).not.toHaveBeenCalled();
  });
 });
+
+it("verifies Polish genitive street names without accepting fuzzy or conflicting identities",()=>{
+ const q={city:"Warszawa",street:"Przyczółkowej",number:"109A",simcs:["0918123"],source:"tytuł ogłoszenia"} satisfies AddressQuery;
+ const r={city:"Warszawa",street:"ulica Przyczółkowa",number:"109A",simc:"0918123",x:"21.0999273982638",y:"52.1314586462295",city_accuracy:"1",street_accuracy:"0.5",street_part_accuracy:"0.5789",accuracy:"0.714"};
+ const f={type:"address","only exact numbers":1,"found objects":15,"returned objects":1,results:{"1":r}};
+ expect(parseUugAddress(f,q)).toMatchObject({work_location:"Warszawa, ulica Przyczółkowa 109A",location_accuracy_km:.1});
+ for(const change of [{street:"ulica Przyczółkowska"},{street:"ulica Inna"},{simc:"0918122"},{number:"109"},{city_accuracy:"0.8"},{street_part_accuracy:"0"},{street_accuracy:"0"}])expect(parseUugAddress({...f,results:{"1":{...r,...change}}},q)).toBeNull();
+ expect(parseUugAddress(f,{...q,simcs:["0918123","0918122"]})).toBeNull();
+ expect(parseUugAddress({...f,"returned objects":2,results:{"1":r,"2":{...r,simc:"0918122"}}},q)).toBeNull();
+});
