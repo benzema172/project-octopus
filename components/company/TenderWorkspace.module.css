@@ -68,3 +68,4 @@
 .otherDecisions[open]{flex-basis:100%}.otherDecisions>div{justify-content:flex-end;padding:6px 0}
 @media(min-width:1500px){.navButton{flex-basis:145px}.navButton small{display:block;font-size:.68rem}}
 @media(max-width:720px){.navButton{flex:0 0 auto;min-height:44px;padding:7px 9px}.navButton>span.navIcon{width:24px;height:24px;flex-basis:24px}.navButton strong{white-space:nowrap;font-size:.78rem}.navigation{padding:5px;gap:4px}.nextDecision{grid-template-columns:minmax(0,1fr);padding:9px;gap:8px}.decisionButtons{justify-content:flex-start}.decisionButtons>button:first-child{width:100%;text-align:left;justify-content:center;white-space:normal}.detailNavigation{gap:4px;padding:5px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.detailNavigation button{padding:6px;font-size:.78rem;min-height:38px;overflow-wrap:anywhere}}
+@media(min-width:721px){.navButton:has(.navCount){flex-basis:165px}.navButton strong{overflow-wrap:break-word}}

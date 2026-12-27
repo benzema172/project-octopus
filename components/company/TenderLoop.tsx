@@ -202,7 +202,8 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
   return <section className={styles.panel}>
     <div className={workspaceStyles.viewHead}><div><h2>Profil monitorowania</h2><p>{profile.enabled ? "Włączony" : "Wyłączony"} · {profile.area_label} + {profile.radius_km} km</p></div></div>
     <div className={styles.stack}>
-      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w zasięgu prefiltra miejsc wykonania). Osobne uzupełnienie BZP umożliwia przegląd publikacji do 60 dni wstecz, po jednym ograniczonym przedziale i województwie na skan. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p>
+      <p className={styles.muted}>Skan skonfigurowanych źródeł, nie całego rynku. Terminy i miejsce robót sprawdź w ogłoszeniu.</p>
+      <details className={styles.auditGroup}><summary>Zakres i ograniczenia skanowania</summary>      <p className={styles.muted}>Wyniki obejmują skonfigurowane i obsługiwane źródła, nie cały rynek. Część postępowań może nie mieć potwierdzonego miejsca robót lub terminu. Skan obejmuje ostatnie 36 godzin publikacji (BZP: roboty i usługi; TED: ogłoszenia i zmiany w zasięgu prefiltra miejsc wykonania). Osobne uzupełnienie BZP umożliwia przegląd publikacji do 60 dni wstecz, po jednym ograniczonym przedziale i województwie na skan. Punkty miejscowości z GUGiK są przybliżone, nie stanowią adresu budowy. Terminy zawsze sprawdź w oficjalnym postępowaniu.</p></details>
       {canWrite && <form key={profileKey} className={`${styles.grid} ${styles.fieldset}`} onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -290,33 +291,32 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
   </form>;
 }
 
-function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,onDrawing,onRow,onDocument,onQuestion,cachedLibrary,onLibraryChange }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void }) {
-  return <section className={`${styles.panel} ${styles.stack}`} aria-label="Dokumenty i wersje">
-    <h2>Dokumenty i wersje</h2><ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onDocument={onDocument}/>
-    <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
-    {canWrite&&detail.tender.source==="bzp"&&<TenderOfficialNotice key={"official:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano oficjalny wyciąg ogłoszenia BZP.")}/>}
-    {canWrite&&<TenderFileIntake key={"file:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
-    {canWrite&&<TenderPackageIntake key={"package:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
-    {canWrite&&<TenderLocalOcr key={"localocr:"+detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR lokalny.")}/>}
-    {canWrite&&["detailed","priced"].includes(detail.tender.status)&&<TenderOcrQueue key={`ocr-queue:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowaną stronę OCR.")}/>}
-    {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
-    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
-    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>}
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
-    {["detailed","priced"].includes(detail.tender.status)&&<TenderPageAnnotations key={`${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} questions={detail.questions} onDocument={onDocument} onRow={onRow} onQuestion={onQuestion}/>}
-    <TenderContractRisk documents={detail.documents}/>
+function revealDocument(id:string){
+ const target=document.getElementById("tender-document-"+id);
+ const excerpt=target?.querySelector<HTMLDetailsElement>("details[data-document-excerpt]");if(excerpt)excerpt.open=true;
+ target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});
+}
+function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,onDrawing,onRow,onDocument,onQuestion,cachedLibrary,onLibraryChange,cachedPages }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void;cachedPages:DrawingPageEvidence[] }) {
+  return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
+    <h2>Dokumenty i wersje</h2>
+    <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
       <p className={styles.muted}>{doc.version != null ? `Wersja ${doc.version} · ` : ""}{displayDate(doc.created_at)}</p>
-      {doc.content_excerpt && <p className={styles.body}>{doc.content_excerpt}</p>}
-      <ReviewedDocumentRows documentId={doc.id} map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onRow={onRow}/>
       <div>{sourceLink(doc.source_url, "Otwórz dokument źródłowy")}</div>
+      {doc.content_excerpt&&(doc.content_excerpt.length>650?<><p className={styles.body}>{doc.content_excerpt.slice(0,320)}…</p><details data-document-excerpt><summary>Cały zapisany wyciąg · {doc.content_excerpt.length.toLocaleString("pl-PL")} znaków</summary><p className={styles.body}>{doc.content_excerpt}</p></details></>:<p className={styles.body}>{doc.content_excerpt}</p>)}
+      <ReviewedDocumentRows documentId={doc.id} map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onRow={onRow}/>
     </article>)}
+<ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onDocument={onDocument}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} cachedPages={cachedPages} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
+    <details className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
+    <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
+    <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfCompare key={`pdf-compare:${userId}:${workspaceId}:${detail.tender.id}`}/>}
+    </div></details>
+    {canWrite&&<details className={styles.auditGroup}><summary>Dodawanie dokumentów i OCR</summary><div className={styles.stack}>
     {canWrite && <details>
       <summary>Dodaj wersję, zapis odpowiedzi lub korektę</summary>
       <form className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
@@ -332,6 +332,20 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
         <div className={styles.full}><button className={styles.primary} disabled={busy}>Zapisz wersję</button></div>
       </form>
     </details>}
+    {canWrite&&detail.tender.source==="bzp"&&<TenderOfficialNotice key={"official:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano oficjalny wyciąg ogłoszenia BZP.")}/>}
+    {canWrite&&<TenderFileIntake key={"file:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano lokalny wyciąg dokumentu.")}/>}
+    {canWrite&&<TenderPackageIntake key={"package:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano wyciąg z paczki ZIP.")}/>}
+    {canWrite&&<TenderLocalOcr key={"localocr:"+detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR lokalny.")}/>}
+    {canWrite&&["detailed","priced"].includes(detail.tender.status)&&<TenderOcrQueue key={`ocr-queue:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowaną stronę OCR.")}/>}
+    {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
+    </div></details>}
+    <details className={styles.auditGroup}><summary>Kontrola projektu, branż, adnotacje i warunki umowy</summary><div className={styles.stack}>
+    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>}
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
+    {["detailed","priced"].includes(detail.tender.status)&&<TenderPageAnnotations key={`${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} questions={detail.questions} onDocument={onDocument} onRow={onRow} onQuestion={onQuestion}/>}
+    <TenderContractRisk documents={detail.documents}/>
+    </div></details>
   </section>;
 }
 
@@ -558,8 +572,8 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
   const openDrawing=(source:DrawingLinkSource)=>{if(view==="estimate"&&!confirmExit())return;setDrawingTarget(source);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
   useEffect(()=>{if(view==="documents"&&drawingTarget)document.getElementById("tender-pdf-takeoff")?.scrollIntoView({block:"start"});},[view,drawingTarget]);
   const openRow=(id:string,variants:string[])=>{if(view==="estimate"&&!confirmExit())return;setEstimateTarget({id,variants});setView("estimate");};
-  const openDocument=(id:string)=>{if(view==="estimate"&&!confirmExit())return;if(view==="documents"){const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});return;}documentTarget.current=id;setView("documents");};
-  useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},[view]);
+  const openDocument=(id:string)=>{if(view==="estimate"&&!confirmExit())return;if(view==="documents"){revealDocument(id);return;}documentTarget.current=id;setView("documents");};
+  useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;revealDocument(id);},[view]);
   const annotationQuestionTarget=useRef<string|null>(null);
   const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(view==="estimate"&&!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
   useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
@@ -611,7 +625,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       <TenderRoadAccess key={`road-${tender.id}-${tender.updated_at??""}-${profile.radius_km}`} cases={[tender]} profile={profile}/>
       {tender.notes && <p className={styles.body}>{tender.notes}</p>}
       <p className={styles.muted}><strong>Sprawdzenia formalne: </strong>{verified.length ? verified.join(", ") : "Nie odnotowano."}</p>
-      {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={id=>{navigateDetail("documents");setTimeout(()=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});},100);}}/>}
+      {["new","observed"].includes(tender.status)&&<TenderPfuPreflight key={`pfu-${workspaceId}-${tender.id}`} documents={detail.documents} canWrite={canWrite} busy={busy} onSave={document=>mutate("document",{tenderId:tender.id,document},"Zapisano sprawdzone cytaty PFU bez zmiany etapu.")} onDocument={id=>{navigateDetail("documents");setTimeout(()=>{revealDocument(id);},100);}}/>}
       <p className={styles.phase}>Nowe → Bierz 1 (analiza formalna) → Bierz 2 (analiza szczegółowa) → wycena. Obserwacja nie wydaje zgody na analizę.</p>
       <GeoReviewHint tender={tender}/>
       {tender.location_review_checked_at&&<p className={styles.muted}>Ostatnia weryfikacja miejsca: {displayDate(tender.location_review_checked_at)}{tender.location_review_source?` · ${tender.location_review_source}`:""}</p>}
@@ -662,10 +676,12 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
     </section>
-    <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
+    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} onDrawing={openDrawing} onRow={openRow} onDocument={openDocument} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} cachedPages={drawingPages} onLibraryChange={setDrawingLibrary} />
+    <details className={styles.auditGroup}><summary>Podgląd IFC, wyszukiwanie i lokalne oryginały</summary><div className={styles.stack}>
+    <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{revealDocument(id);}}/>
     <TenderDocumentChat key={"TenderDocumentChat:"+(tender.id)} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
-    <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} onDrawing={openDrawing} onRow={openRow} onDocument={openDocument} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} onLibraryChange={setDrawingLibrary} />
+    </div></details>
     </>}
     {view==="questions"&&<Questions key={"Questions:"+(tender.id)} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} userId={userId} tenderId={tender.id}
@@ -994,14 +1010,15 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Oferty otwarte</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Zakres mapy"><div className={workspaceStyles.viewHead}><div><h2>Mapa inwestycji</h2><p>{profile.area_label} + {effectiveProfile.radius_km} km w linii prostej · {radiusChanged?"podgląd nowego promienia":"zapisany zakres profilu"} · domyślnie lokalne, aktywne, otwarte.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate("scanner")}>Skaner i ustawienia</button><button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button></div></div>
+          <section className={styles.mapFilterBar} aria-label="Zakres mapy">
             <details className={styles.mapFilterDisclosure} open={mapFiltersOpen} onToggle={e=>{if(e.target===e.currentTarget)setMapFiltersOpen(e.currentTarget.open);}}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
+            <button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button>
             {pageStatus}
           </section>
           <div className={styles.mapDashboard}>
             <div className={styles.stack}>
               {currentMapError&&<div className={styles.alert} role="alert">{currentMapError} <button type="button" className={styles.button} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Ponów mapę</button></div>}
-              <TenderRadiusMap key={workspaceId} session={mapSession?.workspaceId===workspaceId?mapSession.session:undefined} onSessionChange={rememberMap} lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} scopeLabel={`${mapPhaseLabel(filter)} · ${DEADLINE_FILTERS[deadlineFilter]} · ${LOCATION_LABELS[locationFilter]}${phrase.trim()? ` · „${phrase.trim()}”`:""}${advancedLabel}`} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
+              <TenderRadiusMap key={workspaceId} session={mapSession?.workspaceId===workspaceId?mapSession.session:undefined} onSessionChange={rememberMap} lat={profile.center_lat??NaN} lon={profile.center_lon??NaN} radius={effectiveProfile.radius_km} radiusMax={radiusMax} area={profile.area_label} showTiles={true} plans={showPlanLayer?mapPlans:undefined} tenders={mapTenders} selected={selected} onSelect={selectTender} onRadiusChange={changeRadius} radiusProfile={{saved:Number(profile.radius_km),canSave:canSettings,saving:busy,onSave:()=>void mutate("settings",{settings:{...profile,radius_km:effectiveProfile.radius_km}},"Promień skanera zapisany. Obowiązuje od następnego skanu."),onReset:()=>{setPaging(null);setPreviewRadius(null);}}} updating={pendingMap} dataset={mapReady&&mapData?{matching:mapData.counts.total,mappable:mapData.counts.mapTotal,truncated:mapData.index.truncated||mapData.index.hasMore}:undefined}/>
             </div>
             <section className={`${styles.panel} ${styles.locationPanel}`} aria-label="Przegląd lokalizacji">
               <div><h2>Obszar i lokalizacje</h2><p className={styles.muted}>Kliknięcie filtruje całą listę i mapę. Każde postępowanie liczymy tylko raz. Liczniki uwzględniają wybrany etap, termin oraz wyszukiwanie, niezależnie od aktualnej strony.</p></div>
@@ -1074,6 +1091,17 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{busy ? "Operacja w toku…" : "Sprawdź źródła teraz"}</button>}
             <button className={styles.button} disabled={busy} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież</button>
           </div></div></section>
+          <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
+          <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          <details className={styles.auditGroup}><summary>Pokrycie źródeł, historia i harmonogramy</summary><div className={styles.stack}>
+          <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
+          <TenderSourceHistory key={`source-history-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
+          <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
+          <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
+          <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
+          <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
+          </div></details>
+          <details className={styles.auditGroup}><summary>Odzyskiwanie ogłoszeń i nieprzypisane zmiany</summary><div className={styles.stack}>
           {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<details className={styles.panel}><summary>Uzupełnij starsze ogłoszenia BZP (do 60 dni)</summary><div className={styles.stack}>
             <p className={styles.muted}>Uzupełnienie obejmuje publikacje z jednego wybranego przedziału według województwa siedziby zamawiającego, z przyszłym terminem ofert znanym z ogłoszenia lub znalezionej rewizji. Do promienia kwalifikuje się wyłącznie niezależnie ustalone miejsce robót. Skan dla Wągrowca korzysta z lokalnego prefiltra źródeł; ręczne uzupełnienie to osobny przedział wybranego województwa.</p>
             <form className={styles.toolbar} onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);const p=String(form.get("province")) as BzpProvince;const window=String(form.get("window")) as RegionalWindow;void mutate("regionalScan",{province:p,window},"Skan regionalny zakończony.");}}>
@@ -1086,19 +1114,14 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           <TenderUnmatchedUpdates key={`unmatched-${workspaceId}`} runs={activeMetadata?.runs??[]} canBzpRecovery={canWrite&&profile.enabled&&profile.sources.includes("bzp")} canTedRecovery={canWrite&&profile.enabled&&profile.sources.includes("ted")}/>
           {canWrite&&profile.enabled&&profile.sources.includes("bzp")&&<TenderBzpRecovery key={workspaceId+"-bzp-recovery"} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
           {canWrite&&profile.enabled&&profile.sources.includes("ted")&&<TenderTedRecovery key={"ted-recovery-"+workspaceId} workspaceId={workspaceId} onSelect={selectTender} onSaved={()=>setReload(n=>n+1)}/>}
-          <Profile key={workspaceId+JSON.stringify(profile)} workspaceId={workspaceId} profile={profile} runs={activeMetadata?.runs??[]} canWrite={canSettings} busy={busy} mutate={mutate} />
+          </div></details>
+          <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
+          {canSettings&&<details className={styles.auditGroup}><summary>Ustawienia zaawansowane: firma, uprawnienia API i modele AI</summary><div className={styles.stack}>
           {canSettings&&<TenderCompanyEvidence key={"company-evidence-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderPublicAccess key={"public-access-"+workspaceId} workspaceId={workspaceId}/>}
           {canSettings&&<TenderLocalAi key={`local-ai-${workspaceId}`}/>}
           {canSettings&&<TenderAiQuality key={`ai-quality-${workspaceId}-${userId}`} workspaceId={workspaceId} userId={userId}/>}
-          <TenderLocalBipCoverage workspaceId={workspaceId} radius={effectiveProfile.radius_km} refreshToken={reload} key={`local-bip-${workspaceId}`}/>
-          <TenderSourceHealth enabled={profile.enabled} sources={profile.sources} runs={activeMetadata?.runs??[]}/>
-          <TenderSourceHistory key={`source-history-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
-          <TenderOpenNexusCoverage key={`csv-coverage-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
-          <TenderOpenNexusCandidates key={`csv-candidates-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload} industries={profile.industries} onSelect={selectTender}/>
-          <TenderDeferredReview key={`deferred-${workspaceId}`} workspaceId={workspaceId} refreshToken={reload}/>
-          <TenderRotationSettings key={`rotation-${workspaceId}`} workspaceId={workspaceId} areaLabel={profile.area_label} canEdit={canSettings} busy={busy} refreshToken={reload}/>
-          <TenderValueSettings settings={profile} canEdit={canSettings} busy={busy} onSave={thresholds=>mutate("valueThresholds",{thresholds},"Zapisano progi.")}/>
+          </div></details>}
         </>}
         {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>

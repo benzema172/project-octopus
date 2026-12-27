@@ -123,6 +123,13 @@ export function currentProjectLinks(list:ProjectLinkList|null,revision:number,do
  return list&&list.revision===revision&&list.documentKey===documentKey&&!list.partial&&!list.invalid?list.links.filter(l=>l.status==='current'):[];
 }
 
+/** A session raster is only a shortcut to an already reviewed exact source.
+ * Never reopen an obsolete document set, page, or unconfirmed extraction. */
+export function cachedReviewedDrawingPage(list:ProjectLinkList|null,revision:number,documentKey:string,requested:DrawingLinkSource|null|undefined,pages:readonly DrawingPageEvidence[]):DrawingPageEvidence|undefined{
+ if(!requested||!currentProjectLinks(list,revision,documentKey).some(l=>l.link.source.kind!=="stored_excerpt"&&exactDrawingSource(requested,l.link.source,l.link.source.label)))return undefined;
+ return pages.find(p=>p.revision===revision&&p.documentKey===documentKey&&p.labels.some(e=>exactDrawingSource(requested,p,e.label)));
+}
+
 export function savedOcrLabels(list:ProjectLinkList|null,revision:number,documentKey:string,page:Pick<DrawingPageEvidence,'sha256'|'page'|'total'|'geometry'>|null):DrawingLabel[]{
  if(!page)return [];const found=new Map<string,DrawingLabel>();
  for(const l of currentProjectLinks(list,revision,documentKey)){const s=l.link.source;if(s.kind!=='pdf_ocr'||!exactDrawingSource(s,page,s.label))continue;
