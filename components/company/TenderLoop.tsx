@@ -19,6 +19,7 @@ import styles from "./TenderLoop.module.css";
 import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen, Search, Eye, Layers, CalendarClock, Columns3, MessageCircle} from "lucide-react";
 import workspaceStyles from "./TenderWorkspace.module.css";
 import {resolveTenderShortcut,tenderNavShortcut,TENDER_SEARCH_SHORTCUT} from "./tender-keyboard";
+import {MAIN_VIEW_DEFAULTS,parseMainViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from "./tender-view-memory";
 import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, approveDraftExit, tenderDecisionActions, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
 import TenderRealizationReview from "./TenderRealizationReview";
@@ -807,6 +808,9 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [agendaResult,setAgendaResult]=useState<AgendaRead|null>(null);
   const [agendaError,setAgendaError]=useState<{key:string;message:string}|null>(null);
   const [agendaPaging,setAgendaPaging]=useState<PageCursor|null>(null);
+  const viewPrefsKey=viewMemoryKey("main",workspaceId,userId);
+  const [restoredViewKey,setRestoredViewKey]=useState<string|null>(null);
+  const preferencesReady=restoredViewKey===viewPrefsKey;
   const [agendaPeriod,setAgendaPeriod]=useState<AgendaPeriod>("upcoming");
   const [agendaDays,setAgendaDays]=useState(30);
   const [agendaKind,setAgendaKind]=useState<AgendaKind>("all");
@@ -855,7 +859,17 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [planLayerGeneration,setPlanLayerGeneration]=useState(0);
   const planLayerKey=`${workspaceId}:${reload}:${planLayerGeneration}`;
   useEffect(()=>{
-    if(!showPlanLayer||view!=="overview"||planLayerData?.key===planLayerKey)return;
+    if(preferencesReady||!exclusion.ready)return;
+    function restore(){const saved=readViewMemory(viewPrefsKey,parseMainViewMemory)??MAIN_VIEW_DEFAULTS;const c=saved.criteria;
+      setSelected("");setDetail(null);setView(saved.view);setReturnView(saved.view);setPaging(null);setAgendaPaging(null);setFilter(c.phase);setLocationFilter(c.location);setDeadlineFilter(c.deadline);setPhrase(c.q);setPreviewRadius(c.radius);setCpv(c.cpv);setCpvInput(c.cpv);setCpvError("");setWadiumFilter(c.wadium);
+      setExclusionView({scope:exclusionScope,mode:saved.exclusions==="hidden"&&!exclusion.state.rules.length&&!exclusion.state.hidden.length?"visible":saved.exclusions});
+      setAgendaPeriod(saved.agenda.period);setAgendaDays(saved.agenda.days);setAgendaKind(saved.agenda.kind);setShowPlanLayer(saved.planLayer);setShowElapsedPlans(saved.elapsedPlans);setMapFiltersOpen(saved.mapFiltersOpen);setMapSession(null);setRestoredViewKey(viewPrefsKey);}
+    restore();
+  },[preferencesReady,viewPrefsKey,exclusion.ready,exclusionScope,exclusion.state.rules.length,exclusion.state.hidden.length]);
+  useEffect(()=>{if(!preferencesReady)return;saveViewMemory(viewPrefsKey,{view:view==="detail"?returnView:view,criteria:{phase:filter,deadline:deadlineFilter,location:locationFilter,q:phrase,radius:previewRadius,cpv,wadium:wadiumFilter},exclusions:exclusionMode,agenda:{period:agendaPeriod,days:agendaDays,kind:agendaKind},planLayer:showPlanLayer,elapsedPlans:showElapsedPlans,mapFiltersOpen},parseMainViewMemory);},[preferencesReady,viewPrefsKey,view,returnView,filter,deadlineFilter,locationFilter,phrase,previewRadius,cpv,wadiumFilter,exclusionMode,agendaPeriod,agendaDays,agendaKind,showPlanLayer,showElapsedPlans,mapFiltersOpen]);
+
+  useEffect(()=>{
+    if(!preferencesReady||!showPlanLayer||view!=="overview"||planLayerData?.key===planLayerKey)return;
     const controller=new AbortController();
     fetch("/api/company/tenders/plan-forecast?workspaceId="+encodeURIComponent(workspaceId),{signal:controller.signal,cache:"no-store"}).then(async r=>{
       const body=await r.json();if(!r.ok)throw Error(body?.error??"Błąd odczytu planów");
@@ -863,7 +877,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       if(!controller.signal.aborted){setPlanLayerData({workspaceId,key:planLayerKey,data:data.rows});setPlanLayerError(null);}
     }).catch(e=>{if(!controller.signal.aborted)setPlanLayerError({key:planLayerKey,message:e.message??"Błąd odczytu planów"});});
     return()=>controller.abort();
-  },[showPlanLayer,view,workspaceId,planLayerKey,planLayerData?.key]);
+  },[preferencesReady,showPlanLayer,view,workspaceId,planLayerKey,planLayerData?.key]);
   const [now,setNow]=useState(()=>Date.now());
   useEffect(()=>{const timer=window.setInterval(()=>setNow(Date.now()),60000);return ()=>window.clearInterval(timer);},[]);
   const navRef=useRef<HTMLElement>(null);
@@ -910,10 +924,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const mapReady=mapResult?.key===mapKey&&!rawPending;
   const activeMetadata=metadata?.workspaceId===workspaceId?metadata:null;
   const scannerRunning=localScan===workspaceId;
-  const scanActivity=useTenderScanActivity(workspaceId,view==="overview"||view==="scanner",reload,scannerRunning);
+  const indexBootstrap=(agendaView||kanbanView)&&!activeMetadata;
+  const scanActivity=useTenderScanActivity(workspaceId,preferencesReady&&(view==="overview"||view==="scanner"),reload,scannerRunning);
   useEffect(()=>{
     // Debounce search/radius and cancel superseded reads before another one starts.
-    if(rawPending||agendaView||kanbanView)return;
+    if(!preferencesReady||rawPending||(agendaView||kanbanView)&&!indexBootstrap)return;
     const controller=new AbortController();
     api<Index>(`${base}&${indexQuery}`,{signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
@@ -923,18 +938,18 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       setMetadata(previous=>({workspaceId,settings:data.settings??(previous?.workspaceId===workspaceId?previous.settings:null),runs:data.runs??(previous?.workspaceId===workspaceId?previous.runs:[])}));
     }).catch(err=>{if(!controller.signal.aborted)setIndexError({key:indexKey,message:err instanceof Error?err.message:"Nie udało się odczytać indeksu."});});
     return()=>controller.abort();
-  },[api,base,indexQuery,indexKey,workspaceId,rawPending,agendaView,kanbanView]);
+  },[api,base,indexQuery,indexKey,workspaceId,preferencesReady,rawPending,agendaView,kanbanView,indexBootstrap]);
   useEffect(()=>{
-    if(view!=="overview"||rawPending)return;
+    if(!preferencesReady||view!=="overview"||rawPending)return;
     const controller=new AbortController();
     api<Index>(`${base}&${mapQuery}`,{signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
       assertPaginated(data,"map");setMapResult({workspaceId,key:mapKey,data});setMapError(null);
     }).catch(err=>{if(!controller.signal.aborted)setMapError({key:mapKey,message:err instanceof Error?err.message:"Nie udało się odczytać mapy."});});
     return()=>controller.abort();
-  },[api,base,mapQuery,mapKey,workspaceId,view,rawPending]);
+  },[api,base,mapQuery,mapKey,workspaceId,view,preferencesReady,rawPending]);
   useEffect(()=>{
-    if(view!=="deadlines"||rawPending)return;
+    if(!preferencesReady||view!=="deadlines"||rawPending)return;
     const controller=new AbortController();
     api<AgendaResult>(`${base}&${agendaQuery}`,{signal:controller.signal}).then(data=>{
       if(controller.signal.aborted)return;
@@ -942,7 +957,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       setMetadata(previous=>({workspaceId,settings:data.settings??(previous?.workspaceId===workspaceId?previous.settings:null),runs:previous?.workspaceId===workspaceId?previous.runs:[]}));
     }).catch(err=>{if(!controller.signal.aborted)setAgendaError({key:agendaKey,message:err instanceof Error?err.message:"Nie udało się odczytać terminarza."});});
     return()=>controller.abort();
-  },[api,base,agendaQuery,agendaKey,workspaceId,rawPending,view]);
+  },[api,base,agendaQuery,agendaKey,workspaceId,preferencesReady,rawPending,view]);
   useEffect(() => {
     if (!selected||view!=="detail") return;
     const controller = new AbortController();
@@ -1017,7 +1032,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const currentMapError=!rawPending&&mapError?.key===mapKey?mapError.message:null;
   const pendingIndex=!indexReady&&!currentIndexError;
   const pendingMap=!mapReady&&!currentMapError;
-  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");setExclusionMode("visible");};
+  const resetFilters=()=>{setPaging(null);setAgendaPaging(null);setFilter("active");setLocationFilter("local");setDeadlineFilter("open");setPhrase("");setPreviewRadius(null);setCpv("");setCpvInput("");setCpvError("");setWadiumFilter("all");setExclusionMode("visible");};
   const changePhase=(phase:string)=>{setPaging(null);setAgendaPaging(null);setExclusionMode("visible");setFilter(phase);};
   const changeLocation=(location:LocationFilter)=>{setPaging(null);setAgendaPaging(null);setLocationFilter(location);};
   const changeDeadline=(deadline:DeadlineFilter)=>{setPaging(null);setDeadlineFilter(deadline);};
@@ -1140,7 +1155,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
           </div></details>}
         </>}
         {view==="mentions"&&<TenderMentionInbox key={workspaceId+":"+userId} workspaceId={workspaceId} onSelect={selectTender}/>}
-        {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender}/></div>}
+        {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender}/></div>}
         {view==="deadlines"&&<>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
             <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dni, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
@@ -1161,7 +1176,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <small className={styles.muted}>Terminy bez ustalonej daty nie występują w terminarzu. Poszczególne rodzaje dat jednego postępowania pozostają osobnymi pozycjami.</small>
           </section>
         </>}
-        {view==="plans"&&<><TenderRenewalRadar key={"renewal-radar:"+workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} industries={profile.industries} onSelect={selectTender}/><TenderPlannedInvestments workspaceId={workspaceId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/></>}
+        {view==="plans"&&<><TenderRenewalRadar key={"renewal-radar:"+workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} industries={profile.industries} onSelect={selectTender}/><TenderPlannedInvestments workspaceId={workspaceId} userId={userId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/></>}
         {view==="scanner"&&<>
           <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł <TenderScanActivity read={scanActivity} localRunning={scannerRunning}/></h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{scannerRunning ? "Skanowanie…" : "Sprawdź źródła teraz"}</button>}
