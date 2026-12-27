@@ -2,6 +2,7 @@ import {classifyTenderValue,positivePln,type TenderValue} from './value';
 import {classifyPlannedValue,type PlannedTenderValue} from './planned-value';
 import {parseWorksiteSet} from './worksite-set';
 import {externalLink} from './policy';
+import {deadlineTimestamp,formatTenderDeadline} from './offer-review';
 import type {PlanFactCandidate} from "./required-plan-evidence";
 export const REQUIRED_FACT_LIMIT=500;
 export const REQUIRED_FACT_FIELDS='id,title,reference,buyer,published_at,status,source,external_id,source_url,procedure_url,offer_deadline,source_revision_published_at,work_location,latitude,longitude,location_accuracy_km,location_review_status,location_review_source,worksite_set,value_pln,value_basis,value_kind,value_source_url,value_evidence,value_recorded_at,planned_value_pln,planned_value_plan_ref,planned_value_position,planned_value_source_url,planned_value_evidence,planned_value_recorded_at,planned_value_items';
@@ -15,7 +16,8 @@ const finite=(x:unknown,min:number,max:number):x is number=>typeof x==='number'&
 const link=(v:unknown)=>typeof v==='string'?externalLink(v):null;
 export function requiredFacts(t:RequiredFactCase,candidate?:PlanFactCandidate):CaseFacts{
  const source=link(t.procedure_url)||link(t.source_url);
- const date:RequiredFact=nonempty(t.offer_deadline)&&Number.isFinite(Date.parse(t.offer_deadline))?{state:source?'known':'review',label:source?'Termin zapisany ze wskazanym źródłem':'Termin bez źródła',date:t.offer_deadline,source}:{state:'missing',label:'Termin składania ofert nieustalony',source};
+ const exact=deadlineTimestamp(t.offer_deadline),partialDate=nonempty(t.offer_deadline)&&formatTenderDeadline(t.offer_deadline,'')!=='';
+ const date:RequiredFact=exact!==null?{state:source?'known':'review',label:source?'Termin zapisany ze wskazanym źródłem':'Termin bez źródła',date:t.offer_deadline!,source}:partialDate?{state:'review',label:'Data zapisana bez potwierdzonej godziny',date:t.offer_deadline!,source}:{state:nonempty(t.offer_deadline)?'review':'missing',label:nonempty(t.offer_deadline)?'Nieprawidłowy zapis terminu – sprawdź źródło':'Termin składania ofert nieustalony',source};
  const value=positivePln(t.value_pln),planned=positivePln(t.planned_value_pln);
  const amount:RequiredFact=classifyTenderValue(t)&&value!==null?{state:'known',label:t.value_kind==='buyer_budget'?'Budżet zamawiającego':t.value_kind==='official_estimate'?'Oszacowanie zamówienia':'Wartość potwierdzona ręcznie',amount:value,basis:t.value_basis!,kind:'official',source:t.value_source_url}:classifyPlannedValue(t)&&planned!==null?{state:'review',label:'Plan netto - nie potwierdza budżetu tego postępowania',amount:planned,basis:'net',kind:'plan',source:t.planned_value_source_url}:candidate&&value===null&&planned===null?{state:'review',label:`Odczytany plan BZP ${candidate.ref}, poz. ${candidate.position}, s. ${candidate.page} - wymaga potwierdzenia zakresu`,amount:candidate.amount,basis:'net',kind:'plan',source:candidate.source}:{state:value!==null||planned!==null?'review':'missing',label:value!==null||planned!==null?'Kwota bez pełnego potwierdzenia źródła':'Kwota nieujawniona lub nieodczytana',source};
  const set=parseWorksiteSet(t.worksite_set);

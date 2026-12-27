@@ -269,3 +269,8 @@
 @media(max-width:720px){.bulkToolbar>.actions{width:100%}.bulkToolbar>.actions>button{flex:1 1 auto;min-height:44px}.bulkToolbar>button{min-height:44px}.bulkPreview .actions{flex-wrap:wrap}.bulkPreview .actions>button{min-height:44px}}
 /* Time priority is independent of participation; labels accompany color. */
 .deadline[data-priority=critical]{background:#fde8e8;color:#8e2026}.deadline[data-priority=near]{background:#fff0d6;color:#864c0c}.deadline[data-priority=week]{background:#e8f0fb;color:#234f85}.deadline[data-priority=inactive]{background:#edf0f5;color:#525c6b}
+/* Responsive overview/list density: one real disclosure per set of secondary controls. */
+.compactLocation,.compactFilters{min-width:0}.compactLocation>summary,.compactFilters>summary{cursor:pointer;min-height:44px;overflow-wrap:anywhere;line-height:1.35;padding:7px 0}.compactLocation>summary small,.compactFilters>summary small{display:block;color:var(--tender-muted,#6b6576);font-size:.75rem;margin-top:3px}.compactFilters{border:1px solid var(--tender-edge,#e4e2eb);border-radius:8px;padding:4px 10px}.compactFilters[open]>*:not(summary){margin-block:8px}.locationDisclosureBody{display:grid;gap:8px;min-width:0}.compactLocation summary::marker,.compactFilters summary::marker{color:var(--tender-muted,#6b6576)}
+@media(max-width:720px){.compactLocation>summary,.compactFilters>summary{padding:5px 0}.compactFilters{padding:3px 8px}.compactLocation>summary b,.compactFilters>summary b{font-size:.88rem}.compactLocation>summary small,.compactFilters>summary small{font-size:.72rem}.locationDisclosureBody{gap:6px}}
+
+@media(max-width:720px){.shell[data-detail=false] .centralSearchHeader>div>p:last-child{display:none}}
