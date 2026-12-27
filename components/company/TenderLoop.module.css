@@ -262,3 +262,5 @@
 .shortcutHint{color:#6b6271;white-space:normal}@media(max-width:720px){.shortcutHint{display:none}}
 
 .quickActions{align-items:center}.quickFeedback{flex-basis:100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.74rem;color:var(--tender-muted,#6b6576)}@media(max-width:720px){.shell .quickActions .button,.shell .quickActions .primary{min-height:44px}}
+
+.notificationSummary{display:list-item;cursor:pointer;overflow-wrap:anywhere;min-height:44px;padding-block:6px;list-style-position:inside}.notificationSummary::marker{color:var(--tender-muted,#6b6576)}.notificationSummary small{margin-top:4px}.notificationSummary small,.notificationRepeat small{color:var(--tender-muted,#6b6576);display:block;overflow-wrap:anywhere;font-size:.75rem}.notificationEntry{display:grid;gap:6px;border-top:1px solid var(--tender-edge,#e4e2eb);padding:10px 0;min-width:0;overflow-wrap:anywhere}.notificationRepeat{font-size:.77rem;min-width:0;overflow-wrap:anywhere}.notificationRepeat summary{cursor:pointer;min-height:36px}@media(max-width:720px){.notificationRepeat summary{min-height:44px}}
