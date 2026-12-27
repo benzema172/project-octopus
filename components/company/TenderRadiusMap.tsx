@@ -13,8 +13,9 @@ export type MapTender=TenderCoordinates & TenderMapInfo & {id:string;title:strin
 type MapPinEntry={tender:MapTender;site:TenderMapSite;range:ReturnType<typeof pointLocation>};
 type PinGroup={x:number;y:number;items:MapPinEntry[]};
 export type MapPlannedInvestment={id:string;title:string;lat:number;lon:number;location:string;period:string;planYear:number;amountNet:number|null;source:string;older:boolean;elapsed?:boolean};
-type Props={plans?:MapPlannedInvestment[];radiusMax?:number;lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string;radiusProfile?:{saved:number;canSave:boolean;saving:boolean;onSave:()=>void;onReset:()=>void}};
+type Props={session?:MapSession;onSessionChange?:(session:MapSession)=>void;plans?:MapPlannedInvestment[];radiusMax?:number;lat:number;lon:number;radius:number;area:string;showTiles:boolean;tenders?:MapTender[];selected?:string;onSelect?:(id:string)=>void;onRadiusChange?:(km:number)=>void;dataset?:{matching:number;mappable:number;truncated:boolean};updating?:boolean;scopeLabel?:string;radiusProfile?:{saved:number;canSave:boolean;saving:boolean;onSave:()=>void;onReset:()=>void}};
 type ViewOverride={key:string;view:MapView};
+export type MapSession={override:ViewOverride|null;selectedCounty:string|null;tilePreference:"osm"|"offline";scrollZoom:boolean};
 const stablePercent=(v:number)=>`${Number(v.toFixed(4))}%`;
 const stablePx=(v:number)=>Number(v.toFixed(3));
 function PinInfo({entry}:{entry:MapPinEntry}){
@@ -26,30 +27,31 @@ function PinInfo({entry}:{entry:MapPinEntry}){
     <small>Termin: {deadline.date} · <b data-deadline={deadline.state}>{deadline.label}</b></small>{value.amount&&<small>Wartość: {value.amount}</small>}</div>;
 }
 function PlanPinInfo({plan}:{plan:MapPlannedInvestment}){return <div className={styles.pinInfo}><strong>{plan.title}</strong><small>{plan.location}</small><small>Planowane wszczęcie: {plan.period||"nieustalone"} · {plan.planYear}</small><small>Wartość orientacyjna: {plan.amountNet===null?"nieustalona":plan.amountNet.toLocaleString("pl-PL",{style:"currency",currency:"PLN"})+" netto"}</small>{plan.elapsed&&<small>Planowany okres minął. Nie potwierdzono publikacji ogłoszenia.</small>}{plan.older&&<small>Starsza obserwacja, wymaga weryfikacji.</small>}</div>;}
-export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel,radiusProfile,plans,radiusMax=150}:Props){
+export default function TenderRadiusMap({lat,lon,radius,area,showTiles,tenders,selected,onSelect,onRadiusChange,dataset,updating,scopeLabel,radiusProfile,plans,radiusMax=150,session,onSessionChange}:Props){
   const tooltipId=useId();
   const key=`${lat}:${lon}:${radius}`;
   const valid=[lat,lon,radius].every(Number.isFinite)&&Math.abs(lat)<=80&&Math.abs(lon)<=180&&radius>=1&&radius<=150;
-  const [override,setOverride]=useState<ViewOverride|null>(null);
+  const [override,setOverride]=useState<ViewOverride|null>(()=>session?.override??null);
   const fitted=useMemo(()=>valid?fitRadiusView(lat,lon,radius):{lat:0,lon:0,zoom:MIN_MAP_ZOOM},[valid,lat,lon,radius]);
   const view=override?.key===key?override.view:fitted;
   const model=useMemo(()=>radiusMap(lat,lon,radius,view),[lat,lon,radius,view]);
   const countyCandidates=useMemo(()=>countiesIntersectingRadius(lat,lon,radiusMax),[lat,lon,radiusMax]);
   const countyAreas=useMemo(()=>countyCandidates.filter(county=>county.distanceKm<=radius),[countyCandidates,radius]);
   const countyPaths=useMemo(()=>projectCountyAreas(countyAreas,view),[countyAreas,view]);
-  const [hoverCounty,setHoverCounty]=useState<string|null>(null),[selectedCounty,setSelectedCounty]=useState<string|null>(null);
+  const [hoverCounty,setHoverCounty]=useState<string|null>(null),[selectedCounty,setSelectedCounty]=useState<string|null>(()=>session?.selectedCounty??null);
   const activeCounty=countyAreas.find(county=>county.terc===(hoverCounty??selectedCounty));
   const selectedCountyArea=countyAreas.find(county=>county.terc===selectedCounty);
   const activeCountyPath=countyPaths.find(county=>county.terc===activeCounty?.terc);
   const countyTap=useRef<{id:number;x:number;y:number}|null>(null);
   const [unavailable,setUnavailable]=useState(false);
-  const [tilePreference,setTilePreference]=useState<"osm"|"offline">("offline");
+  const [tilePreference,setTilePreference]=useState<"osm"|"offline">(()=>session?.tilePreference??"offline");
   const useOnlineTiles=showTiles&&tilePreference==="osm"&&!unavailable;
   const [openPlan,setOpenPlan]=useState<string|null>(null),[hoverPlan,setHoverPlan]=useState<string|null>(null);
   const [openPin,setOpenPin]=useState<string|null>(null);
   const [hoverPin,setHoverPin]=useState<string|null>(null);
   const [focusPin,setFocusPin]=useState<string|null>(null);
-  const [scrollZoom,setScrollZoom]=useState(false);
+  const [scrollZoom,setScrollZoom]=useState(()=>session?.scrollZoom??false);
+  useEffect(()=>{onSessionChange?.({override,selectedCounty,tilePreference,scrollZoom});},[override,selectedCounty,tilePreference,scrollZoom,onSessionChange]);
   const [dragging,setDragging]=useState(false);
   const [viewportWidth,setViewportWidth]=useState(MAP_WIDTH);
   const viewportRef=useRef<HTMLDivElement>(null);

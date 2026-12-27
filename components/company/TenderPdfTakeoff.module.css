@@ -28,3 +28,4 @@
 .reviewedHotspot:hover,.reviewedHotspot:focus{fill:rgba(16,185,129,.4);stroke:#065f46}
 .ocrHotspot{fill:rgba(217,119,6,.16);stroke:#d97706}
 .ocrHotspot:hover,.ocrHotspot:focus{fill:rgba(217,119,6,.36);stroke:#92400e}
+.drawingPopover:focus-visible{outline:2px solid #6256c8;outline-offset:2px}
