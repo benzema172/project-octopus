@@ -734,7 +734,7 @@ export async function POST(request:Request){
       return reply({ok:true,tender:row});
     }
     if(action==="document"){
-      const x=object(b.document),title=requiredText(x.title,250,"Tytuł dokumentu"),excerpt=trim(x.content_excerpt,18000)||null,src=url(x.source_url);
+      const x=object(b.document),title=requiredText(x.title,250,"Tytuł dokumentu"),excerpt=x.content_excerpt==null||x.content_excerpt===""?null:requiredText(x.content_excerpt,18000,"Wyciąg dokumentu"),src=url(x.source_url);
       if(!src&&!excerpt)throw new InputError("Podaj cytat z dokumentu lub bezpieczny link.");
       // First store fingerprint-like deduplication in the read path; revisions are append-only.
       // Same title is a series, never an update-in-place of previous evidence.

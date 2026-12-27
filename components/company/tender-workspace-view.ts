@@ -48,7 +48,7 @@ export function compareOfferDeadline(a: DeadlineTender, b: DeadlineTender, now: 
   return rank(at) - rank(bt) || (Number.isFinite(at) && Number.isFinite(bt) ? (at > now ? at - bt : bt - at) : 0) || a.title.localeCompare(b.title, "pl");
 }
 
-export const DRAFT_EXIT_MESSAGE="Masz niezapisane zmiany kosztorysu. Opuścić zakładkę i je odrzucić?";
+export const DRAFT_EXIT_MESSAGE="Masz niezapisane zmiany. Opuścić zakładkę i je odrzucić?";
 export function approveDraftExit(dirty:boolean,confirmExit:(message:string)=>boolean){
  return !dirty||confirmExit(DRAFT_EXIT_MESSAGE);
 }

@@ -3,6 +3,9 @@ import TenderRoadAccess from "./TenderRoadAccess";
 import TenderIntentAssistant from "./TenderIntentAssistant";
 import TenderDiscussions,{TenderMentionInbox} from "./TenderDiscussions";
 import TenderKanban from "./TenderKanban";
+import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
+import {createContext,useContext} from "react";
+const DraftFormContext=createContext<(form:HTMLFormElement)=>void>(()=>{});
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
@@ -19,7 +22,7 @@ import TenderSourceHistory from "./TenderSourceHistory";
 import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
 import TenderNoticeFormalEvidence,{TenderNoticePlanEvidence} from "./TenderNoticeFormalEvidence";
 import TenderWadiumFilter,{TenderWadiumProof,type NoWadiumEvidence} from "./TenderWadiumFilter";
-import {industryHints} from "@/lib/tenders/daily-brief";
+import {industryHints,latestDailyRun,scanBrief} from "@/lib/tenders/daily-brief";
 import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {positivePln,VALUE_KIND_LABELS,valueBasisLabel} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
@@ -245,6 +248,7 @@ function Profile({ workspaceId, profile, runs, canWrite, busy, mutate }: { works
 
 function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean; onSubmit: (data: Record<string, unknown>) => Promise<boolean> }) {
   const [formError, setFormError] = useState("");
+  const clearDraft=useContext(DraftFormContext);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -258,16 +262,16 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
         ...Object.fromEntries(["offer_deadline", "questions_deadline", "site_visit_at"].map((key) => [key, dateForApi(formString(data, key))])),
         formal_checklist: {...Object.fromEntries(Object.keys(FORMAL_FIELDS).map((key) => [key, data.has(`check-${key}`)])),...fitChecklistPatch(data)},
       });
-      if (result && !tender) form.reset();
+      if(result){clearDraft(form);if(!tender)form.reset();}
     } catch (error) { setFormError(error instanceof Error ? error.message : "Sprawdź dane formularza."); }
   }
   const checklist = (tender?.formal_checklist ?? {}) as Record<string, unknown>;
-  return <form className={`${styles.grid} ${styles.fieldset}`} onSubmit={submit}>
+  return <form data-tender-draft={tender?"true":undefined} className={`${styles.grid} ${styles.fieldset}`} onSubmit={submit}>
     {formError && <p role="alert" className={`${styles.alert} ${styles.full}`}>{formError}</p>}
-    <Field label="Nazwa postępowania" full><input name="title" defaultValue={tender?.title} maxLength={400} required /></Field>
+    <Field label="Nazwa postępowania" full><input name="title" defaultValue={tender?.title} maxLength={350} required /></Field>
     <Field label="Numer referencyjny"><input name="reference" defaultValue={tender?.reference ?? ""} maxLength={160} /></Field>
-    <Field label="Zamawiający"><input name="buyer" defaultValue={tender?.buyer ?? ""} maxLength={300} /></Field>
-    <Field label="Miejsce robót (nie adres zamawiającego)"><input name="work_location" defaultValue={tender?.work_location ?? ""} maxLength={300} /></Field>
+    <Field label="Zamawiający"><input name="buyer" defaultValue={tender?.buyer ?? ""} maxLength={250} /></Field>
+    <Field label="Miejsce robót (nie adres zamawiającego)"><input name="work_location" defaultValue={tender?.work_location ?? ""} maxLength={250} /></Field>
     <div className={styles.field}><span>Źródło rekordu</span><strong>{tender?.source??"Ręcznie dodany"}</strong><small>Współrzędne wpisz po zapisaniu w sekcji potwierdzenia miejsca robót.</small></div>
     <Field label="Link do ogłoszenia"><input name="source_url" type="url" defaultValue={tender?.source_url ?? ""} /></Field>
     <Field label="Link do oficjalnej platformy postępowania"><input name="procedure_url" type="url" defaultValue={tender?.procedure_url ?? ""} /></Field>
@@ -275,7 +279,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
     <Field label="Termin pytań (czas polski)"><input name="questions_deadline" type="datetime-local" defaultValue={localDate(tender?.questions_deadline)} /></Field>
     <Field label="Wizja lokalna (czas polski)"><input name="site_visit_at" type="datetime-local" defaultValue={localDate(tender?.site_visit_at)} /></Field>
     <Field label="Wadium (PLN, jeżeli podano)"><input name="wadium" type="number" min={0} step="0.01" defaultValue={tender?.wadium ?? ""} /></Field>
-    <Field label="Notatki: warunki, wadium, ryzyka, wyjaśnienia" full><textarea name="notes" defaultValue={tender?.notes ?? ""} maxLength={18000} /></Field>
+    <Field label="Notatki: warunki, wadium, ryzyka, wyjaśnienia" full><textarea name="notes" defaultValue={tender?.notes ?? ""} maxLength={8000} /></Field>
     <div className={`${styles.full} ${styles.grid}`}>
       <strong className={styles.full}>Sprawdzono w analizie formalnej</strong>
       {Object.entries(FORMAL_FIELDS).map(([key, name]) =>
@@ -297,6 +301,7 @@ function revealDocument(id:string){
  target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});
 }
 function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate, documentKey,onDrawingEvidence,projectMap,drawingTarget,onDrawing,onRow,onDocument,onQuestion,cachedLibrary,onLibraryChange,cachedPages }: { workspaceId:string; userId:string; detail: Detail; canWrite: boolean; busy: boolean; mutate: Mutate; documentKey:string;onDrawingEvidence:(page:DrawingPageEvidence)=>void;projectMap:ProjectLinkController;drawingTarget:DrawingLinkSource|null;onDrawing:(source:DrawingLinkSource)=>void;onRow:(id:string,variants:string[])=>void;onDocument:(id:string)=>void;onQuestion:(q:QuestionSnapshot)=>void;cachedLibrary:DrawingBatch[];onLibraryChange:(library:DrawingBatch[])=>void;cachedPages:DrawingPageEvidence[] }) {
+  const clearDraft=useContext(DraftFormContext);
   return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
@@ -319,16 +324,16 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {canWrite&&<details className={styles.auditGroup}><summary>Dodawanie dokumentów i OCR</summary><div className={styles.stack}>
     {canWrite && <details>
       <summary>Dodaj wersję, zapis odpowiedzi lub korektę</summary>
-      <form className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
+      <form data-tender-draft="true" className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
         const ok = await mutate("document", { tenderId: detail.tender.id, document: { title: formString(data, "title"), source_url: formString(data, "source_url") || null, content_excerpt: formString(data, "content_excerpt") || null } }, "Zapisano wersję dokumentu.");
-        if (ok) form.reset();
+        if (ok){clearDraft(form);form.reset();}
       }}>
-        <Field label="Tytuł" full><input name="title" required maxLength={300} /></Field>
+        <Field label="Tytuł" full><input name="title" required maxLength={250} /></Field>
         <Field label="Adres źródłowy" full><input name="source_url" type="url" /></Field>
-        <Field label="Wyciąg lub opis zmian" full><textarea name="content_excerpt" maxLength={20000} /></Field>
+        <Field label="Wyciąg lub opis zmian" full><textarea name="content_excerpt" maxLength={18000} /></Field>
         <div className={styles.full}><button className={styles.primary} disabled={busy}>Zapisz wersję</button></div>
       </form>
     </details>}
@@ -351,12 +356,13 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
 }
 
 function QuestionForm({ question, tenderId, busy, mutate }: { question?: Question; tenderId: string; busy: boolean; mutate: Mutate }) {
-  return <form className={`${styles.grid} ${styles.fieldset}`} onSubmit={async (event) => {
+  const clearDraft=useContext(DraftFormContext);
+  return <form data-tender-draft="true" className={`${styles.grid} ${styles.fieldset}`} onSubmit={async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const ok = await mutate("saveQuestion", { tenderId, question: { ...(question ? { id: question.id, version: question.version } : {}), title: formString(data, "title"), body: formString(data, "body"), evidence: formString(data, "evidence") } }, "Zapisano roboczą wersję pytania.");
-    if (ok && !question) form.reset();
+    if(ok){clearDraft(form);if(!question)form.reset();}
   }}>
     <Field label="Tytuł pytania" full><input name="title" required maxLength={220} defaultValue={question?.title ?? ""} /></Field>
     <Field label="Treść pytania do zamawiającego" full><textarea name="body" required maxLength={10000} defaultValue={question?.body ?? ""} /></Field>
@@ -570,17 +576,17 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
   const projectMap=useReviewedProjectLinks(workspaceId,tender.id,documentKey,detail.estimates?.revision??0,view==="documents"||view==="estimate",canWrite&&["detailed","priced"].includes(tender.status));
   const onDrawingEvidence=useCallback((page:DrawingPageEvidence)=>setDrawingPages(old=>upsertDrawingEvidence(old,page)),[]);
   const documentTarget=useRef<string|null>(null);
-  const openDrawing=(source:DrawingLinkSource)=>{if(view==="estimate"&&!confirmExit())return;setDrawingTarget(source);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
+  const openDrawing=(source:DrawingLinkSource)=>{if(view!=="documents"&&!confirmExit())return;setDrawingTarget(source);setView("documents");if(view==="documents"&&drawingTarget?.sha256===source.sha256&&drawingTarget.page===source.page){const node=document.getElementById("tender-pdf-takeoff");node?.scrollIntoView({block:"start"});}};
   useEffect(()=>{if(view==="documents"&&drawingTarget)document.getElementById("tender-pdf-takeoff")?.scrollIntoView({block:"start"});},[view,drawingTarget]);
-  const openRow=(id:string,variants:string[])=>{if(view==="estimate"&&!confirmExit())return;setEstimateTarget({id,variants});setView("estimate");};
-  const openDocument=(id:string)=>{if(view==="estimate"&&!confirmExit())return;if(view==="documents"){revealDocument(id);return;}documentTarget.current=id;setView("documents");};
+  const openRow=(id:string,variants:string[])=>{if(!confirmExit())return;setEstimateTarget({id,variants});setView("estimate");};
+  const openDocument=(id:string)=>{if(view==="documents"){revealDocument(id);return;}if(!confirmExit())return;documentTarget.current=id;setView("documents");};
   useEffect(()=>{if(view!=="documents"||!documentTarget.current)return;const id=documentTarget.current;documentTarget.current=null;revealDocument(id);},[view]);
   const annotationQuestionTarget=useRef<string|null>(null);
-  const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(view==="estimate"&&!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
+  const openAnnotationQuestion=(q:QuestionSnapshot)=>{if(!confirmExit())return;const match=detail.questions.find(x=>x.id===q.id&&x.version===q.version&&x.body===q.body&&(x.title??null)===(q.title??null));if(!match)return;annotationQuestionTarget.current=questionAnchor(match);setView("questions");};
   useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist).filter(([to])=>!["detailed","submitted"].includes(to)||canApprove);
-  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(view==="estimate"&&!confirmExit())return;if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setView(next);};
+  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;if(next==="estimate")setEstimateTarget(null);if(next==="documents")setDrawingTarget(null);setView(next);};
   const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
   const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
   return <div className={styles.stack}>
@@ -599,6 +605,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
           </div></details>}
         </div>
       </div>}
+      <TenderRequiredFactSummary tender={tender}/>
       <div className={styles.actions}>
         {sourceLink(tender.source_url, "Ogłoszenie źródłowe")}
         {sourceLink(tender.procedure_url, "Otwórz platformę postępowania")}
@@ -608,6 +615,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>navigateDetail(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
+    <section className={styles.panel}><TenderRequiredFactRow tender={tender}/></section>
     <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else navigateDetail(target);}}/>
     <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <TenderNoticePlanEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
@@ -720,8 +728,9 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     {tender.search_reason&&<small className={styles.muted}>Dopasowanie: {tender.search_reason}</small>}<small>{[tender.reference,tender.worksite_set?null:tender.work_location].filter(Boolean).join(" · ")||(tender.worksite_set?"Brak numeru":"Brak numeru lub miejsca robót")}</small>
     <small>{currentLocation(tender,profile).label}</small>{tender.worksite_set&&<div className={styles.worksiteCardSummary}><span className={styles.worksiteBadge} data-complete={worksiteSummary(tender)?.complete}>{worksiteSummary(tender)?.complete?"Pełny zestaw":"Niepełny zestaw"}</span><small>{tenderMapSites(tender).slice(0,3).map(site=>site.label).join(" · ")}{tenderMapSites(tender).length>3?` + ${tenderMapSites(tender).length-3}`:""}</small></div>}<GeoReviewHint tender={tender}/>
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
+    <TenderRequiredFactSummary tender={tender}/>
     <TenderWadiumProof evidence={tender.wadium_no_evidence}/>
-    <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
+    <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderRequiredFactRow tender={tender}/><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
     {exclusionControls?.(tender)}
     <div className={styles.quickActions}>
       <button type="button" className={styles.button} onClick={()=>onSelect(tender.id)}>Otwórz kartę</button>
@@ -781,8 +790,11 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const [agendaKind,setAgendaKind]=useState<AgendaKind>("all");
   const [detail, setDetail] = useState<Detail | null>(null);
   const draftDirty=useRef(false);
+  const dirtyForms=useRef(new Set<HTMLFormElement>());
+  const clearFormDraft=useCallback((form:HTMLFormElement)=>{dirtyForms.current.delete(form);},[]);
+  useEffect(()=>{const unload=(e:BeforeUnloadEvent)=>{if(draftDirty.current||dirtyForms.current.size){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",unload);return()=>window.removeEventListener("beforeunload",unload);},[]);
   const onDraftChange=useCallback((value:boolean)=>{draftDirty.current=value;},[]);
-  const confirmExit=useCallback(()=>{const ok=approveDraftExit(draftDirty.current,message=>window.confirm(message));if(ok)draftDirty.current=false;return ok;},[]);
+  const confirmExit=useCallback(()=>{const ok=approveDraftExit(draftDirty.current||dirtyForms.current.size>0,message=>window.confirm(message));if(ok){draftDirty.current=false;dirtyForms.current.clear();}return ok;},[]);
   const [selected, setSelected] = useState("");
   const [view,setView]=useState<WorkspaceView>("overview");
   const [returnView,setReturnView]=useState<Exclude<WorkspaceView,"detail">>("overview");
@@ -992,8 +1004,10 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   };
   const cardProps={profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
   const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
+  const lastDaily=latestDailyRun(activeMetadata?.runs??[]);
+  const lastBrief=lastDaily?scanBrief(lastDaily):null;
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
-  return <main className={`co-page ${styles.shell}`}>
+  return <DraftFormContext.Provider value={clearFormDraft}><main className={`co-page ${styles.shell}`} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
     <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
     {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
@@ -1010,8 +1024,10 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><Search size={20} aria-hidden="true"/><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><Eye size={20} aria-hidden="true"/><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
             <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Oferty otwarte</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeAgendaPeriod("upcoming");changeAgendaKind("offer");changeAgendaDays(90);navigate("deadlines");}}><CalendarClock size={20} aria-hidden="true"/><small>Trwa przyjmowanie ofert</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
+          {lastBrief&&lastBrief.status!=="ok"&&<div className={styles.notice} role="status"><strong>Skan {lastBrief.day??"dziennego zakresu"}: {lastBrief.statusLabel}.</strong> Brak nowych wyników nie potwierdza pełnego pokrycia. <button className={styles.button} type="button" onClick={()=>navigate("scanner")}>Sprawdź źródła</button></div>}
+          <TenderRequiredFacts workspaceId={workspaceId} generation={reload} onSelect={selectTender}/>
           <section className={styles.mapFilterBar} aria-label="Zakres mapy">
             <details className={styles.mapFilterDisclosure} open={mapFiltersOpen} onToggle={e=>{if(e.target===e.currentTarget)setMapFiltersOpen(e.currentTarget.open);}}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
             <button type="button" className={styles.button} disabled={busy} onClick={()=>{setPaging(null);setReload(value=>value+1);}}>Odśwież</button>
@@ -1068,7 +1084,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         {kanbanView&&<div hidden={view!=="kanban"}><TenderKanban key={workspaceId+":"+userId} workspaceId={workspaceId} refreshToken={reload} active={view==="kanban"} now={now} onSelect={selectTender}/></div>}
         {view==="deadlines"&&<>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Filtry terminarza">
-            <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Pełny rejestr · zapisane daty ofert, pytań i wizji lokalnych. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
+            <div className={workspaceStyles.viewHead}><div><h2>Terminarz postępowań</h2><p>Zapisane terminy w wybranym oknie 1–90 dni, niezależnie od CPV, wadium i osobistych wykluczeń listy. Czas polski.</p></div><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Odśwież</button><button type="button" className={styles.button} onClick={()=>{resetFilters();changeAgendaPeriod("upcoming");changeAgendaDays(30);changeAgendaKind("all");}}>Przywróć ustawienia terminarza</button></div></div>
             <div className={styles.agendaFilters}>
               <Field label="Szukaj w postępowaniach"><div className={styles.searchControl}><input type="search" maxLength={100} value={phrase} onChange={event=>changePhrase(event.target.value)} placeholder="np. Łekno, kanalizacja…"/>{phrase&&<button type="button" className={styles.button} aria-label="Wyczyść wyszukiwanie" onClick={()=>changePhrase("")}>×</button>}</div></Field>
               <PhaseSelect value={filter} onChange={changePhase}/>
@@ -1129,5 +1145,5 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
-  </main>;
+  </main></DraftFormContext.Provider>;
 }
