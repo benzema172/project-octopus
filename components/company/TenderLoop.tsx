@@ -3,9 +3,11 @@ import TenderRoadAccess from "./TenderRoadAccess";
 import TenderIntentAssistant from "./TenderIntentAssistant";
 import TenderDiscussions,{TenderMentionInbox} from "./TenderDiscussions";
 import TenderKanban from "./TenderKanban";
+import TenderCaseHistory,{type HistoryInfo} from "./TenderCaseHistory";
+import type {QuestionCoverage} from "@/lib/tenders/questions";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
-import {createContext,useContext} from "react";
-const DraftFormContext=createContext<(form:HTMLFormElement)=>void>(()=>{});
+import {useContext} from "react";
+import {DraftFormContext,DraftExitContext} from "./tender-draft-context";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./TenderLoop.module.css";
@@ -140,8 +142,8 @@ type ReadResult={key:string;workspaceId:string;data:Index};
 type AgendaResult={deadlines:AgendaRow[];counts:AgendaCounts;agenda:AgendaPage;settings?:Partial<Settings>|null};
 type AgendaRead={key:string;workspaceId:string;data:AgendaResult};
 function useDebounced<T,>(value:T,delay:number){const [stable,setStable]=useState(value);useEffect(()=>{const timer=window.setTimeout(()=>setStable(value),delay);return ()=>window.clearTimeout(timer);},[value,delay]);return stable;}
-type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
-type Detail = { tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
+type TenderEvent = {id: string; kind: string; created_at?: string; detail?: {coverage?:QuestionCoverage;title?: string; source_url?: string; old_deadline?: string; new_deadline?: string; excerpt?:string; impact?:string; resolution?:string; event_id?:string; estimate_revision?:number|null; baseline_revision?:number}};
+type Detail = { history?:{documents:HistoryInfo;questions:HistoryInfo;events:HistoryInfo}; tender: Tender; documents: Revision[]; questions: Question[]; events?: TenderEvent[]; pendingClarifications?: TenderEvent[]; estimates?: {revision?:number} };
 
 const VIEW_ICONS={overview:MapIcon,cases:ListChecks,kanban:Columns3,mentions:MessageCircle,deadlines:CalendarDays,plans:CalendarClock,scanner:SlidersHorizontal,detail:FolderOpen};
 const DEFAULTS: Settings = { enabled: false, radius_km: 40, center_lat: 52.808, center_lon: 17.199, area_label: "Wągrowiec", keywords: [], sources: ["bzp"], industries: [...defaultIndustries] };
@@ -266,7 +268,7 @@ function TenderForm({ tender, busy, onSubmit }: { tender?: Tender; busy: boolean
     } catch (error) { setFormError(error instanceof Error ? error.message : "Sprawdź dane formularza."); }
   }
   const checklist = (tender?.formal_checklist ?? {}) as Record<string, unknown>;
-  return <form data-tender-draft={tender?"true":undefined} className={`${styles.grid} ${styles.fieldset}`} onSubmit={submit}>
+  return <form data-tender-draft={tender?"true":undefined} inert={busy} className={`${styles.grid} ${styles.fieldset}`} onSubmit={submit}>
     {formError && <p role="alert" className={`${styles.alert} ${styles.full}`}>{formError}</p>}
     <Field label="Nazwa postępowania" full><input name="title" defaultValue={tender?.title} maxLength={350} required /></Field>
     <Field label="Numer referencyjny"><input name="reference" defaultValue={tender?.reference ?? ""} maxLength={160} /></Field>
@@ -305,6 +307,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
   return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
+    {detail.history?.documents.partial&&<p className={styles.notice} role="alert">Odczytano {detail.documents.length} z {detail.history.documents.total??"?"} wersji. Analizy oparte na tym widoku mogą być częściowe. Otwórz historię dokumentów.</p>}
     {!detail.documents.length && <p className={styles.muted}>Brak zapisanych wersji dokumentów.</p>}
     {detail.documents.map((doc) => <article key={doc.id} id={`tender-document-${doc.id}`} tabIndex={-1} className={`${styles.listItem} ${styles.stack}`}>
       <h3>{doc.title}</h3>
@@ -313,6 +316,8 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
       {doc.content_excerpt&&(doc.content_excerpt.length>650?<><p className={styles.body}>{doc.content_excerpt.slice(0,320)}…</p><details data-document-excerpt><summary>Cały zapisany wyciąg · {doc.content_excerpt.length.toLocaleString("pl-PL")} znaków</summary><p className={styles.body}>{doc.content_excerpt}</p></details></>:<p className={styles.body}>{doc.content_excerpt}</p>)}
       <ReviewedDocumentRows documentId={doc.id} map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onRow={onRow}/>
     </article>)}
+<TenderCaseHistory<Revision> workspaceId={workspaceId} tenderId={detail.tender.id} kind="documents" info={detail.history?.documents} refreshKey={String(detail.events?.[0]?.id??"")} render={doc=><><h3>{doc.title}</h3><small>Wersja {doc.version??"?"} · {displayDate(doc.created_at)}</small><div>{sourceLink(doc.source_url,"Otwórz źródło")}</div>{doc.content_excerpt&&<details><summary>Zapisany wyciąg</summary><p className={styles.body}>{doc.content_excerpt}</p></details>}</>}/>
+<TenderCaseHistory<TenderEvent> workspaceId={workspaceId} tenderId={detail.tender.id} kind="events" info={detail.history?.events} refreshKey={String(detail.events?.[0]?.id??"")} render={e=><><b>{e.kind}</b><p>{displayDate(e.created_at)}</p>{e.detail?.title&&<p>{e.detail.title}</p>}{e.detail?.source_url&&sourceLink(e.detail.source_url,"Źródło")}{e.detail?.excerpt&&<p className={styles.body}>{e.detail.excerpt}</p>}{e.detail?.resolution&&<p>{e.detail.resolution}</p>}{e.detail?.new_deadline&&<p>Nowy zapisany termin: {displayDate(e.detail.new_deadline)}</p>}</>}/>
 <ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onDocument={onDocument}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} cachedPages={cachedPages} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
     <details className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
@@ -324,7 +329,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {canWrite&&<details className={styles.auditGroup}><summary>Dodawanie dokumentów i OCR</summary><div className={styles.stack}>
     {canWrite && <details>
       <summary>Dodaj wersję, zapis odpowiedzi lub korektę</summary>
-      <form data-tender-draft="true" className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
+      <form data-tender-draft="true" inert={busy} className={`${styles.grid} ${styles.fieldset} ${styles.listItem}`} onSubmit={async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
@@ -357,7 +362,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
 
 function QuestionForm({ question, tenderId, busy, mutate }: { question?: Question; tenderId: string; busy: boolean; mutate: Mutate }) {
   const clearDraft=useContext(DraftFormContext);
-  return <form data-tender-draft="true" className={`${styles.grid} ${styles.fieldset}`} onSubmit={async (event) => {
+  return <form data-tender-draft="true" inert={busy} className={`${styles.grid} ${styles.fieldset}`} onSubmit={async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -371,7 +376,8 @@ function QuestionForm({ question, tenderId, busy, mutate }: { question?: Questio
   </form>;
 }
 
-function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Detail; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: { workspaceId:string;detail: Detail; canWrite: boolean; canApprove: boolean; busy: boolean; mutate: Mutate }) {
+  const clearDraft=useContext(DraftFormContext);
   const [copy, setCopy] = useState<{ id: string; status: string } | null>(null);
   const tenderId = detail.tender.id;
   const phaseAllowsDrafting = ["detailed", "priced"].includes(detail.tender.status);
@@ -379,12 +385,17 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
   const approvedQuestions = detail.questions.filter((q) => q.status === "approved");
   const packet = approvedQuestions.map((q, i) => `${i + 1}. ${formatQuestion(q)}`).join("\n\n");
   const packetLength = packet.length;
+  const coverage=detail.events?.find(e=>e.kind==="question_drafts_generated")?.detail?.coverage;
+  const coverageValid=coverage&&[coverage.localDocuments,coverage.series,coverage.localChars,coverage.aiDocuments,coverage.aiChars].every(v=>Number.isSafeInteger(v)&&v>=0)&&Array.isArray(coverage.omitted)&&coverage.omitted.every(d=>d&&typeof d.title==="string"&&typeof d.reason==="string"&&Number.isSafeInteger(d.version));
+  const partialQuestions=detail.history?.questions.partial===true;
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Pytania do zamawiającego">
     <div className={styles.toolbar}><h2>Pytania do zamawiającego</h2>
       {canWrite && phaseAllowsDrafting && <button className={styles.button} disabled={busy || !detail.documents.some((doc) => doc.content_excerpt?.trim())} onClick={() => void mutate("draftQuestions", { tenderId }, "Zapisano propozycje do przejrzenia. Niczego nie wysłano.")}>Zaproponuj pytania z dokumentów</button>}
     </div>
-    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Same reguły lokalne nie przekazują treści na zewnątrz. Jeśli administrator włączył wzbogacanie AI, jedna próba na maks. 12 aktualnych wyciągach (24 tys. znaków, 1800 tokenów wyjścia, 6 s, koszt nieustalony); brak wyniku AI nie oznacza kompletności analizy. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
-    {canApprove && approvedQuestions.length > 0 && <div className={styles.toolbar}>
+    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Reguły lokalne porównują do 75 aktualnych wyciągów (do 18 tys. znaków każdy), bez przekazywania treści na zewnątrz. Włączone przez administratora wzbogacanie AI pozostaje ograniczone do 12 wyciągów / 24 tys. znaków / 1800 tokenów / 6 s. To nie jest pełna analiza projektu. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
+    {coverageValid&&<details className={styles.auditGroup}><summary>Pokrycie ostatniej analizy · {coverage.localDocuments}/{coverage.series} aktualnych serii</summary><p>Reguły lokalne: {coverage.localChars.toLocaleString("pl-PL")} znaków. Do ewentualnego AI wybrano: {coverage.aiDocuments} wyciągów, {coverage.aiChars.toLocaleString("pl-PL")} znaków.</p>{(coverage.omitted.length>0||coverage.groupLimited||coverage.resultLimited)&&<p className={styles.notice}>Odczyt lub wynik częściowy. Nie oznacza braku innych rozbieżności.{coverage.resultLimited?" Uruchom ponownie, aby sprawdzić kolejne rozbieżności bez powtarzania zapisanych pytań.":""}</p>}{coverage.omitted.length>0&&<ul>{coverage.omitted.slice(0,75).map((d,i)=><li key={i}>{d.title} · v{d.version} · {d.reason}</li>)}</ul>}</details>}
+    {partialQuestions&&<p role="alert" className={styles.notice}>Widok roboczy obejmuje {detail.questions.length}/{detail.history?.questions.total??"?"} pytań. Nie kopiuj częściowego pakietu; użyj pełnej historii.</p>}
+    {canApprove && approvedQuestions.length > 0 && !partialQuestions&& <div className={styles.toolbar}>
       <p className={styles.muted}>Zatwierdzony pakiet: {approvedQuestions.length} pytań · {packetLength.toLocaleString("pl-PL")} / 10 000 znaków.</p>
       <button type="button" className={styles.button} disabled={packetLength > 10000} onClick={async () => {
         try {
@@ -427,10 +438,10 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
           {!externalUrl && <p className={styles.notice}>Nie wpisano adresu używanej platformy. Sprawdź ogłoszenie i uzupełnij oficjalny adres.</p>}
           <details>
             <summary>Zarejestruj wysłanie wykonane na platformie</summary>
-            <form className={`${styles.stack} ${styles.fieldset}`} onSubmit={async (event) => {
+            <form data-tender-draft="true" inert={busy} className={`${styles.stack} ${styles.fieldset}`} onSubmit={async (event) => {
               event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              await mutate("recordQuestionSent", { tenderId, questionId: question.id, version: question.version, receipt: formString(data, "receipt") }, "Zapisano zgłoszone przez Ciebie potwierdzenie.");
+              const form=event.currentTarget,data = new FormData(form);
+              if(await mutate("recordQuestionSent", { tenderId, questionId: question.id, version: question.version, receipt: formString(data, "receipt") }, "Zapisano zgłoszone przez Ciebie potwierdzenie."))clearDraft(form);
             }}>
               <Field label="Numer albo treść potwierdzenia z platformy"><textarea name="receipt" required maxLength={1200} /></Field>
               <label className={styles.check}><input type="checkbox" required />Potwierdzam, że samodzielnie wysłałem tę wersję na platformie.</label>
@@ -440,11 +451,13 @@ function Questions({ detail, canWrite, canApprove, busy, mutate }: { detail: Det
         </div>}
       </article>;
     })}
+    <TenderCaseHistory<Question> workspaceId={workspaceId} tenderId={tenderId} kind="questions" info={detail.history?.questions} refreshKey={String(detail.events?.[0]?.id??"")} render={q=><><h3>{q.title??"Pytanie"}</h3><p className={styles.body}>{q.body}</p><small>{q.status} · wersja {q.version}</small>{!!q.evidence&&<p>{stripText(q.evidence)}</p>}{canWrite&&q.status==="draft"&&phaseAllowsDrafting&&<details><summary>Edytuj szkic</summary><QuestionForm question={q} tenderId={tenderId} busy={busy} mutate={mutate}/></details>}{canApprove&&q.status==="draft"&&phaseAllowsDrafting&&<button type="button" className={styles.button} disabled={busy} onClick={()=>void mutate("approveQuestion",{tenderId,questionId:q.id,version:q.version},"Zatwierdzono tę wersję pytania. Niczego nie wysłano.")}>Zatwierdź wersję {q.version}</button>}{canApprove&&q.status==="approved"&&<button type="button" className={styles.button} onClick={async()=>{try{await navigator.clipboard.writeText(formatQuestion(q));setCopy({id:q.id,status:"Skopiowano zatwierdzoną wersję."});}catch{setCopy({id:q.id,status:"Skopiuj treść ręcznie."});}}}>Kopiuj zatwierdzone pytanie</button>}{canApprove&&q.status==="approved"&&<details><summary>Zarejestruj faktyczne wysłanie na platformie</summary><form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async e=>{e.preventDefault();const f=e.currentTarget,d=new FormData(f);if(await mutate("recordQuestionSent",{tenderId,questionId:q.id,version:q.version,receipt:formString(d,"receipt")},"Odnotowano ręczne wysłanie."))clearDraft(f);}}><Field label="Potwierdzenie z platformy"><textarea name="receipt" maxLength={1200} required/></Field><label><input type="checkbox" required/> Potwierdzam, że wysłałem tę wersję na platformie.</label><button type="submit" disabled={busy} className={styles.button}>Zapisz potwierdzenie</button></form></details>}{copy?.id===q.id&&<p role="status">{copy.status}</p>}</>}/>
     {canWrite && phaseAllowsDrafting && <details><summary>Dodaj pytanie ręcznie</summary><QuestionForm tenderId={tenderId} busy={busy} mutate={mutate} /></details>}
   </section>;
 }
 
 function ClarificationQueue({ workspaceId, detail, busy, canResolve, mutate }: {workspaceId:string;detail:Detail;busy:boolean;canResolve:boolean;mutate:Mutate}) {
+  const clearDraft=useContext(DraftFormContext);
   const events=detail.events??[];
   const resolutions=new Map(events.filter(event=>event.kind==="clarification_resolved").map(event=>[event.detail?.event_id,event]));
   const answers=events.filter(event=>event.kind==="clarification_logged");
@@ -468,15 +481,15 @@ function ClarificationQueue({ workspaceId, detail, busy, canResolve, mutate }: {
           {baseline!==undefined&&<small className={styles.muted}>Wersja przy rejestracji odpowiedzi: {baseline||"brak zapisanej wyceny"}.</small>}
           {sourceLink(answer.detail?.source_url,"Otwórz źródło odpowiedzi")}
           {resolved?<p className={styles.body}><strong>Decyzja:</strong> {resolved.detail?.resolution} · {resolved.detail?.estimate_revision ? "Powiązana wersja kosztorysu: "+resolved.detail.estimate_revision : "Bez zmiany wyceny"}</p>:
-            canResolve?<form key={latest} className={styles.stack} onSubmit={async(event)=>{
+            canResolve?<form key={latest} data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async(event)=>{
               event.preventDefault();
-              const data=new FormData(event.currentTarget);
+              const form=event.currentTarget,data=new FormData(form);
               const choice=formString(data,"estimate_revision");
               const rawResolution=formString(data,"resolution").trim();
               const resolution=appendImpactLinks(rawResolution,data.getAll("impactPosition"));
               if(!resolution){window.alert("Skróć uzasadnienie lub zmniejsz liczbę wybranych pozycji do 3000 znaków.");return;}
               if(!rawResolution||(choice!=="none"&&(!linkable||choice!==String(latest))))return;
-              await mutate("resolveClarification",{tenderId:detail.tender.id,eventId:answer.id,resolution,affectsEstimate:choice!=="none",revision:choice==="none"?undefined:Number(choice)},"Zapisano decyzję o wpływie odpowiedzi.");
+              if(await mutate("resolveClarification",{tenderId:detail.tender.id,eventId:answer.id,resolution,affectsEstimate:choice!=="none",revision:choice==="none"?undefined:Number(choice)},"Zapisano decyzję o wpływie odpowiedzi."))clearDraft(form);
             }}>
               <TenderClarificationImpact key={answer.id+":"+latest} workspaceId={workspaceId} tenderId={detail.tender.id} excerpt={answer.detail?.excerpt} latest={latest} canSelect/>
               <Field label="Decyzja i uzasadnienie"><textarea name="resolution" maxLength={3000} required placeholder="Co sprawdzono i co zmieniono?"/></Field>
@@ -495,6 +508,7 @@ function ClarificationQueue({ workspaceId, detail, busy, canResolve, mutate }: {
 }
 
 function OfferReviewPanel({detail,busy,canApprove,mutate}:{detail:Detail;busy:boolean;canApprove:boolean;mutate:Mutate}){
+  const clearDraft=useContext(DraftFormContext);
   const tender=detail.tender,record=(tender.formal_checklist as Record<string,unknown>|null)?.offer_record as {revision?:number;receipt?:string;submitted_at?:string;review?:Record<string,{decision:string;note:string}>}|undefined;
   const revision=detail.estimates?.revision??0;
   if(record&&tender.status!=="priced")return <section className={styles.panel} aria-label="Odnotowane złożenie oferty">
@@ -503,13 +517,13 @@ function OfferReviewPanel({detail,busy,canApprove,mutate}:{detail:Detail;busy:bo
   </section>;
   if(tender.status!=="priced")return null;
   return <details className={styles.panel}><summary>Kontrola przedofertowa i potwierdzenie złożenia</summary>
-    <form className={styles.stack} onSubmit={async e=>{
+    <form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async e=>{
       e.preventDefault();const form=e.currentTarget,d=new FormData(form);
       const dateInput=form.elements.namedItem("submittedAt") as HTMLInputElement;
       let submittedAt:string|null;
       try{submittedAt=dateForApi(formString(d,"submittedAt"));}catch(error){dateInput.setCustomValidity(error instanceof Error?error.message:"Sprawdź datę.");dateInput.reportValidity();return;}
       const review=Object.fromEntries(Object.keys(offerChecks).map(key=>[key,{decision:formString(d,key),note:formString(d,key+"-note")}]));
-      await mutate("update",{tenderId:tender.id,patch:{status:"submitted"},offerRecord:{review,revision,caseVersion:tender.updated_at,receipt:formString(d,"receipt"),submittedAt}},"Odnotowano złożenie oferty poza aplikacją.");
+      if(await mutate("update",{tenderId:tender.id,patch:{status:"submitted"},offerRecord:{review,revision,caseVersion:tender.updated_at,receipt:formString(d,"receipt"),submittedAt}},"Odnotowano złożenie oferty poza aplikacją."))clearDraft(form);
     }}>
       {record&&<p className={styles.muted}>Poprzedni zapis: rewizja {record.revision}, {displayDate(record.submitted_at)}.</p>}
       <p className={styles.notice}>Rewizja {revision||"nie zapisana"}. Ta lista służy wyłącznie do ręcznej kontroli. Aplikacja nie składa oferty.</p>
@@ -538,10 +552,11 @@ function WorksiteDetails({tender,profile}:{tender:Tender;profile:Settings}){
 }
 function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profile:Settings;busy:boolean;mutate:Mutate}) {
   const [formError,setFormError]=useState("");
+  const clearDraft=useContext(DraftFormContext);
   const location=currentLocation(tender,profile);
   const submit=async(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault();
-    const fields=new FormData(event.currentTarget);
+    const form=event.currentTarget,fields=new FormData(form);
     const work_location=String(fields.get("work_location")??"").trim();
     const source_url=String(fields.get("source_url")??"").trim();
     const latitude=Number(fields.get("latitude")),longitude=Number(fields.get("longitude"));
@@ -550,12 +565,12 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
       setFormError("Podaj miejsce, prawidłowe współrzędne, HTTPS źródło dokumentacji i potwierdź zgodność z miejscem robót.");return;
     }
     setFormError("");
-    await mutate("verifyLocation",{tenderId:tender.id,location:{work_location,latitude,longitude,source_url,accuracy_km,confirmed:true}},"Zapisano potwierdzoną lokalizację robót i przeliczono odległość.");
+    if(await mutate("verifyLocation",{tenderId:tender.id,location:{work_location,latitude,longitude,source_url,accuracy_km,confirmed:true}},"Zapisano potwierdzoną lokalizację robót i przeliczono odległość."))clearDraft(form);
   };
   return <details className={styles.reviewCard} open={location.bucket==="unknown"||location.bucket==="borderline"}>
     <summary>Weryfikacja geograficzna · {LOCATION_LABELS[location.bucket]}</summary>
     <p className={styles.muted}>Podaj faktyczne miejsce wykonywania robót zgodnie z dokumentacją; nie siedzibę zamawiającego. Zapis aktualizuje mapę i kolejki lokalizacji, nie etap udziału.</p>
-    <form className={styles.grid} onSubmit={submit}>
+    <form data-tender-draft="true" inert={busy} className={styles.grid} onSubmit={submit}>
       <Field label="Miejsce / adres wykonywania robót" full><input name="work_location" required defaultValue={tender.work_location??""}/></Field>
       <Field label="Szerokość geograficzna (N)"><input name="latitude" type="number" step="any" min="49" max="55" required defaultValue={tender.latitude??""}/></Field>
       <Field label="Długość geograficzna (E)"><input name="longitude" type="number" step="any" min="14" max="25" required defaultValue={tender.longitude??""}/></Field>
@@ -568,6 +583,7 @@ function LocationVerification({tender,profile,busy,mutate}:{tender:Tender;profil
   </details>;
 }
 function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWrite, canApprove, canSettings, busy, mutate, onEstimateSaved, now,onDraftChange,confirmExit,onSelect,onOrganizationSaved }: { onOrganizationSaved:()=>void;initialView?:TenderDetailView;onSelect:(id:string)=>void; now:number;onDraftChange:(dirty:boolean)=>void;confirmExit:()=>boolean; workspaceId:string; userId:string; detail: Detail; profile:Settings; onEstimateSaved:(revision:number)=>void; canWrite: boolean; canApprove: boolean; canSettings:boolean; busy: boolean; mutate: Mutate }) {
+  const clearDraft=useContext(DraftFormContext);
   const { tender } = detail;
   const [view,setView]=useState<TenderDetailView>(initialView??"decision");
   const [drawingPages,setDrawingPages]=useState<DrawingPageEvidence[]>([]),[drawingLibrary,setDrawingLibrary]=useState<DrawingBatch[]>([]);
@@ -673,10 +689,10 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       <h3>Odpowiedzi zamawiającego i wpływ na kosztorys</h3>
       <ClarificationQueue key={"ClarificationQueue:"+(tender.id)} workspaceId={workspaceId} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
       {canWrite&&<details><summary>Dodaj odpowiedź zamawiającego</summary>
-        <form className={styles.stack} onSubmit={async(e)=>{
+        <form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async(e)=>{
           e.preventDefault();const form=e.currentTarget,d=new FormData(form);
           if(await mutate("recordClarification",{tenderId:tender.id,clarification:{title:formString(d,"title"),
-            source_url:formString(d,"source")||null,excerpt:formString(d,"excerpt"),impact:formString(d,"impact")}}))form.reset();
+            source_url:formString(d,"source")||null,excerpt:formString(d,"excerpt"),impact:formString(d,"impact")}})){clearDraft(form);form.reset();}
         }}>
           <Field label="Tytuł"><input name="title" maxLength={250} required/></Field>
           <Field label="Link do źródła"><input name="source" type="url"/></Field>
@@ -693,7 +709,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
     </div></details>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
     </>}
-    {view==="questions"&&<Questions key={"Questions:"+(tender.id)} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
+    {view==="questions"&&<Questions workspaceId={workspaceId} key={"Questions:"+(tender.id)} detail={detail} canWrite={canWrite} canApprove={canApprove} busy={busy} mutate={mutate} />}
     {view==="estimate"&&(canEstimate(tender.status)?<TenderEstimate workspaceId={workspaceId} userId={userId} tenderId={tender.id}
       key={tender.id} supply={{checklist:tender.formal_checklist,revision:detail.estimates?.revision??0,pending:detail.pendingClarifications?.length??0,busy,now,canReply:canWrite&&["detailed","priced","submitted"].includes(tender.status),canPlan:canWrite&&["detailed","priced","submitted"].includes(tender.status),onPlan:review=>mutate("saveWorkSchedule",{tenderId:tender.id,caseVersion:tender.updated_at,review},"Zapisano harmonogram robót, bez zmiany terminów i kosztorysu."),onSave:review=>mutate("saveSupplyRequest",{tenderId:tender.id,caseVersion:tender.updated_at,review},"Zapisano szkic bez wysyłki."),onReply:(packId,review)=>mutate("recordSupplyReply",{tenderId:tender.id,caseVersion:tender.updated_at,packId,review},"Zapisano odpowiedź bez zmiany kosztorysu.")}} canWrite={canWrite&&["detailed","priced"].includes(tender.status)} onSaved={onEstimateSaved} onDraftChange={onDraftChange} drawingPages={drawingPages} documentKey={documentKey} documents={detail.documents} onDocument={openDocument} projectMap={projectMap} targetRow={estimateTarget} onDrawing={openDrawing}/>:<section className={`${styles.panel} ${styles.stack}`}><h3>Kosztorys po decyzji Bierz 2</h3><p className={styles.muted}>Najpierw potwierdź dopuszczenie do analizy formalnej i szczegółowej w zakładce Status i decyzja. Samo obserwowanie przetargu nie uruchamia wyceny.</p><div><button type="button" className={styles.button} onClick={()=>setView("decision")}>Przejdź do statusu i decyzji</button></div></section>)}
     {view==="discussions"&&<TenderDiscussions key={"TenderDiscussions:"+(workspaceId+":"+userId+":"+tender.id)} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>}
@@ -1007,7 +1023,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const lastDaily=latestDailyRun(activeMetadata?.runs??[]);
   const lastBrief=lastDaily?scanBrief(lastDaily):null;
   const viewCounts:Partial<Record<WorkspaceView,number>>={cases:index?.counts.workspaceTotal,...(agendaCounts?{deadlines:agendaCounts.total}:{})};
-  return <DraftFormContext.Provider value={clearFormDraft}><main className={`co-page ${styles.shell}`} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
+  return <DraftExitContext.Provider value={confirmExit}><DraftFormContext.Provider value={clearFormDraft}><main className={`co-page ${styles.shell}`} onChangeCapture={e=>{const target=e.target;if(target instanceof HTMLElement){const form=target.closest<HTMLFormElement>("form[data-tender-draft=true]");if(form)dirtyForms.current.add(form);}}}>
     <header className="co-page-heading"><div><p className="co-kicker">TenderLoop</p><h1>Przetargi</h1><p>Monitoring ogłoszeń, dwie decyzje o analizie i ręczne przekazanie pytań.</p></div></header>
     {error && <div className={`${styles.alert} ${styles.toolbar}`} role="alert"><span>{error}</span><button className={styles.button} type="button" onClick={() => { setError(""); setReload((count) => count + 1); }}>Odśwież dane</button></div>}
     {notice && <p className={styles.notice} role="status">{notice}</p>}
@@ -1145,5 +1161,5 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
         {view==="detail"&&selected&&<section className={styles.detailPane} aria-label="Karta wybranego postępowania"><div className={styles.toolbar}><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>navigate(returnView)}>← {WORKSPACE_VIEWS[returnView].label}</button>{returnView!=="overview"&&<button type="button" className={styles.button} onClick={()=>navigate("overview")}>Mapa</button>}</div><button type="button" className={styles.button} onClick={()=>{if(navigate(returnView)){setSelected("");setDetail(null);}}}>Zamknij kartę</button></div>{detail?.tender.id===selected?<TenderDetail onOrganizationSaved={()=>setReload(n=>n+1)} initialView={returnView==="mentions"?"discussions":"decision"} onSelect={selectTender} now={now} key={selected} workspaceId={workspaceId} userId={userId} detail={detail} profile={effectiveProfile} onDraftChange={onDraftChange} confirmExit={confirmExit} onEstimateSaved={(revision)=>setDetail(current=>current?.tender.id===detail.tender.id?{...current,estimates:{revision}}:current)} canWrite={canWrite} canApprove={canApprove} canSettings={canSettings} busy={busy} mutate={mutate}/>:!error&&<p className={styles.panel} role="status">Wczytuję szczegóły…</p>}</section>}
       </div>
     </>}
-  </main></DraftFormContext.Provider>;
+  </main></DraftFormContext.Provider></DraftExitContext.Provider>;
 }

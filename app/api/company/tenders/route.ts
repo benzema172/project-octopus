@@ -30,7 +30,7 @@ import {marketHistory,MARKET_HISTORY_LIMIT} from "../../../../lib/tenders/market
 import {marketPortfolio,MARKET_EVENT_KINDS,PORTFOLIO_EVENT_LIMIT} from "@/lib/tenders/market-portfolio";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
-import { draftTenderQuestions } from "@/lib/tenders/questions";
+import { draftTenderQuestions,type QuestionCoverage } from "@/lib/tenders/questions";
 import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
 import {capWagrowiecScope} from "@/lib/tenders/wagrowiec-source-scope";
 import { canTransitionTender, hasRecordedTenderOffer, defaults, distanceKm, externalLink, MAX_RADIUS_KM, questionDraftingAvailable, sourceChoices, tenderScanDistance, tenderStatuses, type TenderStatus } from "@/lib/tenders/policy";
@@ -221,15 +221,27 @@ export async function GET(request:Request){
         return reply({estimates:current?{...current.snapshot,revision:current.revision}:{rows:[],overhead:0,profit:0,labor_rate:30,revision:0},
           previousEstimate:previous?{...previous.snapshot,revision:previous.revision}:null});
       }
+      if(format==="detail-history"){
+        const kind=params.get("kind"),rawPage=params.get("page")??"0";
+        if(!["documents","questions","events"].includes(kind??"")||!/^\d{1,3}$/.test(rawPage)||Number(rawPage)>300||params.getAll("kind").length!==1||params.getAll("page").length>1)throw new InputError("Nieprawidłowa strona historii.");
+        const page=Number(rawPage),size=30,from=page*size,to=from+size-1;
+        const result=kind==="documents"?await db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to):kind==="questions"?await db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).order("id",{ascending:true}).range(from,to):await db.from("tender_events").select("id,kind,detail,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).not("kind","in",`(${PROJECT_LINK_KIND},${PROJECT_UNLINK_KIND})`).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);
+        if(result.error)throw result.error;
+        const rows=result.data??[],total=result.count;
+        if(total===null||total<0)throw new InputError("Nie potwierdzono liczby zapisów. Odśwież.",503);
+        return reply({kind,page,size,total,rows,hasMore:from+rows.length<total,capped:page===300&&from+rows.length<total});
+      }
       const [docs,questions,events,estimateRef,pendingClarifications,siteSettings]=await Promise.all([
-        db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).limit(75),
-        db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).limit(150),
-        db.from("tender_events").select("id,kind,detail,created_at").eq("workspace_id",workspaceId).eq("tender_id",tenderId).not("kind","in",`(${PROJECT_LINK_KIND},${PROJECT_UNLINK_KIND})`).order("created_at",{ascending:false}).limit(50),
+        db.from("tender_documents").select("id,title,source_url,content_excerpt,version,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(75),
+        db.from("tender_questions").select("id,title,body,evidence,status,version,receipt,created_at,approved_at,sent_at,document_id",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:true}).order("id",{ascending:true}).limit(150),
+        db.from("tender_events").select("id,kind,detail,created_at",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).not("kind","in",`(${PROJECT_LINK_KIND},${PROJECT_UNLINK_KIND})`).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50),
         db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle(),
         pendingClarificationsForCase(db,workspaceId,tenderId),
         parseWorksiteSet(tender.worksite_set)?db.from("tender_settings").select("*").eq("workspace_id",workspaceId).maybeSingle():Promise.resolve({data:null,error:null}),
       ]);
-      return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:checked(docs)??[],questions:checked(questions)??[],events:checked(events)??[],pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
+      const documentRows=checked(docs)??[],questionRows=checked(questions)??[],eventRows=checked(events)??[];
+      const pageInfo=(read:number,total:number|null|undefined)=>({read,total:total??null,partial:typeof total!=="number"||read!==total});
+      return reply({tender:{...tender,...worksiteRanges(tender.worksite_set,checked(siteSettings)??emptyScanSettings(workspaceId))},documents:documentRows,questions:questionRows,events:eventRows,history:{documents:pageInfo(documentRows.length,docs.count),questions:pageInfo(questionRows.length,questions.count),events:pageInfo(eventRows.length,events.count)},pendingClarifications,estimates:{revision:checked(estimateRef)?.revision??0}});
     }
     if(params.get("format")==="market-portfolio"){
       const groups=await Promise.all(MARKET_EVENT_KINDS.map(kind=>db.from("tender_events").select("tender_id,kind,detail,created_at")
@@ -748,17 +760,23 @@ export async function POST(request:Request){
     }
     if(action==="draftQuestions"){
       if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Najpierw zatwierdź drugi etap: analizę szczegółową.",409);
-      const rows=checked(await db.from("tender_documents").select("id,title,source_url,content_excerpt,version")
-        .eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("version",{ascending:false}).order("created_at",{ascending:false}).limit(60));
-      const latest=Array.from(new Map((rows??[]).slice().reverse().map(d=>[String(d.title).trim().toLowerCase(),d])).values());
-      let inference:InferenceReceipt|undefined;
-      const proposals=await draftTenderQuestions({title:tender.title,reference:tender.reference??undefined,notes:tender.notes??undefined,formal_checklist:tender.formal_checklist},latest,request.signal,r=>inference=r);
-      if(!proposals.length)return reply({ok:true,created:0,inference,message:"W aktualnych fragmentach nie znaleziono zweryfikowanej rozbieżności. Niczego nie wygenerowano."+ (inference&&inference.status!=="complete"?" Analiza AI niepełna; nie oznacza braku innych rozbieżności.":"")});
+      const [sourceRead,questionRead]=await Promise.all([
+        db.from("tender_documents").select("id,title,source_url,content_excerpt,version",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(150),
+        db.from("tender_questions").select("dedupe_key",{count:"exact"}).eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("id",{ascending:true}).limit(500),
+      ]);
+      const rows=checked(sourceRead)??[],previous=checked(questionRead)??[];
+      if(sourceRead.count===null||sourceRead.count!==rows.length)throw new InputError("Lista wersji dokumentów jest niepełna (limit 150). Zapisz/wybierz aktualne fragmenty przed generowaniem.",409);
+      if(questionRead.count===null||questionRead.count!==previous.length)throw new InputError("Lista wcześniej zapisanych pytań jest niepełna (limit 500). Nie generuję duplikatów.",409);
+      let inference:InferenceReceipt|undefined,coverage:QuestionCoverage|undefined;
+      const proposals=await draftTenderQuestions({title:tender.title,reference:tender.reference??undefined,notes:tender.notes??undefined,formal_checklist:tender.formal_checklist},rows,request.signal,r=>inference=r,r=>coverage=r,previous.map(q=>q.dedupe_key));
       const records=proposals.map(q=>({...q,workspace_id:workspaceId,tender_id:tenderId,status:"draft"}));
-      const saved=checked(await db.from("tender_questions").upsert(records,{onConflict:"workspace_id,tender_id,dedupe_key",ignoreDuplicates:true}).select("id"));
-      await insertEvent(db,workspaceId,tenderId,user.id,"question_drafts_generated",{created:saved?.length??0,...(inference?{inference}:{})});
-      return reply({ok:true,created:saved?.length??0,inference,...(inference&&inference.status!=="complete"?{message:"Zapisano zweryfikowane szkice. Analiza AI niepełna; nie uruchomiono ponowienia."}:{})});
+      const saved=records.length?checked(await db.from("tender_questions").upsert(records,{onConflict:"workspace_id,tender_id,dedupe_key",ignoreDuplicates:true}).select("id")):[];
+      const used=coverage as QuestionCoverage|undefined;
+      const incomplete=!used||used.omitted.length>0||used.groupLimited||used.resultLimited||inference?.status!==undefined&&inference.status!=="complete";
+      await insertEvent(db,workspaceId,tenderId,user.id,"question_drafts_generated",{created:saved?.length??0,...(coverage?{coverage}:{}),...(inference?{inference}:{})});
+      return reply({ok:true,created:saved?.length??0,inference,coverage,message:`${saved?.length??0} nowych szkiców. Odczyt lokalny: ${used?.localDocuments??"?"}/${used?.series??"?"} aktualnych serii. ${incomplete?"Analiza częściowa lub ograniczona; sprawdź raport pokrycia.":"Reguły objęły zapisane wyciągi; nie jest to dowód kompletności projektu."}${used?.resultLimited?" Uruchom ponownie, aby sprawdzić następne rozbieżności bez powtarzania zapisanych pytań.":""}`});
     }
+
     if(action==="saveQuestion"){
       if(!questionDraftingAvailable(tender.status as TenderStatus))throw new InputError("Szkice są dostępne po zatwierdzeniu analizy szczegółowej.",409);
       const x=object(b.question);

@@ -17,6 +17,9 @@ const MAX_DOCUMENTS = 12;
 const MAX_DOCUMENT_CHARS = 4_000;
 const MAX_TOTAL_CHARS = 24_000;
 const MAX_DRAFTS = 12;
+export const LOCAL_DOCUMENT_LIMIT=75,LOCAL_DOCUMENT_CHARS=18000,LOCAL_TOTAL_CHARS=LOCAL_DOCUMENT_LIMIT*LOCAL_DOCUMENT_CHARS,LOCAL_DRAFT_LIMIT=40;
+const MAX_GROUP_OBSERVATIONS=256;
+export type QuestionCoverage={received:number;series:number;localDocuments:number;localChars:number;omitted:{title:string;version:number;reason:string}[];ambiguousSeries:number;groupLimited:boolean;resultLimited:boolean;aiDocuments:number;aiChars:number;aiEnabled:boolean};
 const MAX_QUOTE_CHARS = 280;
 
 const headingPatterns: { key: string; topic: string; pattern: RegExp }[] = [
@@ -35,23 +38,29 @@ const headingPatterns: { key: string; topic: string; pattern: RegExp }[] = [
 const possibleInstruction = /(?:zignoruj\s+(?:(?:wcześniejsze|poprzednie|wszystkie)\s+)?(?:polecenia|instrukcje)|ignore\s+(?:(?:previous|all|prior)\s+)?instructions|system\s*prompt|(?:api\s*key|token)\s*(?:[:=]|ujawnij)|reveal\s+(?:all|the)\s+secrets|wyślij\s+(?:dane|hasło|token)\s+na)/iu;
 const normalize = (s: string) => s.normalize("NFC").toLocaleLowerCase("pl-PL").replace(/\s+/gu, " ").trim();
 
-function currentSources(documents: TenderDocument[]): Source[] {
-  const versions = new Map<string, TenderDocument>();
-  for (const document of documents) {
-    if (!document.id || !Number.isSafeInteger(document.version) || document.version < 0) continue;
-    const d = versions.get(document.id);
-    if (!d || document.version >= d.version) versions.set(document.id, document);
+function latestQuestionDocuments(documents:TenderDocument[]){
+  const versions=new Map<string,TenderDocument>(),conflicts=new Set<string>();
+  for(const d of documents){
+    if(!d.id||!Number.isSafeInteger(d.version)||d.version<0||!d.title.trim())continue;
+    const k=normalize(d.title),prior=versions.get(k);
+    if(!prior||d.version>prior.version){versions.set(k,d);conflicts.delete(k);}
+    else if(d.version===prior.version&&(d.id!==prior.id||d.content_excerpt!==prior.content_excerpt))conflicts.add(k);
   }
-  let remaining = MAX_TOTAL_CHARS;
-  const results: Source[] = [];
-  for (const d of versions.values()) {
-    if (remaining <= 0 || results.length >= MAX_DOCUMENTS) break;
-    if (typeof d.content_excerpt !== "string" || !d.content_excerpt.trim()) continue;
-    const excerpt = d.content_excerpt.slice(0, Math.min(remaining, MAX_DOCUMENT_CHARS));
-    remaining -= excerpt.length;
-    results.push({ id: d.id, title: d.title.trim().slice(0, 130) || "Dokument", version: d.version, excerpt });
+  return {series:versions.size,ambiguous:[...conflicts].map(k=>versions.get(k)!),documents:[...versions.entries()].filter(([k])=>!conflicts.has(k)).map(([,d])=>d)};
+}
+function currentSources(documents:TenderDocument[],maxDocuments=MAX_DOCUMENTS,maxChars=MAX_DOCUMENT_CHARS,totalChars=MAX_TOTAL_CHARS){
+  let remaining=totalChars;
+  const results:Source[]=[],omitted:QuestionCoverage["omitted"]=[];
+  for(const d of documents){
+    const title=d.title.trim().slice(0,130)||"Dokument";
+    const skip=(reason:string)=>omitted.push({title,version:d.version,reason});
+    if(typeof d.content_excerpt!=="string"||!d.content_excerpt.trim()){skip("Brak zapisanego wyciągu");continue;}
+    if(remaining<=0||results.length>=maxDocuments){skip("Limit źródeł lub znaków");continue;}
+    const excerpt=d.content_excerpt.slice(0,Math.min(remaining,maxChars));remaining-=excerpt.length;
+    if(excerpt.length<d.content_excerpt.length)skip("Wyciąg częściowy w limicie analizy");
+    results.push({id:d.id,title,version:d.version,excerpt});
   }
-  return results;
+  return {sources:results,omitted,chars:totalChars-remaining};
 }
 
 function sourceLines(source: Source): string[] {
@@ -192,11 +201,15 @@ function makeDraft(title: string, a: Quote, b: Quote, prefix: string, identity?:
   };
 }
 
-function localDrafts(sources: Source[]): { drafts: TenderQuestionDraft[]; pairs: Set<string> } {
+function localDrafts(sources: Source[],already=new Set<string>()): { drafts: TenderQuestionDraft[]; pairs: Set<string>; groupLimited:boolean; resultLimited:boolean } {
   const drafts: TenderQuestionDraft[] = [];
   const pairs = new Set<string>();
+  let groupLimited=false;
   for (const [key, obs] of collect(sources)) {
-    const ordered = obs.sort((a, b) => a.source.id.localeCompare(b.source.id) || a.text.localeCompare(b.text));
+    if(new Set(obs.map(x=>x.value)).size<2)continue;
+    const unique=[...new Map(obs.map(x=>[x.source.id+"\0"+x.value,x])).values()].sort((a,b)=>a.source.id.localeCompare(b.source.id)||a.text.localeCompare(b.text));
+    if(unique.length>MAX_GROUP_OBSERVATIONS)groupLimited=true;
+    const ordered=unique.slice(0,MAX_GROUP_OBSERVATIONS);
     // Keep an exact pair for every distinct comparison; prefer comparisons across documents.
     for (const preferDifferentSource of [true, false]) {
       for (let i = 0; i < ordered.length; i++) {
@@ -208,13 +221,15 @@ function localDrafts(sources: Source[]): { drafts: TenderQuestionDraft[]; pairs:
           if (pairs.has(pair) || pairs.has(identity)) continue;
           pairs.add(pair);
           pairs.add(identity);
-          drafts.push(makeDraft(`Rozbieżność: ${a.topic}`, a, b, `Prosimy o wyjaśnienie rozbieżności: ${a.topic}.`, identity));
-          if (drafts.length >= MAX_DRAFTS) return { drafts, pairs };
+          const draft=makeDraft(`Rozbieżność: ${a.topic}`,a,b,`Prosimy o wyjaśnienie rozbieżności: ${a.topic}.`,identity);
+          if(already.has(draft.dedupe_key))continue;
+          if(drafts.length>=LOCAL_DRAFT_LIMIT)return {drafts,pairs,groupLimited,resultLimited:true};
+          drafts.push(draft);
         }
       }
     }
   }
-  return { drafts, pairs };
+  return { drafts, pairs, groupLimited, resultLimited:false };
 }
 
 const GEMINI_SCHEMA = {
@@ -274,8 +289,11 @@ async function enrichWithGemini(sources: Source[], pairs: Set<string>, capacity:
   return outcome??[];
 }
 
-export async function draftTenderQuestions(_tender: Tender, documents: TenderDocument[],signal?:AbortSignal,report?:(r:InferenceReceipt)=>void): Promise<TenderQuestionDraft[]> {
-  const sources = currentSources(documents);
-  const { drafts, pairs } = localDrafts(sources);
-  return [...drafts, ...await enrichWithGemini(sources, pairs, MAX_DRAFTS - drafts.length,signal,report)];
+export async function draftTenderQuestions(_tender: Tender, documents: TenderDocument[],signal?:AbortSignal,report?:(r:InferenceReceipt)=>void,coverageReport?:(r:QuestionCoverage)=>void,alreadySaved:readonly string[]=[]): Promise<TenderQuestionDraft[]> {
+  const latest=latestQuestionDocuments(documents),local=currentSources(latest.documents,LOCAL_DOCUMENT_LIMIT,LOCAL_DOCUMENT_CHARS,LOCAL_TOTAL_CHARS),ai=currentSources(latest.documents),already=new Set(alreadySaved);
+  const {drafts,pairs,groupLimited,resultLimited}=localDrafts(local.sources,already);
+  const aiEnabled=getOptionalEnv("TENDER_QUESTIONS_GEMINI_ENABLED")==="true"&&!!getOptionalEnv("GEMINI_API_KEY")&&(getOptionalEnv("AI_PROVIDER")??"gemini")==="gemini"&&drafts.length<MAX_DRAFTS&&ai.sources.length>0;
+  coverageReport?.({received:documents.length,series:latest.series,localDocuments:local.sources.length,localChars:local.chars,omitted:[...latest.ambiguous.map(d=>({title:d.title.slice(0,130),version:d.version,reason:"Sprzeczne najwyższe wersje serii"})),...local.omitted],ambiguousSeries:latest.ambiguous.length,groupLimited,resultLimited,aiDocuments:aiEnabled?ai.sources.length:0,aiChars:aiEnabled?ai.chars:0,aiEnabled});
+  const external=(await enrichWithGemini(ai.sources,pairs,MAX_DRAFTS-drafts.length,signal,report)).filter(d=>!already.has(d.dedupe_key));
+  return [...drafts,...external];
 }
