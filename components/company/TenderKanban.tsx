@@ -9,7 +9,7 @@ import {parseKanbanViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from 
 import TenderQuickDecisions,{type QuickDecisionProps} from "./TenderQuickDecisions";
 import type {QuickDecisionCase,QuickDecisionState,QuickTarget} from "./tender-quick-decision";
 import TenderDeadlineBadge from "./TenderDeadlineBadge";
-import {formatTenderDeadline} from "@/lib/tenders/offer-review";
+import {formatTenderDeadline} from "../../lib/tenders/offer-review";
 
 type Props={workspaceId:string;userId:string;refreshToken:number;active:boolean;now:number;onSelect:(id:string)=>void;canWrite:boolean;canApprove:boolean;busy:boolean;quickDecision:QuickDecisionState|null;onQuickChange:(row:QuickDecisionCase,target:QuickTarget)=>void;onQuickRefresh:()=>void};
 const dateFormat=new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"});

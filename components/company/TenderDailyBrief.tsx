@@ -5,7 +5,7 @@ import {officialNoticePlanUrl} from "@/lib/tenders/notice-plan-references";
 import {NoticeFormalFacts,NoticeFormalExcerpts} from "./TenderNoticeFormalEvidence";
 import {latestDailyRun,scanBrief,type ScanBriefRun} from "@/lib/tenders/daily-brief";
 import TenderDeadlineBadge from "./TenderDeadlineBadge";
-import {formatTenderDeadline} from "@/lib/tenders/offer-review";
+import {formatTenderDeadline} from "../../lib/tenders/offer-review";
 import styles from "./TenderLoop.module.css";
 
 const formatDate=(d:string|null|undefined)=>d&&Number.isFinite(Date.parse(d))?new Date(d).toLocaleString("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"}):"Nie ustalono";

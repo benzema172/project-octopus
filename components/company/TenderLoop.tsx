@@ -10,7 +10,7 @@ import TenderScanActivity,{useTenderScanActivity} from "./TenderScanActivity";
 import TenderActivityMark from "./TenderActivityMark";
 import TenderQuickDecisions from "./TenderQuickDecisions";
 import TenderDeadlineBadge from "./TenderDeadlineBadge";
-import {localDate,dateForApi,deadlineFormPatch} from "@/lib/tenders/deadline-form";
+import {localDate,dateForApi,deadlineFormPatch} from "../../lib/tenders/deadline-form";
 import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan,BulkRequestError,type BulkTarget,type BulkSelection,type BulkOutcome} from "./tender-bulk-cases";
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
