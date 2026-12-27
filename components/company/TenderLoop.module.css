@@ -231,3 +231,5 @@
 @media(max-width:600px){.auditGroup{padding:10px 11px}.mapFilterBar{gap:6px;grid-template-columns:minmax(0,1fr) auto}.mapFilterBar>button{padding:7px;min-height:44px;font-size:.75rem}.mapFilterBar .mapFilterDisclosure summary{font-size:.77rem;align-items:flex-start}}
 @media(max-width:600px){.mapFilterBar:has(.mapFilterDisclosure[open]){grid-template-columns:1fr}.mapFilterBar:has(.mapFilterDisclosure[open])>button{justify-self:end}}
 .documentRevisionPanel{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+
+.shell .cardTitle{min-height:32px}@media(max-width:600px){.shell .cardTitle{min-height:44px}}
