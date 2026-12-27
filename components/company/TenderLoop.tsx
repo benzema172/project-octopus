@@ -314,9 +314,8 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
   const clearDraft=useContext(DraftFormContext);
   const [activePreview,setActivePreview]=useState<string|null>(null);
   const [comparisonTarget,setComparisonTarget]=useState<string|null>(null);
-  const comparisonPanel=useRef<HTMLDetailsElement>(null);
   const changedDocuments=useMemo(()=>documentChangeSignals(detail.documents),[detail.documents]);
-  const compareDocument=(id:string)=>{if(!comparisonPanel.current)return;comparisonPanel.current.open=true;setComparisonTarget(id);requestAnimationFrame(()=>{const target=document.getElementById("tender-document-diff-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});});};
+  const compareDocument=(id:string)=>{const panel=document.getElementById("tender-document-comparison") as HTMLDetailsElement|null;if(!panel)return;panel.open=true;setComparisonTarget(id);requestAnimationFrame(()=>{const target=document.getElementById("tender-document-diff-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});});};
   return <section className={`${styles.panel} ${styles.stack} ${styles.documentRevisionPanel}`} aria-label="Dokumenty i wersje">
     <h2>Dokumenty i wersje</h2>
     <p className={styles.muted}>Zapisane wyciągi i ich źródła. Sprawdź najnowszą wersję dokumentacji przed wyceną.</p>
@@ -335,7 +334,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
 <TenderCaseHistory<TenderEvent> workspaceId={workspaceId} tenderId={detail.tender.id} kind="events" info={detail.history?.events} refreshKey={String(detail.events?.[0]?.id??"")} render={e=><><b>{e.kind}</b><p>{displayDate(e.created_at)}</p>{e.detail?.title&&<p>{e.detail.title}</p>}{e.detail?.source_url&&sourceLink(e.detail.source_url,"Źródło")}{e.detail?.excerpt&&<p className={styles.body}>{e.detail.excerpt}</p>}{e.detail?.resolution&&<p>{e.detail.resolution}</p>}{e.detail?.new_deadline&&<p>Nowy zapisany termin: {displayDate(e.detail.new_deadline)}</p>}</>}/>
 <ReviewedProjectMap map={projectMap} revision={detail.estimates?.revision??0} documentKey={documentKey} onDrawing={onDrawing} onRow={onRow} onCrossRow={onCrossRow} onDocument={onDocument}/>
     {canEstimate(detail.tender.status)&&<TenderPdfTakeoff key={`pdf-takeoff:${userId}:${workspaceId}:${detail.tender.id}:${documentKey}:${drawingTarget?.sha256??""}:${drawingTarget?.page??""}:${drawingTarget?drawingLabelKey(drawingTarget.label):""}:${drawingTargetSequence}`} workspaceId={workspaceId} tenderId={detail.tender.id} estimateRevision={detail.estimates?.revision??0} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} requested={drawingTarget} onCrossRow={onCrossRow} onPdfDraftChange={onPdfDraftChange} returnRow={returnRow?.source?.kind!==undefined&&returnRow.source.kind!=="stored_excerpt"?returnRow:null} cachedPages={cachedPages} cachedLibrary={cachedLibrary} onLibraryChange={onLibraryChange}/>}
-    <details ref={comparisonPanel} className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
+    <details id="tender-document-comparison" className={styles.auditGroup}><summary>Porównywanie i kompletność dokumentacji</summary><div className={styles.stack}>
     <TenderDocumentInventory documents={detail.documents} procedureSource={detail.tender.procedure_url??detail.tender.source_url}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderAnalysisCompleteness key={`completeness:${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} documentKey={documentKey} procedureSource={detail.tender.procedure_url??detail.tender.source_url} documents={detail.documents} drawingLibrary={cachedLibrary}/>}
     <TenderDocumentDiff key={"diff:"+detail.tender.id} documents={detail.documents} selected={comparisonTarget} onSelected={setComparisonTarget}/>
