@@ -46,6 +46,7 @@ import TenderMarketComparison from "./TenderMarketComparison";
 import TenderMarketUnitRates from "./TenderMarketUnitRates";
 import TenderMarketLots from "./TenderMarketLots";
 import TenderContractRenewal,{TenderRenewalRadar} from "./TenderContractRenewal";
+import TenderIfcModel from "./TenderIfcModel";
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderPdfCompare from "./TenderPdfCompare";
@@ -653,7 +654,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
     </section>
-    <TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
+    <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={id=>{const target=document.getElementById("tender-document-"+id);target?.focus({preventScroll:true});target?.scrollIntoView({block:"start"});}}/>
     <TenderDocumentChat key={tender.id} workspaceId={workspaceId} tenderId={tender.id} canWrite={canWrite}/>
     {canWrite&&["detailed","priced"].includes(tender.status)&&<TenderLocalOriginals key={`${userId}:${workspaceId}:${tender.id}`} scope={originalScope(userId,workspaceId,tender.id)}/>}
     <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} onDrawing={openDrawing} onRow={openRow} onDocument={openDocument} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} onLibraryChange={setDrawingLibrary} />

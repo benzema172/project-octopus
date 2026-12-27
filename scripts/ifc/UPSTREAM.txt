@@ -1,0 +1,6 @@
+Web-IFC 0.0.81 — That Open Company, Mozilla Public License 2.0.
+Exact upstream source: https://github.com/ThatOpen/engine_web-ifc/tree/43189a7d65cd6e471d3fb674939dd1844ee46ac6
+Original npm distribution: https://registry.npmjs.org/web-ifc/-/web-ifc-0.0.81.tgz
+The original browser JavaScript is unchanged. The single-thread WASM maximum linear memory declaration is reduced to 256 MiB using the published transformation source:
+https://github.com/benzema172/project-octopus/blob/main/scripts/ifc/cap-ifc-memory.mjs
+See LICENSE.md distributed alongside these files. All IFC contents remain in the local browser worker.

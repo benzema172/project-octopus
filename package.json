@@ -48,6 +48,7 @@
     "sharp": "0.35.5",
     "tesseract.js": "7.0.0",
     "unpdf": "2.2.1",
+    "web-ifc": "0.0.81",
     "word-extractor": "1.0.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
