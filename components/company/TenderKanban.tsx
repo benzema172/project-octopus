@@ -5,9 +5,10 @@ import board from "./TenderKanban.module.css";
 import {PHASES,PHASE_PARTICIPATION,LOCATION_LABELS,type Phase} from "./tender-loop-view";
 import {DEADLINE_FILTERS,readCursor,type PageCursor} from "./tender-paged-index";
 import {KANBAN_DEFAULTS,KANBAN_PHASES,kanbanColumns,kanbanQuery,validateKanbanPage,type KanbanFilters,type KanbanPage,type KanbanRow} from "./tender-kanban";
+import {parseKanbanViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from "./tender-view-memory";
 import {deadlineInfo} from "@/lib/tenders/offer-review";
 
-type Props={workspaceId:string;refreshToken:number;active:boolean;now:number;onSelect:(id:string)=>void};
+type Props={workspaceId:string;userId:string;refreshToken:number;active:boolean;now:number;onSelect:(id:string)=>void};
 const dateFormat=new Intl.DateTimeFormat("pl-PL",{timeZone:"Europe/Warsaw",dateStyle:"medium",timeStyle:"short"});
 function Card({row,now,onSelect}:{row:KanbanRow;now:number;onSelect:(id:string)=>void}){
  const due=deadlineInfo(row.offer_deadline,now),at=row.offer_deadline?Date.parse(row.offer_deadline):NaN;
@@ -17,23 +18,27 @@ function Card({row,now,onSelect}:{row:KanbanRow;now:number;onSelect:(id:string)=
  <div className={board.deadline}><span className={styles.deadline} data-state={due.state}>{due.label}</span><small>{Number.isFinite(at)?dateFormat.format(at):"Termin nieustalony"}</small></div>
  <small className={board.participation}>{PHASE_PARTICIPATION[row.status]}</small><button type="button" className={styles.button} onClick={()=>onSelect(row.id)}>Otwórz kartę →</button></article>;
 }
-export default function TenderKanban({workspaceId,refreshToken,active,now,onSelect}:Props){
+export default function TenderKanban({workspaceId,userId,refreshToken,active,now,onSelect}:Props){
  const [filters,setFilters]=useState<KanbanFilters>(KANBAN_DEFAULTS),[draft,setDraft]=useState(""),[paging,setPaging]=useState<PageCursor|null>(null),[generation,setGeneration]=useState(0);
  const [read,setRead]=useState<{key:string;data:KanbanPage}|null>(null),[failure,setFailure]=useState<{key:string;message:string}|null>(null);
  const [anchor,setAnchor]=useState<{key:string;at:string}|null>(null);
+ const memoryKey=viewMemoryKey("kanban",workspaceId,userId),[restoredKey,setRestoredKey]=useState<string|null>(null),ready=restoredKey===memoryKey;
+ useEffect(()=>{if(ready)return;function restore(){const saved=readViewMemory(memoryKey,parseKanbanViewMemory)??KANBAN_DEFAULTS;setFilters(saved);setDraft(saved.q);setPaging(null);setAnchor(null);setRestoredKey(memoryKey);}restore();},[memoryKey,ready]);
+ useEffect(()=>{if(ready)saveViewMemory(memoryKey,filters,parseKanbanViewMemory);},[ready,memoryKey,filters]);
+
  const criteria=kanbanQuery(filters),pagingKey=workspaceId+":"+refreshToken+":"+generation+":"+criteria,state=readCursor(paging,pagingKey,now);
  const query=kanbanQuery(filters,state.cursor),key=pagingKey+":"+query;
  const expected=state.cursor&&anchor?.key===pagingKey?anchor.at:null;
  const current=read?.key===key?read.data:null,problem=failure?.key===key?failure.message:null;
  useEffect(()=>{
-  if(!active)return;
+  if(!active||!ready)return;
   const controller=new AbortController();
   fetch("/api/company/tenders?workspaceId="+encodeURIComponent(workspaceId)+"&"+query,{cache:"no-store",signal:controller.signal})
    .then(async r=>{const b=await r.json();if(!r.ok)throw Error(r.status===401?"Zaloguj się ponownie.":r.status===403?"Brak dostępu do portfela.":b?.error??"Błąd odczytu portfela.");return validateKanbanPage(b,filters,expected);})
    .then(data=>{if(!controller.signal.aborted){setRead({key,data});setFailure(null);}})
    .catch(e=>{if(!controller.signal.aborted){setRead(null);setFailure({key,message:e instanceof Error?e.message:"Błąd odczytu portfela."});}});
   return()=>controller.abort();
- },[active,workspaceId,query,key,filters,expected]);
+ },[active,ready,workspaceId,query,key,filters,expected]);
  function change(patch:Partial<KanbanFilters>){setPaging(null);setAnchor(null);setFilters(old=>({...old,...patch}));}
  function refresh(){setPaging(null);setAnchor(null);setGeneration(n=>n+1);}
  function next(){if(current?.index.nextCursor){setAnchor({key:pagingKey,at:current.index.asOf});setPaging({key:pagingKey,cursors:[...state.cursors,current.index.nextCursor],startedAt:Date.parse(current.index.asOf)});}}

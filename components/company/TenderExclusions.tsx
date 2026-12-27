@@ -19,7 +19,7 @@ export function useTenderExclusions(workspaceId:string,userId:string){
   try{localStorage.setItem(key,JSON.stringify(updated));setStored({key,state:updated});setProblem("");return true;}
   catch{setProblem("Nie udało się zapisać ustawień w tej przeglądarce. Nie zmieniono widoku.");return false;}
  };
- return {state,save,problem};
+ return {state,save,problem,ready:stored?.key===key};
 }
 export type ExclusionView=ExclusionQuery["mode"]|"all";
 type Props={state:ExclusionState;save:(value:ExclusionState,action:string)=>boolean;problem:string;mode:ExclusionView;onMode:(mode:ExclusionView)=>void;count?:number};
