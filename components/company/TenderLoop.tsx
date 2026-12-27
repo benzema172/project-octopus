@@ -47,6 +47,7 @@ import TenderMarketUnitRates from "./TenderMarketUnitRates";
 import TenderMarketLots from "./TenderMarketLots";
 import TenderContractRenewal,{TenderRenewalRadar} from "./TenderContractRenewal";
 import TenderIfcModel from "./TenderIfcModel";
+import TenderWadiumRegister,{TenderWadiumPortfolio} from "./TenderWadiumRegister";
 import TenderDecisionBrief from "./TenderDecisionBrief";
 import TenderDocumentDiff from "./TenderDocumentDiff";
 import TenderPdfCompare from "./TenderPdfCompare";
@@ -618,7 +619,7 @@ function TenderDetail({ initialView,workspaceId, userId, detail, profile, canWri
       <TenderPlannedValueEditor key={`planned-${tender.updated_at??tender.id}`} tender={tender} canEdit={canWrite} busy={busy} onSave={plannedValue=>mutate("setPlannedTenderValue",{tenderId:tender.id,plannedValue},"Zapisano wartość planowaną.")}/>
       {canWrite && <details id="tender-formal-editor"><summary>Edytuj dane i checklistę formalną</summary><TenderForm key={tender.updated_at ?? tender.id} tender={tender} busy={busy} onSubmit={(patch) => mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch }, "Dane postępowania zapisane.")} /></details>}
     </section>
-    <TenderQualificationMatrix key={`matrix-${tender.id}-${tender.updated_at??""}`} checklist={tender.formal_checklist} wadium={tender.wadium} canWrite={canWrite} busy={busy} pendingClarifications={detail.pendingClarifications?.length??0} onSave={rows=>mutate("saveQualificationMatrix",{tenderId:tender.id,caseVersion:tender.updated_at,rows},"Zapisano macierz kwalifikacji.")}/>
+    <TenderWadiumRegister key={"wadium-register:"+workspaceId+":"+tender.id} workspaceId={workspaceId} tenderId={tender.id} version={tender.updated_at??""} canWrite={canWrite} busy={busy} onSaved={onOrganizationSaved}/><TenderQualificationMatrix key={`matrix-${tender.id}-${tender.updated_at??""}`} checklist={tender.formal_checklist} wadium={tender.wadium} canWrite={canWrite} busy={busy} pendingClarifications={detail.pendingClarifications?.length??0} onSave={rows=>mutate("saveQualificationMatrix",{tenderId:tender.id,caseVersion:tender.updated_at,rows},"Zapisano macierz kwalifikacji.")}/>
     {canSettings&&["formal","detailed","priced"].includes(tender.status)&&<TenderReferenceMatching key={workspaceId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} checklist={tender.formal_checklist} documentKey={documentKey} pending={detail.pendingClarifications?.length??0}/>}
     {canApprove&&["detailed","priced"].includes(tender.status)&&<TenderFormDraft key={`form-draft-${workspaceId}-${tender.id}-${tender.updated_at??""}-${detail.pendingClarifications?.length??0}`} tender={{...tender,pending:detail.pendingClarifications?.length??0}}/>}
     <TenderSubcontractScope input={{documents:detail.documents,notes:tender.notes}}/>
@@ -1047,7 +1048,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert, CPV i wadium z rejestru nie ogranicza tego terminarza.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>
           </section>
           <div className={styles.agendaKinds} aria-label="Rodzaj terminu">{(Object.entries(AGENDA_LABELS) as [AgendaKind,string][]).map(([kind,label])=><button type="button" key={kind} data-kind={kind} aria-pressed={agendaKind===kind} onClick={()=>changeAgendaKind(kind)}><span>{label}</span><strong>{agendaCounts?(kind==="all"?Object.values(agendaCounts.kindCounts).reduce((sum,n)=>sum+n,0):agendaCounts.kindCounts[kind]??0):"…"}</strong></button>)}</div>
-          <section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">
+          <TenderWadiumPortfolio key={"wadium-portfolio:"+workspaceId} workspaceId={workspaceId} onSelect={selectTender}/><section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">
             <div className={workspaceStyles.viewHead}><div><h2>{agendaPeriod==="upcoming"?"Nadchodzące terminy":"Minione terminy"} {agendaDays} dni</h2>{agendaReady&&agendaData?<p>{agendaData.counts.total} terminów · {agendaData.counts.caseTotal} postępowań · od {displayDate(agendaData.agenda.from)} do {displayDate(agendaData.agenda.to)}</p>:<p>Liczniki obejmują cały dopasowany rejestr, niezależnie od strony.</p>}</div><button type="button" className={styles.button} onClick={()=>{setPaging(null);setDeadlineFilter("unknown");navigate("cases");}}>Postępowania bez terminu ofert</button></div>
             {currentAgendaError&&<div className={styles.alert} role="alert">{currentAgendaError} <button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>}
             {agendaPending&&<p className={styles.notice} role="status">Aktualizuję terminarz i dokładne liczniki…</p>}
