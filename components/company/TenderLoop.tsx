@@ -9,6 +9,7 @@ import TenderScanCoverageStrip from "./TenderScanCoverageStrip";
 import TenderScanActivity,{useTenderScanActivity} from "./TenderScanActivity";
 import TenderActivityMark from "./TenderActivityMark";
 import TenderQuickDecisions from "./TenderQuickDecisions";
+import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan,BulkRequestError,type BulkTarget,type BulkSelection,type BulkOutcome} from "./tender-bulk-cases";
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
@@ -746,7 +747,7 @@ function TenderQuickFacts({tender}:{tender:Tender}){
     <Fact title="Wartość">{value!==null&&tender.value_kind&&tender.value_basis?<>{money(value)} {valueBasisLabel(tender.value_basis)}<small>{VALUE_KIND_LABELS[tender.value_kind]} {sourceLink(tender.value_source_url,"Źródło")}</small></>:tender.planned_value_tier&&positivePln(tender.planned_value_pln)!==null?<>{money(positivePln(tender.planned_value_pln)!)} netto<small>Plan, nie budżet {sourceLink(tender.planned_value_source_url,"Źródło")}</small></>:"Nie ustalono"}</Fact>
   </dl>;
 }
-function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,quickDecision,onQuickRefresh,compareIds,onCompare,exclusionControls,factsById}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:QuickDecisionCase,status:QuickTarget)=>void;quickDecision:QuickDecisionState|null;onQuickRefresh:()=>void}) {
+function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect,onQuickChange,quickDecision,onQuickRefresh,compareIds,onCompare,exclusionControls,factsById,bulkControl}: {tenders:Tender[];factsById?:ReadonlyMap<string,CaseFacts>;bulkControl?:(row:Tender)=>React.ReactNode;exclusionControls?:(tender:Tender)=>React.ReactNode;compareIds?:readonly string[];onCompare?:(id:string)=>void;profile:Settings;selected:string;busy:boolean;canWrite:boolean;canApprove:boolean;onSelect:(id:string)=>void;onQuickChange:(tender:QuickDecisionCase,status:QuickTarget)=>void;quickDecision:QuickDecisionState|null;onQuickRefresh:()=>void}) {
   return <div className={styles.cardGrid}>{tenders.map(tender=><article className={styles.tenderCard} data-phase={tender.status} data-selected={selected===tender.id} key={tender.id}>
     <div className={styles.toolbar}><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status]??tender.status}</span>{!["submitted","archived","rejected"].includes(tender.status)&&<span className={styles.deadline} data-state={deadlineInfo(tender.offer_deadline).state}>{deadlineInfo(tender.offer_deadline).label}</span>}</div>
     <button type="button" className={styles.cardTitle} onClick={()=>onSelect(tender.id)}>{tender.title}</button>
@@ -755,19 +756,25 @@ function TenderCards({tenders,profile,selected,busy,canWrite,canApprove,onSelect
     <small>Oferty: <b>{displayDate(tender.offer_deadline)}</b>{tender.source?` · ${tender.source.toUpperCase()}`:""}{tender.value_tier?` · ${tender.value_tier}`:""}</small>
     <TenderRequiredFactSummary tender={tender} detected={factsById?.get(tender.id)}/>
     <TenderWadiumProof evidence={tender.wadium_no_evidence}/>
-    <TenderQuickDecisions row={tender} canWrite={canWrite} canApprove={canApprove} busy={busy} decision={quickDecision} onChange={onQuickChange} onOpen={onSelect} onRefresh={onQuickRefresh}>{onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}</TenderQuickDecisions>
+    {bulkControl?bulkControl(tender):<TenderQuickDecisions row={tender} canWrite={canWrite} canApprove={canApprove} busy={busy} decision={quickDecision} onChange={onQuickChange} onOpen={onSelect} onRefresh={onQuickRefresh}>{onCompare&&compareIds&&<label className={intelligenceStyles.compareCheck}><input type="checkbox" checked={compareIds.includes(tender.id)} disabled={compareIds.length>=3&&!compareIds.includes(tender.id)} onChange={()=>onCompare(tender.id)} aria-label={`Porównaj: ${tender.title}`}/>Porównaj</label>}</TenderQuickDecisions>}
     <details className={styles.quickFactDisclosure}><summary>Najważniejsze dane formalne</summary><TenderRequiredFactRow tender={tender} detected={factsById?.get(tender.id)}/><TenderQuickFacts tender={tender}/><small className={styles.muted}>Brak danych nie oznacza braku wymogu. Informacje z karty zweryfikuj w aktualnym źródle.</small>{sourceLink(tender.procedure_url??tender.source_url,"Oficjalne postępowanie")}</details>
-    {exclusionControls?.(tender)}
+    {!bulkControl&&exclusionControls?.(tender)}
 
   </article>)}</div>;
 }
-function ComparableTenderCards({now,...props}:Parameters<typeof TenderCards>[0]&{now:number}){
-  const [ids,setIds]=useState<string[]>([]);
+function ComparableTenderCards({now,onBulk,...props}:Parameters<typeof TenderCards>[0]&{now:number;onBulk:(selected:BulkSelection[],target:BulkTarget)=>void}){
+  const [ids,setIds]=useState<string[]>([]),[bulkMode,setBulkMode]=useState(false),[choices,setChoices]=useState<BulkSelection[]>([]),[showSelected,setShowSelected]=useState(false),[target,setTarget]=useState<BulkTarget|null>(null);
   const rows=ids.map(id=>props.tenders.find(t=>t.id===id)).filter((t):t is Tender=>!!t);
   const toggle=(id:string)=>setIds(list=>list.includes(id)?list.filter(v=>v!==id):list.length<3?[...list,id]:list);
+  const eligible=props.tenders.filter(r=>bulkEligible(r,props.canWrite)),plan=target?makeBulkPlan(props.tenders,choices,target,props.canWrite):null;
+  const clear=()=>{setChoices([]);setShowSelected(false);setTarget(null);};
+  const anyObserve=!!makeBulkPlan(props.tenders,choices,"observed",props.canWrite),anyReject=!!makeBulkPlan(props.tenders,choices,"rejected",props.canWrite);
+  const changeChoice=(row:Tender)=>{if(!bulkEligible(row,props.canWrite)||props.busy)return;setTarget(null);setChoices(list=>list.some(v=>v.id===row.id)?list.filter(v=>v.id!==row.id):list.length<BULK_CASE_LIMIT?[...list,{id:row.id,version:row.updated_at}]:list);};
+  const selectionControl=(row:Tender)=>bulkEligible(row,props.canWrite)?<label className={styles.bulkCheck}><input type="checkbox" checked={choices.some(v=>v.id===row.id)} disabled={props.busy||choices.length>=BULK_CASE_LIMIT&&!choices.some(v=>v.id===row.id)} onChange={()=>changeChoice(row)} aria-label={"Zaznacz do decyzji: "+row.title}/> Zaznacz</label>:<small className={styles.muted}>Ta sprawa wymaga indywidualnej decyzji.</small>;
   return <div className={styles.stack}>
-    <TenderCompare rows={rows} profile={props.profile} now={now} onOpen={props.onSelect} onReset={()=>setIds([])}/>
-    <TenderCards {...props} compareIds={ids} onCompare={toggle}/>
+    {!bulkMode&&<TenderCompare rows={rows} profile={props.profile} now={now} onOpen={props.onSelect} onReset={()=>setIds([])}/>}
+    {props.canWrite&&(!!eligible.length||bulkMode)&&<div className={styles.bulkToolbar}><button type="button" className={styles.button} aria-pressed={bulkMode} disabled={props.busy} onClick={()=>{setBulkMode(v=>!v);clear();}}>{bulkMode?"Zakończ zaznaczanie":"Zaznacz kilka"}</button>{bulkMode&&<><strong>{choices.length}/{BULK_CASE_LIMIT} zaznaczonych</strong><small>Wyłącznie nowe lub obserwowane z tej strony; bez uruchamiania analiz.</small><div className={styles.actions}><button type="button" className={styles.button} disabled={props.busy||!eligible.length} onClick={()=>{setChoices(selectBulkRows(props.tenders,props.canWrite));setTarget(null);}}>{eligible.length>BULK_CASE_LIMIT?"Zaznacz pierwsze 20":"Zaznacz dostępne na stronie"}</button><button type="button" className={styles.button} disabled={props.busy||!choices.length} onClick={clear}>Wyczyść wybór</button><button type="button" className={styles.button} disabled={props.busy||!choices.length&&!showSelected} aria-pressed={showSelected} onClick={()=>setShowSelected(v=>!v)}>{showSelected?"Pokaż całą stronę":"Tylko zaznaczone"}</button></div><div className={styles.actions}><button type="button" className={styles.button} disabled={props.busy||!anyObserve} onClick={()=>setTarget("observed")}>Przygotuj obserwację</button><button type="button" className={styles.button} disabled={props.busy||!anyReject} onClick={()=>setTarget("rejected")}>Przygotuj odrzucenie</button></div>{choices.length>0&&anyReject&&!anyObserve&&<small>Obserwację zbiorczą można nadać wyłącznie nowym sprawom.</small>}{target&&<div className={styles.bulkPreview} role="region" aria-label="Potwierdzenie decyzji zbiorczej">{plan?<><strong>{target==="observed"?"Obserwuj":"Odrzuć"}: {plan.length} postępowań</strong><ul>{plan.map(row=><li key={row.id}>{row.title}</li>)}</ul><small>Zmieni wyłącznie etap wskazanych spraw. Nie rozpoczyna analizy ani nie wysyła niczego na platformy.</small><div className={styles.actions}><button type="button" className={styles.primary} disabled={props.busy} onClick={()=>onBulk(choices,target)}>Potwierdź {plan.length} zmian</button><button type="button" className={styles.button} disabled={props.busy} onClick={()=>setTarget(null)}>Anuluj</button></div></>:<p role="alert">Lista lub wybór zmieniły się. Wybierz aktualne sprawy ponownie.</p>}</div>}</>}</div>}
+    <TenderCards {...props} tenders={bulkMode&&showSelected?props.tenders.filter(t=>choices.some(c=>c.id===t.id)):props.tenders} compareIds={bulkMode?undefined:ids} onCompare={bulkMode?undefined:toggle} bulkControl={bulkMode?selectionControl:undefined}/>
   </div>;
 }
 function ServerPageControls({count,total,page,hasNext,pending,onPrevious,onNext,onFirst,unit="dopasowanych postępowań"}:{count:number;total:number;page:number;hasNext:boolean;pending:boolean;onPrevious:()=>void;onNext:()=>void;onFirst:()=>void;unit?:string}){
@@ -843,7 +850,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
   const centralPhrase=scopedSearch?phrase:searchDraft?.scope===searchScope?searchDraft.value:phrase;
   const [busy, setBusy] = useState(false);
   const [quickDecision,setQuickDecision]=useState<QuickDecisionState|null>(null);
-  const quickLock=useRef(false);
+  const quickLock=useRef(false),bulkLock=useRef(false);
+  const [bulkResult,setBulkResult]=useState<{scope:string;target:BulkTarget;rows:BulkOutcome[]}|null>(null);
   const [localScan,setLocalScan]=useState<string|null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -981,7 +989,7 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     if(!input.getClientRects().length){focusOpenedSearch.current=true;setMobileSearchOpen(true);}else{input.focus();input.select();}
   };
   const mutate: Mutate = async (action, extra = {}, message = "") => {
-    if (busy || (!canWrite && !canApprove && !canSettings)) return false;
+    if (busy || bulkLock.current || (!canWrite && !canApprove && !canSettings)) return false;
     const scanAction=action==="scan"||action==="regionalScan";
     if(scanAction)setLocalScan(workspaceId);
     setBusy(true); setError(""); setNotice("");
@@ -1071,6 +1079,19 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
     quickLock.current=true;const operation={id:tender.id,version:tender.updated_at,target:status};setQuickDecision({...operation,state:"working"});
     void mutate("update",{tenderId:tender.id,caseVersion:tender.updated_at,patch:{status}},`Zapisano: ${PHASES[status].toLowerCase()} · ${tender.title}`).then(ok=>{setQuickDecision({...operation,state:ok?"complete":"failed"});}).finally(()=>{quickLock.current=false;});
   };
+  const bulkChange=(choices:BulkSelection[],target:BulkTarget)=>{
+    if(busy||quickLock.current||!indexReady||view!=="cases")return;
+    const plan=makeBulkPlan(visible,choices,target,canWrite);
+    if(!plan){setError("Lista zmieniła się. Wybierz aktualne postępowania ponownie.");return;}
+    quickLock.current=true;bulkLock.current=true;setBusy(true);setError("");setNotice("");setBulkResult(null);
+    const scope=workspaceId+":"+userId;
+    void executeBulkPlan(plan,target,async(row,next)=>{
+      const response=await fetch("/api/company/tenders",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspaceId,action:"update",tenderId:row.id,caseVersion:row.updated_at,patch:{status:next}})});
+      const data=await response.json().catch(()=>null);
+      if(!response.ok)throw new BulkRequestError(typeof data?.error==="string"?data.error:"Nie potwierdzono operacji.",response.status!==409&&response.status!==400);
+      return data;
+    }).then(rows=>{setBulkResult({scope,target,rows});const done=rows.filter(r=>r.state==="confirmed").length;setNotice(`Potwierdzono ${done}/${rows.length} zmian etapu. ${done<rows.length?"Sprawdź szczegóły i odśwież przed kolejną decyzją.":""}`);setPaging(null);setAgendaPaging(null);setReload(n=>n+1);}).finally(()=>{quickLock.current=false;bulkLock.current=false;setBusy(false);});
+  };
   const refreshQuickDecision=()=>{setQuickDecision(null);setError("");setReload(n=>n+1);};
   const cardProps={factsById,profile:effectiveProfile,selected,busy,canWrite,canApprove,onSelect:selectTender,onQuickChange:quickChange,quickDecision,onQuickRefresh:refreshQuickDecision,exclusionControls:(tender:Tender)=>tender.status==="new"?<TenderExclusionAction id={tender.id} title={tender.title} hidden={!!tender.exclusion_reason} reason={exclusionReason(exclusion.state,tender.exclusion_reason)} state={exclusion.state} save={(state,action)=>{const ok=exclusion.save(state,action);if(ok){setPaging(null);if(exclusionMode==="all")setExclusionMode("visible");}return ok;}}/>:null};
   const openCases=(phase:string,location:LocationFilter)=>{setPaging(null);setExclusionMode("visible");setFilter(phase);setLocationFilter(location);navigate("cases");};
@@ -1142,7 +1163,8 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             {locationFilter==="unknown"&&<p className={styles.notice}>Kolejka do weryfikacji: brak potwierdzonego miejsca robót lub niepełny zestaw miejsc.</p>}
             {subsetFallback&&(locationFilter==="partial"||locationFilter==="multi")&&<p className={styles.notice}>Starsza odpowiedź serwera: dodatkowy podzbiór zweryfikowano jedynie na bieżącej stronie; licznik globalny nie jest potwierdzony.</p>}
             {pageStatus}
-            {indexReady&&visible.length>0&&<ComparableTenderCards key={indexKey} now={now} {...cardProps} tenders={visible}/>}
+            {bulkResult?.scope===workspaceId+":"+userId&&<details className={styles.bulkPreview} open={bulkResult.rows.some(r=>r.state!=="confirmed")||undefined}><summary>Wynik decyzji zbiorczej · {bulkResult.rows.filter(r=>r.state==="confirmed").length}/{bulkResult.rows.length} potwierdzonych</summary><ul>{bulkResult.rows.map(r=><li key={r.id}><b>{r.title}</b> · {r.state==="confirmed"?PHASES[bulkResult.target]:r.state==="not_attempted"?"Nie wykonano":"Nie potwierdzono"}{r.reason?" — "+r.reason:""}</li>)}</ul><button type="button" className={styles.button} onClick={()=>setBulkResult(null)}>Zamknij wynik</button></details>}
+            {indexReady&&visible.length>0&&<ComparableTenderCards key={indexKey} now={now} {...cardProps} tenders={visible} onBulk={bulkChange}/>}
             {indexReady&&!visible.length&&<div className={styles.emptyState}><h3>Brak postępowań na tej stronie</h3><p>Zmień filtry lub przejdź do następnej strony, jeżeli jest dostępna.</p></div>}
             {pageControls}
             {indexReady&&<TenderDecisionLearning key={pagingKey+":learning"} workspaceId={workspaceId} onSelect={selectTender} readPage={async(cursor,signal)=>{const data=await api<Index>(`${base}&${buildReadQuery("index",{...filters,phase:"new"},SEMANTIC_MAX_ITEMS,cursor)}`,{signal});assertPaginated(data,"index");return {cases:data.tenders,total:data.counts.total,asOf:data.index.asOf,nextCursor:data.index.nextCursor,hasMore:data.index.hasMore};}}/>}
