@@ -12,17 +12,17 @@ const number=(n:number)=>n.toLocaleString('pl-PL',{maximumFractionDigits:4});
 const origin={boq:'Przedmiar',design:'Projekt',added:'Uzupełnienie'};
 const kinds={user_reviewed:'✓ Zatwierdzone',exact_text:'Zgodny opis',material_context:'Materiał + kontekst',material_uncertain:'Niejednoznaczne',symbol_reference:'Oznaczenie w odwołaniu',related_layer:'Możliwa warstwa powiązana'};
 
-export function DrawingMatchRows({matches,revision,compact=false}:{matches:DrawingMatch[];revision:number;compact?:boolean}){
+export function DrawingMatchRows({matches,revision,compact=false,onOpenRow}:{matches:DrawingMatch[];revision:number;compact?:boolean;onOpenRow?:(match:DrawingMatch)=>void}){
  return <><small>Rewizja kosztorysu: {revision||'brak'} · do 12 kandydatów, nie automatyczne przypisanie.</small>
  {!matches.length?<p>Nie znaleziono wystarczającego dopasowania w zapisanej wycenie. Sprawdź legendę lub doprecyzuj opis.</p>:matches.slice(0,compact?4:12).map(m=><article key={m.row.id} className={s.matchRow}>
   <strong>{m.row.label}</strong><small className={s.matchBadge} data-kind={m.kind}>{kinds[m.kind]} · {origin[m.row.origin]}</small>
   <span>{number(m.row.quantity)} {m.row.unit} · {m.row.unitCost===null?'Cena niepotwierdzona':money.format(m.row.unitCost)+' / '+m.row.unit}{m.row.lineCost!==null?' · '+money.format(m.row.lineCost)+' netto':''}</span>
-  <small>{m.row.reference||'Bez odwołania'}{m.row.documentRevision?' · '+m.row.documentRevision:''} · {m.row.variants.map(v=>v==='boq'?'przedmiar':v==='design'?'projekt':'FULL').join(', ')||'brak wariantu'}</small><small>{m.why}</small>
+  <small>{m.row.reference||'Bez odwołania'}{m.row.documentRevision?' · '+m.row.documentRevision:''} · {m.row.variants.map(v=>v==='boq'?'przedmiar':v==='design'?'projekt':'FULL').join(', ')||'brak wariantu'}</small><small>{m.why}</small>{revision>0&&onOpenRow&&<button type="button" className={base.button} aria-label={"Otwórz pozycję kosztorysu: "+m.row.label} onClick={e=>{e.stopPropagation();onOpenRow(m);}}>Otwórz pozycję ↗</button>}
  </article>)}{compact&&matches.length>4&&<small>Jeszcze {matches.length-4} kandydatów w panelu poniżej.</small>}</>;
 }
 export type LabelWithMatches={label:DrawingLabel;matches:DrawingMatch[]};
 // SVG interaction is isolated from measurement clicks. No network request on hover.
-export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClose}:{entry:LabelWithMatches;revision:number;pinned:boolean;otherPinned:boolean;onSelect:()=>void;onClose:()=>void}){
+export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClose,onOpenRow}:{entry:LabelWithMatches;revision:number;pinned:boolean;otherPinned:boolean;onSelect:()=>void;onClose:()=>void;onOpenRow?:(match:DrawingMatch)=>void}){
  const ref=useRef<SVGRectElement>(null),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null);
  const popupId=useId();
  const {open,setPanel,setTrigger,focusPanel,enter,leave,focus,blur,dismiss}=usePreviewInteraction({pinned,onDismiss:onClose,enabled:!otherPinned});
@@ -40,7 +40,7 @@ export function DrawingHotspot({entry,revision,pinned,otherPinned,onSelect,onClo
  </rect>{open&&pos&&createPortal(<section id={popupId} ref={setPanel} tabIndex={0} onPointerEnter={enter} onPointerLeave={leave} onFocus={focus} onBlur={blur} className={s.drawingPopover} style={pos} role="region" aria-label="Powiązania oznaczenia z kosztorysem">
   <header><strong>{l.text}</strong><button type="button" className={base.button} aria-label="Zamknij podgląd oznaczenia" onClick={()=>dismiss(true)}>×</button></header>
   {l.ocr&&<small>{drawingLabelCitation(l)}. {l.ocr.confidence<OCR_MIN_REVIEW_CONFIDENCE?"Niska pewność: nie zatwierdzamy tego odczytu.":"Zweryfikuj odczyt z rysunkiem."}</small>}
-  <DrawingMatchRows matches={entry.matches} revision={revision} compact/>
+  <DrawingMatchRows matches={entry.matches} revision={revision} compact onOpenRow={onOpenRow}/>
  </section>,document.body)}</>;
 }
 export type ConfirmedDrawingComparison={revision:number;measurementId:number;measurementLabel:string;measurementValue:number;unit:string;row:DrawingCostRow;delta:number;scope:'user_confirmed_whole_row'};
@@ -49,9 +49,9 @@ export function drawingComparison(measurement:TakeoffRow,row:DrawingCostRow,revi
  if(!revision||!canCompareQuantity(row,measurement.unit,value,confirmed))return null;
  return {revision,measurementId:measurement.id,measurementLabel:measurement.label,measurementValue:value,unit:measurement.unit,row,delta:value-row.quantity,scope:'user_confirmed_whole_row'};
 }
-export function DrawingMeasurementLinks({measurement,matches,revision,selection,onSelection}:{measurement:TakeoffRow;matches:DrawingMatch[];revision:number;selection:{rowId:string;confirmed:boolean}|undefined;onSelection:(x:{rowId:string;confirmed:boolean})=>void}){
+export function DrawingMeasurementLinks({measurement,matches,revision,selection,onSelection,onOpenRow}:{measurement:TakeoffRow;matches:DrawingMatch[];revision:number;selection:{rowId:string;confirmed:boolean}|undefined;onSelection:(x:{rowId:string;confirmed:boolean})=>void;onOpenRow?:(match:DrawingMatch)=>void}){
  const chosen=matches.find(m=>m.row.id===selection?.rowId),comparison=chosen?drawingComparison(measurement,chosen.row,revision,selection?.confirmed===true):null;
- return <details className={s.card}><summary>Porównaj z kosztorysem · {matches.length} kandydatów</summary><DrawingMatchRows matches={matches} revision={revision}/>
+ return <details className={s.card}><summary>Porównaj z kosztorysem · {matches.length} kandydatów</summary><DrawingMatchRows matches={matches} revision={revision} onOpenRow={onOpenRow}/>
  {matches.length>0&&<><label className={base.field}>Wybierz pozycję do ręcznego porównania<select aria-label={'Pozycja do porównania pomiaru '+measurement.id} value={chosen?.row.id??''} onChange={e=>onSelection({rowId:e.target.value,confirmed:false})}><option value="">Wybierz pozycję</option>{matches.map(m=><option key={m.row.id} value={m.row.id}>{m.row.label} · {m.row.quantity} {m.row.unit}</option>)}</select></label>
  {chosen&&<><p>Pomiar: {number(measurement.correction?.value??measurement.calculated)} {measurement.unit} · cała pozycja: {number(chosen.row.quantity)} {chosen.row.unit}.</p>
  <label className={base.check}><input type="checkbox" checked={selection?.confirmed===true} onChange={e=>onSelection({rowId:chosen.row.id,confirmed:e.target.checked})}/> Potwierdzam, że pomiar i pozycja obejmują identyczny, cały zakres, nie tylko fragment.</label>
