@@ -317,8 +317,8 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     </details>}
     </div></details>}
     <section className={s.groupBody} aria-label="Historia i katalog cen">
-    <TenderRateArchive key={workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
-    <TenderPublicTariffs key={workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
+    <TenderRateArchive key={"rates:"+workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
+    <TenderPublicTariffs key={"tariffs:"+workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
     <TenderLicensedRms key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId}/>
     </section>
     {tab==="full"&&<details className={s.editor}><summary><strong>Harmonogram, logistyka, zakupy i analizy kosztów</strong></summary><div className={s.groupBody}>
