@@ -1,3 +1,4 @@
+import {dateContextLines} from "./date-context";
 import {currentFactSeries,FACT_DOCUMENT_SERIES_LIMIT,type FactDocument} from "./document-series";
 import {collectLocalDocumentPassages} from "./local-document-semantic";
 import {chatDocumentLink} from "./document-chat";
@@ -29,24 +30,24 @@ function dateValue(text:string):TenderDateValue|null{
 }
 const isRequest=/[?]|\b(?:prosimy|wnosimy|wniosek o przesunięcie|przykład|przykładowy|projekt zmiany|nie dotyczy|nie obowiązuje|dotychczas|historyczny|poprzedni)\b/iu;
 const same=(a:TenderDateValue,b:TenderDateValue)=>a.day===b.day&&a.instant===b.instant;
-function kindForLabel(label:string){return labels.find(([,pattern])=>new RegExp("^"+fieldPrefix+pattern+"\\s*:?$","iu").test(label))?.[0]??null;}
-function parseDirect(line:string){for(const [kind,pattern] of labels){const m=new RegExp("^"+fieldPrefix+pattern+introduction+"(.+)$","iu").exec(line);if(!m)continue;const value=dateValue(m[1]);if(value)return {kind,value};}return null;}
+const labelPatterns=labels.map(([kind,pattern])=>({kind,heading:new RegExp("^"+fieldPrefix+pattern+"\\s*:?$","iu"),direct:new RegExp("^"+fieldPrefix+pattern+introduction+"(.+)$","iu"),flattened:new RegExp("^"+fieldPrefix+pattern+"\\s*:?\\s+Przed zmianą\\s*:\\s*(.+?)\\s+Po zmianie\\s*:\\s*(.+)$","iu"),change:new RegExp("^"+fieldPrefix+"(?:Zmiana\\s+)?"+pattern+"\\s*(?:[:–-]\\s*)?(?:z\\s+)(.+?)\\s+na\\s+(.+)$","iu")}));
+function kindForLabel(label:string){return labelPatterns.find(p=>p.heading.test(label))?.kind??null;}
+function parseDirect(line:string){for(const {kind,direct} of labelPatterns){const m=direct.exec(line);if(!m)continue;const value=dateValue(m[1]);if(value)return {kind,value};}return null;}
 function parseStatements(rawText:string,limit=20){
- const raw=rawText.slice(0,24000),lines=[...raw.matchAll(/[^\r\n]+/gu)].map(m=>({quote:m[0].trim(),offset:(m.index??0)+m[0].indexOf(m[0].trim())}));let limited=raw.length<rawText.length;const rows:Statement[]=[];
+ const raw=rawText.slice(0,24000),lines=dateContextLines(raw);let limited=raw.length<rawText.length;const rows:Statement[]=[];
  for(let i=0;i<lines.length;i++){
-  const l=lines[i];if(l.quote.length<5||l.quote.length>500||isRequest.test(l.quote))continue;
+  const l=lines[i];if(!l.eligible||l.text.length<5||l.quote.length>500||isRequest.test(l.text))continue;
   let found:Statement|null=null;
   // Three adjoining labelled lines from the same document. Never pair a
   // historical date in one source with a date in another.
-  const heading=kindForLabel(l.quote),old=lines[i+1],next=lines[i+2];
-  if(heading&&old&&next&&/^\s*$/.test(raw.slice(l.offset+l.quote.length,old.offset))&&/^\s*$/.test(raw.slice(old.offset+old.quote.length,next.offset))){
+  const heading=kindForLabel(l.text),old=lines[i+1],next=lines[i+2];
+  if(heading&&old?.eligible&&next?.eligible&&/^\s*$/.test(raw.slice(l.offset+l.quote.length,old.offset))&&/^\s*$/.test(raw.slice(old.offset+old.quote.length,next.offset))){
    const a=/^Przed zmianą\s*:\s*(.+)$/iu.exec(old.quote),b=/^Po zmianie\s*:\s*(.+)$/iu.exec(next.quote);
    const before=a&&dateValue(a[1]),value=b&&dateValue(b[1]);if(before&&value){found={kind:heading,before,value,offset:l.offset,quote:raw.slice(l.offset,next.offset+next.quote.length)};i+=2;}
   }
-  if(!found&&heading&&old&&/^\s*$/.test(raw.slice(l.offset+l.quote.length,old.offset))){const value=dateValue(old.quote);if(value){found={kind:heading,before:null,value,offset:l.offset,quote:raw.slice(l.offset,old.offset+old.quote.length)};i++;}}
-  if(!found){for(const [kind,pattern] of labels){const m=new RegExp("^"+fieldPrefix+pattern+"\\s*:?\\s+Przed zmianą\\s*:\\s*(.+?)\\s+Po zmianie\\s*:\\s*(.+)$","iu").exec(l.quote);if(!m)continue;const before=dateValue(m[1]),value=dateValue(m[2]);if(before&&value){found={kind,before,value,quote:l.quote,offset:l.offset};break;}}}
-  if(!found){for(const [kind,pattern] of labels){const m=new RegExp("^"+fieldPrefix+"(?:Zmiana\\s+)?"+pattern+"\\s*(?:[:–-]\\s*)?(?:z\\s+)(.+?)\\s+na\\s+(.+)$","iu").exec(l.quote);if(!m)continue;const before=dateValue(m[1]),value=dateValue(m[2]);if(before&&value){found={kind,before,value,quote:l.quote,offset:l.offset};break;}}}
-  if(!found){const direct=parseDirect(l.quote);if(direct)found={...direct,before:null,quote:l.quote,offset:l.offset};}
+  if(!found&&heading&&old?.eligible&&/^\s*$/.test(raw.slice(l.offset+l.quote.length,old.offset))){const value=dateValue(old.quote);if(value){found={kind:heading,before:null,value,offset:l.offset,quote:raw.slice(l.offset,old.offset+old.quote.length)};i++;}}
+  if(!found){for(const {kind,flattened,change} of labelPatterns){const m=flattened.exec(l.text)??change.exec(l.text);if(!m)continue;const before=dateValue(m[1]),value=dateValue(m[2]);if(before&&value){found={kind,before,value,quote:l.quote,offset:l.offset};break;}}}
+  if(!found){const direct=parseDirect(l.text);if(direct)found={...direct,before:null,quote:l.quote,offset:l.offset};}
   if(found){if(rows.length>=limit){limited=true;break;}rows.push(found);}
  }
  return {rows,limited};

@@ -1,5 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {recognizeTenderDates} from "../lib/tenders/date-agent";
+import {detectDocumentFacts} from "../lib/tenders/document-required-facts";
 import type {FactDocument} from "../lib/tenders/document-series";
 const doc=(id:string,title:string,text:string,version=1,source="https://example.test/"+id):FactDocument=>({id,title,version,source_url:source,content_excerpt:text});
 describe("source-bound deadline analysis",()=>{
@@ -34,6 +35,13 @@ describe("source-bound deadline analysis",()=>{
   expect(cyclic.conflicts).toEqual(["offer"]);expect(cyclic.evidence.every(e=>!e.superseded)).toBe(true);
   const a=recognizeTenderDates([doc("a","SWZ","Termin składania ofert: 05.01.2027 09:00"),doc("b","Zmiana","Zmiana terminu składania ofert z 05.01.2027 na 12.01.2027 09:00",1,"")],2,{});
   expect(a.conflicts).toEqual(["offer"]);expect(a.coverage.partial).toBe(true);expect(a.evidence.every(e=>!e.superseded)).toBe(true);
+ });
+ it("ignores dates proposed under a bidder's question, accepts a distinctly labelled answer",()=>{
+  const text="Pytanie nr 1:\nTermin składania ofert: 05.01.2027 09:00\nTermin otwarcia ofert: 05.01.2027 09:15\nOdpowiedź nr 1: Termin składania ofert: 12.01.2027 09:00\nTermin otwarcia ofert: 12.01.2027 09:15";
+  const docs=[doc("d","Wyjaśnienia SWZ",text)];
+  const a=recognizeTenderDates(docs,1,{});expect(a.evidence).toHaveLength(2);expect(a.evidence.every(e=>e.value.day==="2027-01-12")).toBe(true);
+  expect(a.evidence.find(e=>e.kind==="offer")?.quote).toContain("Odpowiedź nr 1:");
+  expect(detectDocumentFacts(docs,1).candidates.some(c=>c.kind==="date")).toBe(false);
  });
  it("rejects invalid date, ambiguous DST, fake requested change, and incomplete coverage",()=>{
   const a=recognizeTenderDates([doc("d","SWZ","Termin składania ofert: 31.02.2027 09:00\nTermin otwarcia ofert: 28.03.2027 02:30\nTermin wizji lokalnej: 31.10.2027 02:30\nTermin zadawania pytań: 05.01.2027?\nTermin związania ofertą: 25.01.2027"),doc("empty","Projekt","")],3,{});
