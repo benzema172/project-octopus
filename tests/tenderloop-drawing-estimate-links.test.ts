@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {validateDrawingLabels,drawingEstimateIndex,buildDrawingMatcher,canCompareQuantity,upsertDrawingEvidence,reverseDrawingEvidence,findProjectPassages,type DrawingPageEvidence} from '../lib/tenders/drawing-estimate-links';
+import {validateDrawingLabels,drawingEstimateIndex,buildDrawingMatcher,canCompareQuantity,upsertDrawingEvidence,reverseDrawingEvidence,findProjectPassages,guardedProjectAiPassages,type DrawingPageEvidence} from '../lib/tenders/drawing-estimate-links';
 import type {EstimateRow,EstimateInput} from '../lib/tenders/estimates';
 const geometry={width:1000,height:500,originalWidth:500,originalHeight:250};
 const label={text:'Płytki podłogowe',start:0,end:16,x:10,y:15,w:100,h:20};
@@ -50,6 +50,15 @@ describe('drawing to estimate evidence',()=>{
   expect(reverseDrawingEvidence([p],{...r,quantity:30},3,'v1')).toHaveLength(0);
   expect(upsertDrawingEvidence([p],{...p,revision:4})).toHaveLength(1);
   expect(upsertDrawingEvidence(Array.from({length:8},(_,i)=>({...p,page:i+1})),{...p,page:9})).toHaveLength(8);
+ });
+ it('guards independent AI project candidates before retrieval, preserves exact source and reports bounds',()=>{
+  const base=drawingEstimateIndex(input).rows[0],r={...base,label:'Ułożenie płytek gresowych na posadzce grubości 8 mm',unit:'m2'};
+  const common={documentId:'doc',title:'Projekt techniczny',version:2,sourceUrl:'https://example.test/project',offset:25,pageLabel:4};
+  const p=(id:string,quote:string,title=common.title)=>({...common,id,quote,title});
+  const selected=guardedProjectAiPassages(r,[p('1','Posadzka ceramiczna 8 mm, 25 m².'),p('2','Ściana z płytek ceramicznych 8 mm.'),p('3','Rozbiórka gresu na posadzce 8 mm.'),p('4','Posadzka gresowa 12 mm.'),p('5','Nie obejmuje układania płytek.'),p('6','Posadzka z paneli 8 mm.'),p('7','Pozycja 24 m3 gresu.'),p('8','Posadzka gresowa 8 mm.','Przedmiar robót')]);
+  expect(selected.passages.map(p=>p.id)).toEqual(['1']);expect(selected.passages[0]).toMatchObject({quote:'Posadzka ceramiczna 8 mm, 25 m².',version:2,pageLabel:4,offset:25});expect(selected.excluded).toBe(7);
+  const many=guardedProjectAiPassages(r,Array.from({length:105},(_,i)=>({...common,id:String(i),offset:i,quote:'Posadzka ceramiczna 8 mm, 25 m².'})));expect(many.eligible).toBe(105);expect(many.passages).toHaveLength(100);expect(many.partial).toBe(true);
+  expect(guardedProjectAiPassages({...r,quantity:-1},[p('1','Posadzka ceramiczna 8 mm.')]).passages).toEqual([]);
  });
  it('reverse quotes preserve exact passage and reject contrary surface',()=>{
   const r=drawingEstimateIndex(input).rows[0],common={documentId:'doc',title:'Projekt',version:2,sourceUrl:null,offset:25,pageLabel:4};
