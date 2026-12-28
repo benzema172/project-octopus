@@ -2,10 +2,11 @@
 import {useEffect,useRef,useState} from "react";
 import {collectSemanticCandidates,fetchSemanticAsset,localSemanticItems,validateSemanticRows,SEMANTIC_BYTES,SEMANTIC_PATH,SEMANTIC_MAX_ITEMS,SEMANTIC_MAX_QUERY,SEMANTIC_MAX_CANDIDATES,type SemanticCoverage,type SemanticIndexPage,type SemanticRow} from "@/lib/tenders/local-semantic";
 import styles from "./TenderLoop.module.css";
+import TenderLocalCrossCheck from "./TenderLocalCrossCheck";
 
 type Scan={coverage:SemanticCoverage;query:string;offset:number;rows:SemanticRow[]};
 export default function TenderSemanticSearch({hasTextFilter,readPage,onSelect}:{hasTextFilter:boolean;readPage:(cursor:string|null,signal:AbortSignal,includeText:boolean)=>Promise<SemanticIndexPage>;onSelect:(id:string)=>void}){
- const [state,setState]=useState<"idle"|"loading"|"ready"|"reading"|"ranking">("idle"),[count,setCount]=useState(0),[query,setQuery]=useState(""),[error,setError]=useState(""),[result,setResult]=useState<{coverage:SemanticCoverage;rows:SemanticRow[]}|null>(null),[includeText,setIncludeText]=useState(false),[progress,setProgress]=useState({done:0,total:0}),[showAll,setShowAll]=useState(false);
+ const [state,setState]=useState<"idle"|"loading"|"ready"|"reading"|"ranking">("idle"),[count,setCount]=useState(0),[query,setQuery]=useState(""),[error,setError]=useState(""),[result,setResult]=useState<{coverage:SemanticCoverage;rows:SemanticRow[];query:string}|null>(null),[includeText,setIncludeText]=useState(false),[progress,setProgress]=useState({done:0,total:0}),[showAll,setShowAll]=useState(false);
  const worker=useRef<Worker|null>(null),abort=useRef<AbortController|null>(null),alive=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|null>(null),scan=useRef<Scan|null>(null);
  function clearTimer(){if(timer.current!==null){clearTimeout(timer.current);timer.current=null;}}
  function release(){abort.current?.abort();abort.current=null;worker.current?.terminate();worker.current=null;scan.current=null;clearTimer();}
@@ -31,7 +32,7 @@ export default function TenderSemanticSearch({hasTextFilter,readPage,onSelect}:{
      current.rows.push(...validateSemanticRows(data.rows,ids));current.offset+=ids.size;
      setProgress({done:current.offset,total:current.coverage.cases.length});
      if(current.offset<current.coverage.cases.length)sendBatch(local,current);
-     else{setResult({coverage:current.coverage,rows:current.rows.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))});scan.current=null;clearTimer();setState("ready");}
+     else{setResult({coverage:current.coverage,query:current.query,rows:current.rows.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))});scan.current=null;clearTimer();setState("ready");}
     }catch{fail("Model zwrócił nieprawidłowe dane.");}}
     else fail("Błąd lokalnych obliczeń modelu.");
    };
@@ -46,7 +47,7 @@ export default function TenderSemanticSearch({hasTextFilter,readPage,onSelect}:{
    const coverage=await collectSemanticCandidates((cursor,signal)=>readPage(cursor,signal,includeText),ctrl.signal,(done,total)=>{if(alive.current&&!ctrl.signal.aborted)setProgress({done,total});});
    if(!alive.current||ctrl.signal.aborted||worker.current!==local)return;
    abort.current=null;
-   if(!coverage.cases.length){clearTimer();setResult({coverage,rows:[]});setState("ready");return;}
+   if(!coverage.cases.length){clearTimer();setResult({coverage,query,rows:[]});setState("ready");return;}
    scan.current={coverage,query,offset:0,rows:[]};setState("ranking");setProgress({done:0,total:coverage.cases.length});sendBatch(local,scan.current);
   }catch(e){if(!ctrl.signal.aborted&&alive.current){abort.current=null;clearTimer();setError(e instanceof Error?e.message:"Nie udało się odczytać indeksu.");setState("ready");}}
  }
@@ -61,6 +62,6 @@ export default function TenderSemanticSearch({hasTextFilter,readPage,onSelect}:{
   {busy&&<p role="status">{state==="reading"?"Wczytano":"Porównano"}: {progress.done} / {state==="reading"?Math.min(progress.total,SEMANTIC_MAX_CANDIDATES):progress.total} <progress value={progress.done} max={Math.max(1,Math.min(progress.total,SEMANTIC_MAX_CANDIDATES))}/></p>}
   {error&&<p role="alert">{error}</p>}
   {result&&<section aria-label="Wynik podobieństwa semantycznego"><p className={result.coverage.complete?styles.notice:styles.muted}><strong>Pokrycie: {result.coverage.cases.length} z {result.coverage.total} rekordów</strong> · {result.coverage.pages} strony pobierania · {result.rows.length} wektorów. {result.coverage.complete?"Pełny zakres filtrów w czasie odczytu.":"Zakres częściowy: limit lub zmiana rejestru. Nie jest to pełny ranking rynku."}</p><p>Podobieństwo cosinusowe −1 do 1 (nie prawdopodobieństwo udziału ani pewność). Im wyższa wartość, tym bliższe znaczenie wg modelu. Wynik orientacyjny.</p>
-   <ol>{(showAll?result.rows:result.rows.slice(0,20)).map(row=>{const found=result.coverage.cases.find(c=>c.id===row.id);return found?<li key={row.id}><button className={styles.button} type="button" onClick={()=>onSelect(row.id)}>{found.title}</button> <strong>{row.score.toFixed(3)}</strong></li>:null;})}</ol>{!result.rows.length&&<p>Nie uzyskano wektorów podobieństwa.</p>}{result.rows.length>20&&<button type="button" className={styles.button} onClick={()=>setShowAll(v=>!v)}>{showAll?"Pokaż 20 najlepszych":`Pokaż wszystkie ${result.rows.length} wyników`}</button>}</section>}
+   <ol>{(showAll?result.rows:result.rows.slice(0,20)).map(row=>{const found=result.coverage.cases.find(c=>c.id===row.id);return found?<li key={row.id}><button className={styles.button} type="button" onClick={()=>onSelect(row.id)}>{found.title}</button> <strong>{row.score.toFixed(3)}</strong></li>:null;})}</ol>{!result.rows.length&&<p>Nie uzyskano wektorów podobieństwa.</p>}{result.rows.length>20&&<button type="button" className={styles.button} onClick={()=>setShowAll(v=>!v)}>{showAll?"Pokaż 20 najlepszych":`Pokaż wszystkie ${result.rows.length} wyników`}</button>}<TenderLocalCrossCheck query={result.query} items={result.coverage.cases.flatMap((_,i,a)=>i%SEMANTIC_MAX_ITEMS===0?localSemanticItems(a.slice(i,i+SEMANTIC_MAX_ITEMS)):[])} dense={result.rows} onStart={()=>{release();setState("idle");}} limit={20} renderCandidate={id=>{const found=result.coverage.cases.find(c=>c.id===id);return found?<button className={styles.button} type="button" onClick={()=>onSelect(id)}>{found.title}</button>:null;}}/></section>}
  </div></details>;
 }
