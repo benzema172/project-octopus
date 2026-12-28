@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { getOptionalEnv } from "../env";
 import { configuredInference } from "./configured-inference";
 import type {InferenceReceipt} from "./inference-budget";
+import {compareSourceExcerpts} from "./ai-crosscheck";
 
 type Tender = { title: string; reference?: string; notes?: string; formal_checklist?: unknown };
 type TenderDocument = { id: string; title: string; source_url?: string | null; content_excerpt?: string | null; version: number };
@@ -19,7 +20,7 @@ const MAX_TOTAL_CHARS = 24_000;
 const MAX_DRAFTS = 12;
 export const LOCAL_DOCUMENT_LIMIT=75,LOCAL_DOCUMENT_CHARS=18000,LOCAL_TOTAL_CHARS=LOCAL_DOCUMENT_LIMIT*LOCAL_DOCUMENT_CHARS,LOCAL_DRAFT_LIMIT=40;
 const MAX_GROUP_OBSERVATIONS=256;
-export type QuestionCoverage={received:number;series:number;localDocuments:number;localChars:number;omitted:{title:string;version:number;reason:string}[];ambiguousSeries:number;groupLimited:boolean;resultLimited:boolean;aiDocuments:number;aiChars:number;aiEnabled:boolean};
+export type QuestionCoverage={received:number;series:number;localDocuments:number;localChars:number;omitted:{title:string;version:number;reason:string}[];ambiguousSeries:number;groupLimited:boolean;resultLimited:boolean;aiDocuments:number;aiChars:number;aiEnabled:boolean;explicitDeadlineChanges?:number};
 const MAX_QUOTE_CHARS = 280;
 
 const headingPatterns: { key: string; topic: string; pattern: RegExp }[] = [
@@ -124,7 +125,25 @@ function itemQuantity(line: string): { key: string; topic: string; value: string
   return { key: `item:${normalize(descriptor)}:${unit}`, topic: `ilość – ${descriptor}`, value: `${toNumber(match[2])} ${unit}` };
 }
 
-function collect(sources: Source[]): Map<string, Observation[]> {
+/** An explicit BZP before/after amendment is not itself an unanswered contradiction.
+ * A third value or a second different amendment remains unresolved. */
+function markedDeadlineChanges(sources:Source[]){
+  return sources.flatMap(source=>{
+    if(!/zmian\p{L}*/iu.test(source.title)&&!/ogłoszenie o zmianie ogłoszenia/iu.test(source.excerpt))return [];
+    const lines=source.excerpt.split(/\r?\n|\r/);const changes:{source:Source;before:string;after:string;quote:string}[]=[];
+    for(let i=0;i<lines.length;i++){
+      if(!/^\s*8\.1\.\)?\s*Termin składania ofert\s*$/iu.test(lines[i]))continue;
+      const fragment=lines.slice(i,i+12).join('\n');
+      if(fragment.length>5000||possibleInstruction.test(fragment))continue;
+      const evidence=compareSourceExcerpts([{label:source.title,fragment}])[0];
+      if(evidence.status!=='revision-change')continue;
+      const before=evidence.evidence.find(row=>row.revisionRole==='before'),after=evidence.evidence.find(row=>row.revisionRole==='after');
+      if(before&&after&&after.quote.length<=MAX_QUOTE_CHARS)changes.push({source,before:before.value,after:after.value,quote:after.quote});
+    }
+    return changes;
+  });
+}
+function collect(sources: Source[],marked=markedDeadlineChanges(sources)): Map<string, Observation[]> {
   const map = new Map<string, Observation[]>();
   for (const source of sources) {
     for (const line of sourceLines(source)) {
@@ -170,6 +189,17 @@ function collect(sources: Source[]): Map<string, Observation[]> {
       }
     }
   }
+  // Only a single unique marked transition can explain the old value; a chain
+  // or competing transition requires a human to confirm which revision applies.
+  const transitions=[...new Set(marked.map(c=>c.before+'|'+c.after))];
+  if(transitions.length===1){
+    const change=marked[0];
+    const retained=(map.get('offers')??[]).filter(o=>o.value!==change.before);
+    retained.push({source:change.source,text:change.quote,key:'offers',topic:'termin składania ofert',value:change.after});
+    map.set('offers',retained);
+  }else if(transitions.length>1){
+    map.set('offers',[...(map.get('offers')??[]),...marked.map(change=>({source:change.source,text:change.quote,key:'offers',topic:'termin składania ofert',value:change.after}))]);
+  }
   return map;
 }
 
@@ -185,6 +215,7 @@ function valuesConflict(a: string, b: string): boolean {
 
 const quoteKey = (q: Quote) => `${q.source.id}\u0000${normalize(q.text)}`;
 const pairKey = (a: Quote, b: Quote) => [quoteKey(a), quoteKey(b)].sort().join("\u0001");
+const dedupe=(identity:string)=>"clarification:"+createHash("sha256").update(identity).digest("hex").slice(0,32);
 
 function describe(q: Quote): string {
   return `${q.source.title} (wersja ${q.source.version}): „${q.text}”`;
@@ -195,21 +226,26 @@ function makeDraft(title: string, a: Quote, b: Quote, prefix: string, identity?:
   return {
     title,
     evidence,
-    body: `${prefix}\n\n${evidence}\n\nProsimy o wskazanie, który zapis jest wiążący dla przygotowania oferty, oraz — jeśli rozbieżność wynika z omyłki — o ujednolicenie dokumentacji.`,
+    body: `${prefix}\n\n„${a.text}” oraz „${b.text}”.\n\nProsimy o wskazanie, który zapis jest wiążący dla przygotowania oferty, oraz o ujednolicenie dokumentacji.`,
     document_id: a.source.id,
-    dedupe_key: `clarification:${createHash("sha256").update(identity ?? pairKey(a, b)).digest("hex").slice(0, 32)}`,
+    dedupe_key: dedupe(identity ?? pairKey(a, b)),
   };
 }
 
-function localDrafts(sources: Source[],already=new Set<string>()): { drafts: TenderQuestionDraft[]; pairs: Set<string>; groupLimited:boolean; resultLimited:boolean } {
+const priority=(key:string)=>key==='offers'?0:key==='perform'||key==='bind'||key==='open'?1:key.startsWith('item:')?2:key==='warranty'?4:3;
+/** Group only comparable alternatives on one exact topic, not every pair of citations. */
+function localDrafts(sources: Source[],already=new Set<string>(),marked=markedDeadlineChanges(sources)): { drafts: TenderQuestionDraft[]; pairs: Set<string>; groupLimited:boolean; resultLimited:boolean } {
   const drafts: TenderQuestionDraft[] = [];
   const pairs = new Set<string>();
   let groupLimited=false;
-  for (const [key, obs] of collect(sources)) {
+  for (const [key, obs] of [...collect(sources,marked)].sort(([a],[b])=>priority(a)-priority(b)||a.localeCompare(b,'pl'))) {
     if(new Set(obs.map(x=>x.value)).size<2)continue;
     const unique=[...new Map(obs.map(x=>[x.source.id+"\0"+x.value,x])).values()].sort((a,b)=>a.source.id.localeCompare(b.source.id)||a.text.localeCompare(b.text));
-    if(unique.length>MAX_GROUP_OBSERVATIONS)groupLimited=true;
+    if(unique.length>MAX_GROUP_OBSERVATIONS){groupLimited=true;continue;}
+    const distinct=[...new Set(unique.map(x=>x.value))].sort();
+    if(distinct.length>6){groupLimited=true;continue;}
     const ordered=unique.slice(0,MAX_GROUP_OBSERVATIONS);
+    const edges:{a:Observation;b:Observation;identity:string}[]=[];
     // Keep an exact pair for every distinct comparison; prefer comparisons across documents.
     for (const preferDifferentSource of [true, false]) {
       for (let i = 0; i < ordered.length; i++) {
@@ -218,15 +254,29 @@ function localDrafts(sources: Source[],already=new Set<string>()): { drafts: Ten
           if ((a.source.id !== b.source.id) !== preferDifferentSource || !valuesConflict(a.value, b.value)) continue;
           const pair = pairKey(a, b);
           const identity = `${key}:${[a.value, b.value].sort().join("|")}`;
-          if (pairs.has(pair) || pairs.has(identity)) continue;
           pairs.add(pair);
-          pairs.add(identity);
-          const draft=makeDraft(`Rozbieżność: ${a.topic}`,a,b,`Prosimy o wyjaśnienie rozbieżności: ${a.topic}.`,identity);
-          if(already.has(draft.dedupe_key))continue;
-          if(drafts.length>=LOCAL_DRAFT_LIMIT)return {drafts,pairs,groupLimited,resultLimited:true};
-          drafts.push(draft);
+          if(edges.some(edge=>edge.identity===identity))continue;
+          edges.push({a,b,identity});
         }
       }
+    }
+    const uncovered=edges.filter(edge=>!already.has(dedupe(edge.identity)));
+    if(!uncovered.length)continue;
+    const values=[...new Set(uncovered.flatMap(({a,b})=>[a.value,b.value]))].sort();
+    // All values must conflict pairwise; different date precision or units are not a group.
+    const clique=uncovered.length===edges.length&&values.length>2&&values.every((a,i)=>values.slice(i+1).every(b=>valuesConflict(a,b)));
+    if(clique){
+      const identity=key+":group:"+values.join("|");
+      if(already.has(dedupe(identity)))continue;
+      const selected=values.map(value=>uncovered.flatMap(e=>[e.a,e.b]).find(o=>o.value===value)!);
+      const topic=selected[0].topic;
+      if(drafts.length>=LOCAL_DRAFT_LIMIT)return {drafts,pairs,groupLimited,resultLimited:true};
+      drafts.push({title:"Rozbieżność: "+topic,evidence:selected.map(describe).join("\n"),body:"Prosimy o wyjaśnienie rozbieżności: "+topic+". W dokumentacji występują wartości: "+values.join("; ")+". Która wartość jest wiążąca dla przygotowania oferty? Prosimy również o ujednolicenie dokumentacji.",document_id:selected[0].source.id,dedupe_key:dedupe(identity)});
+      continue;
+    }
+    for(const {a,b,identity} of uncovered){
+      if(drafts.length>=LOCAL_DRAFT_LIMIT)return {drafts,pairs,groupLimited,resultLimited:true};
+      drafts.push(makeDraft("Rozbieżność: "+a.topic,a,b,"Prosimy o wyjaśnienie rozbieżności: "+a.topic+".",identity));
     }
   }
   return { drafts, pairs, groupLimited, resultLimited:false };
@@ -291,9 +341,10 @@ async function enrichWithGemini(sources: Source[], pairs: Set<string>, capacity:
 
 export async function draftTenderQuestions(_tender: Tender, documents: TenderDocument[],signal?:AbortSignal,report?:(r:InferenceReceipt)=>void,coverageReport?:(r:QuestionCoverage)=>void,alreadySaved:readonly string[]=[]): Promise<TenderQuestionDraft[]> {
   const latest=latestQuestionDocuments(documents),local=currentSources(latest.documents,LOCAL_DOCUMENT_LIMIT,LOCAL_DOCUMENT_CHARS,LOCAL_TOTAL_CHARS),ai=currentSources(latest.documents),already=new Set(alreadySaved);
-  const {drafts,pairs,groupLimited,resultLimited}=localDrafts(local.sources,already);
+  const marked=markedDeadlineChanges(local.sources);
+  const {drafts,pairs,groupLimited,resultLimited}=localDrafts(local.sources,already,marked);
   const aiEnabled=getOptionalEnv("TENDER_QUESTIONS_GEMINI_ENABLED")==="true"&&!!getOptionalEnv("GEMINI_API_KEY")&&(getOptionalEnv("AI_PROVIDER")??"gemini")==="gemini"&&drafts.length<MAX_DRAFTS&&ai.sources.length>0;
-  coverageReport?.({received:documents.length,series:latest.series,localDocuments:local.sources.length,localChars:local.chars,omitted:[...latest.ambiguous.map(d=>({title:d.title.slice(0,130),version:d.version,reason:"Sprzeczne najwyższe wersje serii"})),...local.omitted],ambiguousSeries:latest.ambiguous.length,groupLimited,resultLimited,aiDocuments:aiEnabled?ai.sources.length:0,aiChars:aiEnabled?ai.chars:0,aiEnabled});
+  coverageReport?.({received:documents.length,series:latest.series,localDocuments:local.sources.length,localChars:local.chars,omitted:[...latest.ambiguous.map(d=>({title:d.title.slice(0,130),version:d.version,reason:"Sprzeczne najwyższe wersje serii"})),...local.omitted],ambiguousSeries:latest.ambiguous.length,groupLimited,resultLimited,aiDocuments:aiEnabled?ai.sources.length:0,aiChars:aiEnabled?ai.chars:0,aiEnabled,explicitDeadlineChanges:marked.length});
   const external=(await enrichWithGemini(ai.sources,pairs,MAX_DRAFTS-drafts.length,signal,report)).filter(d=>!already.has(d.dedupe_key));
   return [...drafts,...external];
 }

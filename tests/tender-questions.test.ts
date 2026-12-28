@@ -30,9 +30,11 @@ describe("TenderLoop clarification drafts", () => {
     expect(result.map((row) => row.title)).toEqual(expect.arrayContaining([
       "Rozbieżność: wydajność wywiewu", "Rozbieżność: klasa szczelności kanałów wentylacyjnych", "Rozbieżność: termin składania ofert",
     ]));
-    expect(result.every((row) => row.body.includes(row.evidence) && row.evidence.includes("wersja 1"))).toBe(true);
-    expect(result[0].evidence).toContain("Wydajność wywiewu: 2 020 m³/h.");
-    expect(result[0].evidence).toContain("Wydajność wywiewu: 2060 m3/h.");
+    expect(result.every((row) => !row.body.includes(row.evidence) && row.evidence.includes("wersja 1"))).toBe(true);
+    expect(result[0].title).toContain("termin składania ofert");
+    const airflow=result.find(row=>row.title.includes("wydajność wywiewu"))!;
+    expect(airflow.evidence).toContain("Wydajność wywiewu: 2 020 m³/h.");
+    expect(airflow.evidence).toContain("Wydajność wywiewu: 2060 m3/h.");
     expect((await draftTenderQuestions(tender, [...docs].reverse())).map((row) => row.dedupe_key).sort())
       .toEqual(result.map((row) => row.dedupe_key).sort());
   });
@@ -115,6 +117,33 @@ describe("TenderLoop clarification drafts", () => {
 
   it("has no evidence-backed claims if no excerpt was supplied", async () => {
     expect(await draftTenderQuestions(tender, [doc("a", null), doc("b", "")])).toEqual([]);
+  });
+  it('groups three comparable quantities into one question with literal sources and stable dedupe',async()=>{
+    const docs=[doc('a','Drzwi stalowe EI30 D01: 6 szt.'),doc('b','Drzwi stalowe EI30 D01: 8 szt.'),doc('c','Drzwi stalowe EI30 D01: 10 szt.'),doc('d','Drzwi stalowe EI30 D01: 6 szt.')];
+    const result=await draftTenderQuestions(tender,docs);
+    expect(result).toHaveLength(1);expect(result[0].body).toContain('10 szt; 6 szt; 8 szt');
+    expect(result[0].body).not.toContain('wersja 1');expect(result[0].evidence.split('\n')).toHaveLength(3);
+    expect(await draftTenderQuestions(tender,[...docs].reverse(),undefined,undefined,undefined,[result[0].dedupe_key])).toEqual([]);
+  });
+  it('preserves old pair dedupe, and refuses grouping date-only precision or unrelated quantity descriptors',async()=>{
+    const a=doc('a','Termin składania ofert: 05.01.2027 09:00.'),b=doc('b','Termin składania ofert: 05.01.2027 11:00.');
+    const [existing]=await draftTenderQuestions(tender,[a,b]);
+    expect(await draftTenderQuestions(tender,[a,b,doc('c','Termin składania ofert: 05.01.2027.')],undefined,undefined,undefined,[existing.dedupe_key])).toEqual([]);
+    const grouped=await draftTenderQuestions(tender,[a,b,doc('d','Termin składania ofert: 08.01.2027 11:00.')],undefined,undefined,undefined,[existing.dedupe_key]);
+    expect(grouped).toHaveLength(2);expect(grouped.every(q=>q.dedupe_key!==existing.dedupe_key)).toBe(true);
+  });
+  it('reports an ambiguously broad group instead of generating dozens of permutations',async()=>{
+    const report=vi.fn();const result=await draftTenderQuestions(tender,Array.from({length:7},(_,i)=>doc(String(i),`Drzwi stalowe EI30 D01: ${i+1} szt.`)),undefined,undefined,report);
+    expect(result).toHaveLength(0);expect(report).toHaveBeenCalledWith(expect.objectContaining({groupLimited:true}));
+  });
+  it('does not ask for an explicitly amended BZP deadline; asks about any third conflicting date',async()=>{
+    const original=doc('bzp','8.1.) Termin składania ofert: 2026-12-22 09:00');
+    const amendment={...doc('change','8.1. Termin składania ofert\n\nPrzed zmianą:\n2026-12-22 09:00\n\nPo zmianie:\n2027-01-05 09:00\n\n8.3. Termin otwarcia ofert\n\nPrzed zmianą:\n2026-12-22 09:15\n\nPo zmianie:\n2027-01-05 09:15'),title:'Ogłoszenie o zmianie ogłoszenia'};
+    const current=doc('swz','Termin składania ofert: 05.01.2027 09:00');const report=vi.fn();
+    expect(await draftTenderQuestions(tender,[original,amendment,current],undefined,undefined,report)).toEqual([]);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({explicitDeadlineChanges:1}));
+    const drafts=await draftTenderQuestions(tender,[original,amendment,doc('swz','Termin składania ofert: 08.01.2027 09:00')]);
+    expect(drafts).toHaveLength(1);expect(drafts[0].body).toContain('08.01.2027 09:00');expect(drafts[0].evidence).toContain('2027-01-05 09:00');expect(drafts[0].evidence).not.toContain('09:15');
   });
 });
 

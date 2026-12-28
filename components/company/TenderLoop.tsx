@@ -15,6 +15,7 @@ import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
 import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
+import {formatApprovedQuestion,questionPackets,MAX_QUESTION_PACKET} from "@/lib/tenders/question-packet";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
 import {useContext} from "react";
 import {DraftFormContext,DraftExitContext} from "./tender-draft-context";
@@ -201,7 +202,7 @@ function stripText(value: unknown): string {
   if (value && typeof value === "object") return Object.entries(value).map(([k, v]) => `${k}: ${stripText(v)}`).join("\n");
   return value == null ? "" : String(value);
 }
-function formatQuestion(question: Question) { return [question.title, question.body].filter(Boolean).join("\n\n"); }
+function formatQuestion(question: Question) { return formatApprovedQuestion(question); }
 function Field({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
   return <label className={styles.field + (full ? " " + styles.full : "")}>{label}{children}</label>;
 }
@@ -415,27 +416,27 @@ function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: {
   const phaseAllowsDrafting = ["detailed", "priced"].includes(detail.tender.status);
   const externalUrl = parseURL(detail.tender.procedure_url);
   const approvedQuestions = detail.questions.filter((q) => q.status === "approved");
-  const packet = approvedQuestions.map((q, i) => `${i + 1}. ${formatQuestion(q)}`).join("\n\n");
-  const packetLength = packet.length;
   const coverage=detail.events?.find(e=>e.kind==="question_drafts_generated")?.detail?.coverage;
   const coverageValid=coverage&&[coverage.localDocuments,coverage.series,coverage.localChars,coverage.aiDocuments,coverage.aiChars].every(v=>Number.isSafeInteger(v)&&v>=0)&&Array.isArray(coverage.omitted)&&coverage.omitted.every(d=>d&&typeof d.title==="string"&&typeof d.reason==="string"&&Number.isSafeInteger(d.version));
   const partialQuestions=detail.history?.questions.partial===true;
+  const packageReview=questionPackets(detail.questions,partialQuestions);
   return <section className={`${styles.panel} ${styles.stack}`} aria-label="Pytania do zamawiającego">
     <div className={styles.toolbar}><h2>Pytania do zamawiającego</h2>
       {canWrite && phaseAllowsDrafting && <button className={styles.button} disabled={busy || !detail.documents.some((doc) => doc.content_excerpt?.trim())} onClick={() => void mutate("draftQuestions", { tenderId }, "Zapisano propozycje do przejrzenia. Niczego nie wysłano.")}>Zaproponuj pytania z dokumentów</button>}
     </div>
-    <p className={styles.muted}>Termin według zapisanych danych: {displayDate(detail.tender.questions_deadline)}. Reguły lokalne porównują do 75 aktualnych wyciągów (do 18 tys. znaków każdy), bez przekazywania treści na zewnątrz. Włączone przez administratora wzbogacanie AI pozostaje ograniczone do 12 wyciągów / 24 tys. znaków / 1800 tokenów / 6 s. To nie jest pełna analiza projektu. Zatwierdzenie pozwala skopiować konkretną wersję i przejść na platformę; wysłanie wykonujesz tam we własnym imieniu.</p>
-    {coverageValid&&<details className={styles.auditGroup}><summary>Pokrycie ostatniej analizy · {coverage.localDocuments}/{coverage.series} aktualnych serii</summary><p>Reguły lokalne: {coverage.localChars.toLocaleString("pl-PL")} znaków. Do ewentualnego AI wybrano: {coverage.aiDocuments} wyciągów, {coverage.aiChars.toLocaleString("pl-PL")} znaków.</p>{(coverage.omitted.length>0||coverage.groupLimited||coverage.resultLimited)&&<p className={styles.notice}>Odczyt lub wynik częściowy. Nie oznacza braku innych rozbieżności.{coverage.resultLimited?" Uruchom ponownie, aby sprawdzić kolejne rozbieżności bez powtarzania zapisanych pytań.":""}</p>}{coverage.omitted.length>0&&<ul>{coverage.omitted.slice(0,75).map((d,i)=><li key={i}>{d.title} · v{d.version} · {d.reason}</li>)}</ul>}</details>}
+    <p className={styles.muted}>Termin pytań: {displayDate(detail.tender.questions_deadline)}. Szkice z aktualnych wyciągów mają osobne dowody. Terminy i obmiary są priorytetowe. Zatwierdzasz i wysyłasz samodzielnie.</p>
+    <details><summary>Zakres i limity analizy</summary><p className={styles.muted}>Lokalnie do 75 aktualnych wyciągów, maks. 18 tys. znaków każdy. Wzbogacanie AI tylko jeśli włączone przez administratora: do 12 wyciągów / 24 tys. znaków / 1800 tokenów / 6 s. To nie jest pełna analiza projektu.</p></details>
+    {coverageValid&&<details className={styles.auditGroup}><summary>Pokrycie ostatniej analizy · {coverage.localDocuments}/{coverage.series} aktualnych serii</summary><p>Reguły lokalne: {coverage.localChars.toLocaleString("pl-PL")} znaków. Do ewentualnego AI wybrano: {coverage.aiDocuments} wyciągów, {coverage.aiChars.toLocaleString("pl-PL")} znaków.</p>{(coverage.explicitDeadlineChanges??0)>0&&<p>Rozpoznane oznaczone zmiany terminu BZP: {coverage.explicitDeadlineChanges}. Jednoznaczna para przed/po nie jest sama w sobie nowym pytaniem; sprawdź obowiązującą rewizję.</p>}{(coverage.omitted.length>0||coverage.groupLimited||coverage.resultLimited)&&<p className={styles.notice}>Odczyt lub wynik częściowy. Nie oznacza braku innych rozbieżności.{coverage.resultLimited?" Uruchom ponownie, aby sprawdzić kolejne rozbieżności bez powtarzania zapisanych pytań.":""}</p>}{coverage.omitted.length>0&&<ul>{coverage.omitted.slice(0,75).map((d,i)=><li key={i}>{d.title} · v{d.version} · {d.reason}</li>)}</ul>}</details>}
     {partialQuestions&&<p role="alert" className={styles.notice}>Widok roboczy obejmuje {detail.questions.length}/{detail.history?.questions.total??"?"} pytań. Nie kopiuj częściowego pakietu; użyj pełnej historii.</p>}
     {canApprove && approvedQuestions.length > 0 && !partialQuestions&& <div className={styles.toolbar}>
-      <p className={styles.muted}>Zatwierdzony pakiet: {approvedQuestions.length} pytań · {packetLength.toLocaleString("pl-PL")} / 10 000 znaków.</p>
-      <button type="button" className={styles.button} disabled={packetLength > 10000} onClick={async () => {
+      <p className={styles.muted}>Zatwierdzone: {approvedQuestions.length} pytań · {packageReview.packets.length} pakietów do 10 000 znaków. Bez obcinania treści.</p>
+      {packageReview.packets.map((packet,i)=><div key={packet.start} className={styles.actions}><small>{packageReview.packets.length>1?`Pytania ${packet.start}–${packet.end} · `:""}{packet.text.length.toLocaleString("pl-PL")} / 10 000 znaków</small><button type="button" className={styles.button} onClick={async () => {
         try {
-          await navigator.clipboard.writeText(packet);
-          setCopy({ id: "packet", status: "Skopiowano zatwierdzony pakiet. Niczego nie wysłano." });
+          await navigator.clipboard.writeText(packet.text);
+          setCopy({ id: "packet", status: `Skopiowano pakiet ${i+1}. Niczego nie wysłano.` });
         } catch { setCopy({ id: "packet", status: "Schowek niedostępny. Skopiuj treść ręcznie." }); }
-      }}>Kopiuj zatwierdzony pakiet</button>
-      {packetLength > 10000 && <p className={styles.notice}>Pakiet przekracza 10 000 znaków. Kopiuj pytania osobno; tekst nie zostanie obcięty.</p>}
+      }}>{packageReview.packets.length===1?"Kopiuj zatwierdzony pakiet":`Kopiuj pakiet ${i+1}`}</button></div>)}
+      {packageReview.oversize.length>0&&<p className={styles.notice}>Pytania wymagające skrócenia: {packageReview.oversize.length}. Przekraczają limit po dodaniu numeracji; nie zostały obcięte ani dołączone do pakietu.</p>}
       {copy?.id === "packet" && <p role="status">{copy.status}</p>}
     </div>}
     {!phaseAllowsDrafting && <p className={styles.notice}>Propozycje i nowe szkice są dostępne po drugiej decyzji: „Bierz 2”.</p>}
@@ -458,7 +459,7 @@ function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: {
         {canApprove && editable && phaseAllowsDrafting && <div><button className={styles.button} disabled={busy} onClick={() => void mutate("approveQuestion", { tenderId, questionId: question.id, version: question.version }, "Zatwierdzono tę wersję pytania. Niczego nie wysłano.")}>Zatwierdź wersję {question.version} (bez wysyłki)</button></div>}
         {canApprove && approved && <div className={styles.stack}>
           <div className={styles.actions}>
-            <button type="button" className={styles.button} onClick={async () => {
+            <button type="button" className={styles.button} disabled={formatQuestion(question).length>MAX_QUESTION_PACKET} onClick={async () => {
               try {
                 await navigator.clipboard.writeText(formatQuestion(question));
                 setCopy({ id: question.id, status: "Skopiowano zatwierdzoną wersję." });
@@ -466,6 +467,7 @@ function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: {
             }}>Kopiuj zatwierdzone pytanie</button>
             {externalUrl && sourceLink(externalUrl, "Przejdź na zapisaną platformę")}
           </div>
+          {formatQuestion(question).length>MAX_QUESTION_PACKET&&<small>Treść nie mieści się w limicie 10 000 znaków; wymaga skrócenia.</small>}
           {copy?.id === question.id && <p role="status">{copy.status}</p>}
           {!externalUrl && <p className={styles.notice}>Nie wpisano adresu używanej platformy. Sprawdź ogłoszenie i uzupełnij oficjalny adres.</p>}
           <details>
@@ -483,7 +485,7 @@ function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: {
         </div>}
       </article>;
     })}
-    <TenderCaseHistory<Question> workspaceId={workspaceId} tenderId={tenderId} kind="questions" info={detail.history?.questions} refreshKey={String(detail.events?.[0]?.id??"")} render={q=><><h3>{q.title??"Pytanie"}</h3><p className={styles.body}>{q.body}</p><small>{q.status} · wersja {q.version}</small>{!!q.evidence&&<p>{stripText(q.evidence)}</p>}{canWrite&&q.status==="draft"&&phaseAllowsDrafting&&<details><summary>Edytuj szkic</summary><QuestionForm question={q} tenderId={tenderId} busy={busy} mutate={mutate}/></details>}{canApprove&&q.status==="draft"&&phaseAllowsDrafting&&<button type="button" className={styles.button} disabled={busy} onClick={()=>void mutate("approveQuestion",{tenderId,questionId:q.id,version:q.version},"Zatwierdzono tę wersję pytania. Niczego nie wysłano.")}>Zatwierdź wersję {q.version}</button>}{canApprove&&q.status==="approved"&&<button type="button" className={styles.button} onClick={async()=>{try{await navigator.clipboard.writeText(formatQuestion(q));setCopy({id:q.id,status:"Skopiowano zatwierdzoną wersję."});}catch{setCopy({id:q.id,status:"Skopiuj treść ręcznie."});}}}>Kopiuj zatwierdzone pytanie</button>}{canApprove&&q.status==="approved"&&<details><summary>Zarejestruj faktyczne wysłanie na platformie</summary><form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async e=>{e.preventDefault();const f=e.currentTarget,d=new FormData(f);if(await mutate("recordQuestionSent",{tenderId,questionId:q.id,version:q.version,receipt:formString(d,"receipt")},"Odnotowano ręczne wysłanie."))clearDraft(f);}}><Field label="Potwierdzenie z platformy"><textarea name="receipt" maxLength={1200} required/></Field><label><input type="checkbox" required/> Potwierdzam, że wysłałem tę wersję na platformie.</label><button type="submit" disabled={busy} className={styles.button}>Zapisz potwierdzenie</button></form></details>}{copy?.id===q.id&&<p role="status">{copy.status}</p>}</>}/>
+    <TenderCaseHistory<Question> workspaceId={workspaceId} tenderId={tenderId} kind="questions" info={detail.history?.questions} refreshKey={String(detail.events?.[0]?.id??"")} render={q=><><h3>{q.title??"Pytanie"}</h3><p className={styles.body}>{q.body}</p><small>{q.status} · wersja {q.version}</small>{!!q.evidence&&<p>{stripText(q.evidence)}</p>}{canWrite&&q.status==="draft"&&phaseAllowsDrafting&&<details><summary>Edytuj szkic</summary><QuestionForm question={q} tenderId={tenderId} busy={busy} mutate={mutate}/></details>}{canApprove&&q.status==="draft"&&phaseAllowsDrafting&&<button type="button" className={styles.button} disabled={busy} onClick={()=>void mutate("approveQuestion",{tenderId,questionId:q.id,version:q.version},"Zatwierdzono tę wersję pytania. Niczego nie wysłano.")}>Zatwierdź wersję {q.version}</button>}{canApprove&&q.status==="approved"&&<button type="button" className={styles.button} disabled={formatQuestion(q).length>MAX_QUESTION_PACKET} onClick={async()=>{try{await navigator.clipboard.writeText(formatQuestion(q));setCopy({id:q.id,status:"Skopiowano zatwierdzoną wersję."});}catch{setCopy({id:q.id,status:"Skopiuj treść ręcznie."});}}}>Kopiuj zatwierdzone pytanie</button>}{canApprove&&q.status==="approved"&&<details><summary>Zarejestruj faktyczne wysłanie na platformie</summary><form data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async e=>{e.preventDefault();const f=e.currentTarget,d=new FormData(f);if(await mutate("recordQuestionSent",{tenderId,questionId:q.id,version:q.version,receipt:formString(d,"receipt")},"Odnotowano ręczne wysłanie."))clearDraft(f);}}><Field label="Potwierdzenie z platformy"><textarea name="receipt" maxLength={1200} required/></Field><label><input type="checkbox" required/> Potwierdzam, że wysłałem tę wersję na platformie.</label><button type="submit" disabled={busy} className={styles.button}>Zapisz potwierdzenie</button></form></details>}{copy?.id===q.id&&<p role="status">{copy.status}</p>}</>}/>
     {canWrite && phaseAllowsDrafting && <details><summary>Dodaj pytanie ręcznie</summary><QuestionForm tenderId={tenderId} busy={busy} mutate={mutate} /></details>}
   </section>;
 }
