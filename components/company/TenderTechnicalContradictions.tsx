@@ -2,6 +2,7 @@
 import {useMemo,useState} from "react";
 import {analyzeTechnicalContradictions,TECHNICAL_DOCUMENT_LIMIT,TECHNICAL_ROW_LIMIT,type TechnicalRow} from "@/lib/tenders/technical-contradictions";
 import type {ChatDocument} from "@/lib/tenders/document-chat";
+import TenderProjectBoqAgent from "./TenderProjectBoqAgent";
 import styles from "./TenderLoop.module.css";
 
 const states={difference:"Różne wartości · do sprawdzenia",ambiguous:"Niejednoznaczne dane",agreement:"Zgodne wartości"};
@@ -23,12 +24,13 @@ function Row({row,onDocument}:{row:TechnicalRow;onDocument:(id:string)=>void}){
   {row.state==="difference"&&citations.length===2&&citations[0].documentId!==citations[1].documentId&&<><button type="button" className={styles.button} aria-expanded={draft} onClick={()=>setDraft(v=>!v)}>{draft?"Ukryj szkic":"Przygotuj szkic pytania"}</button>{draft&&<label className={styles.field}>Szkic do sprawdzenia i skopiowania (nic nie zapisano ani nie wysłano)<textarea readOnly value={question} rows={7}/></label>}</>}
  </article>;
 }
-export default function TenderTechnicalContradictions({documents,onDocument}:{documents:readonly ChatDocument[];onDocument:(id:string)=>void}){
+export default function TenderTechnicalContradictions({documents,history,onDocument}:{documents:readonly ChatDocument[];history?:{total:number|null;partial:boolean};onDocument:(id:string)=>void}){
  const [opened,setOpened]=useState(false),[filter,setFilter]=useState<"review"|"all">("review");
  const result=useMemo(()=>opened?analyzeTechnicalContradictions(documents):null,[documents,opened]);
  return <section className={styles.documentSemanticPanel} aria-label="Macierz rozbieżności technicznych">
   <header className={styles.documentSemanticHeader}><div><h3>Macierz rozbieżności technicznych</h3><p>SWZ / projekt / STWiOR / przedmiar · porównanie zapisanych wyciągów.</p></div></header>
   <p className={styles.muted}>Rozpoznawane są jednoznaczne wiersze z identyfikatorem elementu, np. „Rurociąg A1 – DN 100” i „Płyta P1 | grubość: 20 cm”. Porównanie lokalne, bez AI i wysyłania treści. Nie rozstrzyga hierarchii dokumentów ani tego, czy element oznacza ten sam zakres robót.</p>
+  <TenderProjectBoqAgent documents={documents} history={history} onDocument={onDocument}/>
   <button type="button" className={styles.button} aria-expanded={opened} onClick={()=>setOpened(v=>!v)}>{opened?"Zwiń macierz":"Porównaj zapisane wyciągi"}</button>
   {result&&<div className={styles.stack} aria-live="polite">
    <div className={styles.documentSemanticMetrics}><div><small>Różne wartości</small><strong>{result.differences}</strong></div><div><small>Niejednoznaczne</small><strong>{result.ambiguous}</strong></div><div><small>Zgodne</small><strong>{result.agreements}</strong></div></div>

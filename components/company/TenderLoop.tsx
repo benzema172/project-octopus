@@ -382,7 +382,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {canWrite&&<TenderScanOcr key={"ocr:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} busy={busy} onSave={document=>mutate("document",{tenderId:detail.tender.id,document},"Zapisano zaakceptowany wyciąg OCR.")}/>}
     </div></details>}
     <details className={styles.auditGroup} onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open)setTechnicalMounted(true);}}><summary>Kontrola projektu, branż i warunki umowy</summary>{technicalMounted&&<div className={styles.stack}>
-    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} onDocument={onDocument}/>
+    <TenderTechnicalContradictions key={"technical:"+detail.tender.id} documents={detail.documents} history={detail.history?.documents} onDocument={onDocument}/>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={onDocument}/>}
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
 
