@@ -274,3 +274,59 @@
 @media(max-width:720px){.compactLocation>summary,.compactFilters>summary{padding:5px 0}.compactFilters{padding:3px 8px}.compactLocation>summary b,.compactFilters>summary b{font-size:.88rem}.compactLocation>summary small,.compactFilters>summary small{font-size:.72rem}.locationDisclosureBody{gap:6px}}
 
 @media(max-width:720px){.shell[data-detail=false] .centralSearchHeader>div>p:last-child{display:none}}
+
+/* V161: scoped interaction contract for TenderLoop only. Touch targets stay
+   usable without resizing the geographic marker geometry or spare filler. */
+.shell{
+  --tender-control-height:40px;
+  --tender-touch-target:44px;
+  --tender-control-radius:9px;
+  --tender-focus:#6256c8;
+  --tender-success-ink:#245a3d;
+  --tender-review-ink:#70501c;
+  --tender-error-ink:#852d38;
+}
+.shell :is(.button,.primary){border-radius:var(--tender-control-radius)}
+.shell :is(button,input,textarea,select,a,summary):focus-visible{outline:2px solid var(--tender-focus);outline-offset:2px}
+.shell button:disabled{cursor:not-allowed}
+.shell [aria-busy=true] button:disabled,.shell[aria-busy=true] button:disabled{cursor:progress}
+.controlCompact{display:none}
+.controlFull{display:inline}
+.detailToolbar{gap:6px}
+@media (hover:hover) and (prefers-reduced-motion:no-preference){
+  .shell button:not([data-site-range],[data-plan-marker]){transition:background-color 120ms ease-out,border-color 120ms ease-out,color 120ms ease-out,opacity 120ms ease-out}
+}
+@media(max-width:720px){
+  .shell{--tender-control-height:var(--tender-touch-target)}
+  /* Pins have coordinate-based geometry and a separate labelled list. */
+  .shell button:not([data-site-range],[data-plan-marker]){
+    min-block-size:var(--tender-touch-target);min-inline-size:var(--tender-touch-target);box-sizing:border-box
+  }
+  .shell :is(.button,.primary),.shell .quickActions :is(.button,.primary){min-height:var(--tender-touch-target)}
+  .shell :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=range]),select,textarea){
+    min-height:var(--tender-touch-target);font-size:16px;box-sizing:border-box;min-width:0;max-width:100%;
+  }
+  .shell input[type=range]{min-height:var(--tender-touch-target)}
+  /* Keep the native check/radio glyph compact; the associated label is the
+     touch target, including the text, without a new row of oversized icons. */
+  .shell label:has(>input:is([type=checkbox],[type=radio])){
+    min-height:var(--tender-touch-target);min-width:var(--tender-touch-target);box-sizing:border-box;align-items:center;align-content:center;
+  }
+  .shell label:not([class]):has(>input:is([type=checkbox],[type=radio])){display:inline-flex;gap:6px;max-width:100%}
+  .shell input:is([type=checkbox],[type=radio]){width:18px;min-width:18px;height:18px;min-height:18px;flex:none;padding:0;accent-color:var(--tender-accent)}
+
+  .shell details>summary{min-block-size:var(--tender-touch-target);box-sizing:border-box;align-content:center}
+  .shell details>summary:focus-visible{outline-offset:-2px}
+  .shell .centralSearchHeader>div>p:last-child{display:none}
+  .detailToolbar,.detailToolbar>.actions{gap:6px}
+  .detailToolbar .button{padding-inline:9px}
+}
+@media(max-width:480px){
+  .controlFull{display:none}
+  .controlCompact{display:inline}
+}
+@media(prefers-reduced-motion:reduce){
+  .shell *, .shell *::before, .shell *::after{
+    transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;
+  }
+}
