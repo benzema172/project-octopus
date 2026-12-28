@@ -4,7 +4,7 @@ import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {hasDomainAccess} from "@/lib/authorization";
 import {createServiceSupabaseClient} from "@/lib/supabase/service";
 import {marketObservationId} from "@/lib/tenders/market-observation";
-import {PUBLIC_TARIFF_KIND,PUBLIC_TARIFF_LIMIT,PUBLIC_TARIFF_BODY_BYTES,readPublicTariff,parseTariffBatch,tariffCatalog,tariffKey} from "@/lib/tenders/public-tariff-catalog";
+import {PUBLIC_TARIFF_KIND,PUBLIC_TARIFF_LIMIT,PUBLIC_TARIFF_BODY_BYTES,readPublicTariff,parseTariffBatch,tariffCatalog,tariffKey,tariffCivilDate} from "@/lib/tenders/public-tariff-catalog";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 type Authorized={user:NonNullable<Awaited<ReturnType<typeof getRequestUser>>>;workspaceId:string};
@@ -21,7 +21,7 @@ export async function GET(req:Request){try{
  const db=createServiceSupabaseClient(),s=await db.from("tender_events").select("detail",{count:"exact"}).eq("workspace_id",a.workspaceId).eq("kind",PUBLIC_TARIFF_KIND).is("tender_id",null).order("created_at",{ascending:false}).limit(PUBLIC_TARIFF_LIMIT);
  if(s.error||s.count===null)throw Error();
  const data=(s.data??[]).flatMap(e=>{const t=readPublicTariff(e.detail);return t?[t]:[]});
- return reply({groups:tariffCatalog(data,new Date().toISOString().slice(0,10)),records:data.length,total:s.count,partial:s.count>PUBLIC_TARIFF_LIMIT||data.length!==(s.data??[]).length});
+ return reply({groups:tariffCatalog(data,tariffCivilDate()),records:data.length,total:s.count,partial:s.count>PUBLIC_TARIFF_LIMIT||data.length!==(s.data??[]).length});
 }catch{return reply({error:"Nie udało się odczytać rejestru publicznych cen."},500);}}
 export async function POST(req:Request){try{
  if(req.headers.get("sec-fetch-site")==="cross-site"||req.headers.get("origin")&&req.headers.get("origin")!==new URL(req.url).origin)return reply({error:"Żądanie spoza aplikacji."},403);
