@@ -25,7 +25,7 @@ export function reviewSubcontractScope(input:{documents?:readonly Document[];not
  const passages=(v:string)=>v.slice(0,18000).split(/\n+|(?<=[.!?;])\s+/u).map(s=>s.trim()).filter(Boolean).slice(0,160);
  for(const [key,d] of latest){if(ambiguous.has(key)||ineligibleTitle.test(key)||!d.content_excerpt)continue;for(const p of passages(d.content_excerpt)){if(p.length>600)continue;push({kind:"document",origin:d.title+" · wersja "+(d.version??1),excerpt:p,sourceUrl:link(d.source_url)},p,false);}}
  if(input.notes)for(const p of passages(input.notes)){if(p.length<=600)push({kind:"note",origin:"Zapisane notatki postępowania (nie dokument źródłowy)",excerpt:p},p,false);}
- const rows=(input.rows??[]).filter(r=>["boq","design"].includes(r.source));
+ const rows=(input.rows??[]).filter(r=>r.quantity>=0&&["boq","design"].includes(r.source));
  for(const r of rows.slice(0,500)){if(!r.label||r.label.length>600)continue;push({kind:r.source==="boq"?"boq":"design",origin:(r.source==="boq"?"Pozycja przedmiaru":"Pozycja projektu")+" · "+r.id,excerpt:r.label,reference:r.reference??undefined,quantity:Number.isFinite(r.quantity)&&r.quantity>0?r.quantity:undefined,unit:r.unit},r.label,true);}
  return {evidence:result,documentCount:latest.size,rowCount:rows.length,truncated:truncated||rows.length>500||(input.documents?.length??0)>75};
 }

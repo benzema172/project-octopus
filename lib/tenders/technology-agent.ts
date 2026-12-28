@@ -40,7 +40,7 @@ export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:
    }
   }
  }
- const full=rows.filter(r=>r.applies_to.includes("full")),pricedIndex=new Map(priced.map(x=>[x.row.id,x]));
+ const full=rows.filter(r=>r.applies_to.includes("full")&&!r.historical_deduction),pricedIndex=new Map(priced.map(x=>[x.row.id,x]));
  const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost>0?"priced":"zero"};});
   const state:TechReview["state"]=!strong?"context_only":!full.length?"no_estimate":clues.some(r=>r.state==="priced")?"candidate":clues.length?"pending":"no_match";
   const sorted=[...evidence].sort((a,b)=>({explicit:0,conditional:1,negative:2,mention:3}[a.strength]-{explicit:0,conditional:1,negative:2,mention:3}[b.strength]));

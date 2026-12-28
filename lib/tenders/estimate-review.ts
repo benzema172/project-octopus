@@ -1,9 +1,10 @@
+import {signedGrosz} from "./historical-deduction";
 import {calculateEstimates,ESTIMATE_VARIANTS,type EstimateInput,type EstimateRow,type EstimateVariant,type EstimateResult} from "./estimates";
 
 export const variantNames={boq:"Przedmiar",design:"Projekt",full:"Pełny zakres"} as const;
 export const costLabels={material:"Materiały",labor:"Robocizna",equipment:"Sprzęt i najem",transport:"Transport",disposal:"Odbiór i utylizacja",other:"Pozostałe koszty",rounding:"Różnica zaokrągleń"} as const;
 export type CostBreakdown=Record<keyof typeof costLabels,number>;
-const cents=(n:number)=>Math.round(n*100);
+const cents=(n:number)=>signedGrosz(n)??Math.round(n*100);
 const difference=(a:number|null,b:number|null)=>a===null||b===null?null:(cents(b)-cents(a))/100;
 
 /** Breakdown of the confirmed subtotal only; separately reconcile rounding of extended lines. */
@@ -70,6 +71,7 @@ export function compareEstimateRevisions(previous:EstimateInput,current:Estimate
         for(const [key,label] of Object.entries(fieldLabels) as [keyof typeof fieldLabels,string][]){
           if(scalar(p[key])!==scalar(q[key]))changes.push(label);
         }
+        if(JSON.stringify(p.historical_deduction??null)!==JSON.stringify(q.historical_deduction??null))changes.push("Korekta historyczna");
         if(JSON.stringify(p.material_purchase_basis??null)!==JSON.stringify(q.material_purchase_basis??null))changes.push("Historyczna cena materiału i dostawa");
         if(JSON.stringify(p.cost_recipe??null)!==JSON.stringify(q.cost_recipe??null))changes.push("Receptura materiału i robocizny");
         if(JSON.stringify(p.equipment_plan??null)!==JSON.stringify(q.equipment_plan??null))changes.push("Kalkulacja sprzętu");

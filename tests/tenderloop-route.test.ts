@@ -750,3 +750,22 @@ describe("bounded exact revision controller",()=>{
   expect((await GET(new Request(endpoint("2")))).status).toBe(403);expect(mock.service).not.toHaveBeenCalled();
  });
 });
+
+// Signed historical source adjustments are scoped to saved revisions; a negative
+// row without evidence or its matching price basis must never reach INSERT.
+it("persists the exact signed historical deduction and rejects invalid credits before insert", async()=>{
+ const sourceFile="source.xlsx",sourceDate="2026-12-22",price_reference=sourceFile+"; "+sourceDate+"; historyczne",rates={material:2, labor_hours:0,equipment:0,transport:0,disposal:0,other:0};
+ const base={id:"base",label:"Podbudowa 12 cm",unit:"m2",quantity:10,source:"boq",applies_to:["boq","design","full"],reference:"Pozycje, 1",...rates,material:10,pricing_state:"confirmed",price_reference};
+ const adjustment={id:"credit",label:"Korekta grubości",unit:"m2",quantity:-20,source:"boq",applies_to:["boq","design","full"],reference:"Pozycje, 2",...rates,pricing_state:"confirmed",price_reference,historical_deduction:{version:1,sourceFile,sourceDate,sourceSha256:"a".repeat(64),sourceRow:2,baseRowId:"base",sourceReference:"Pozycje, 2",sourceQuantity:-20,sourceLaborRate:30,sourceLineCents:-4000,unit:"m2",rates}};
+ const tender=query({id:tenderId,status:"detailed"}),latest=query(null),builder={insert:vi.fn(),select:vi.fn(),single:vi.fn().mockResolvedValue({data:{revision:1},error:null})};builder.insert.mockReturnValue(builder);builder.select.mockReturnValue(builder);
+ mock.from.mockReturnValueOnce(tender).mockReturnValueOnce(latest).mockReturnValueOnce(builder);
+ const data={...estimate,revision:0,rows:[base,adjustment]};
+ const response=await POST(post({action:"saveEstimate",estimate:data}));
+ expect(response.status).toBe(201);
+ expect(builder.insert).toHaveBeenCalledWith(expect.objectContaining({workspace_id:workspaceId,tender_id:tenderId,revision:1,snapshot:expect.objectContaining({rows:[base,adjustment]})}));
+ for(const row of [{...adjustment,historical_deduction:undefined},{...adjustment,quantity:-30}]){
+  mock.from.mockClear();mock.from.mockReturnValueOnce(query({id:tenderId,status:"detailed"}));
+  const result=await POST(post({action:"saveEstimate",estimate:{...data,rows:[base,row]}}));
+  expect(result.status).toBe(400);expect(mock.from).toHaveBeenCalledExactlyOnceWith("tender_cases");
+ }
+});

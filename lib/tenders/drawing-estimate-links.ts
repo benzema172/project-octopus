@@ -1,3 +1,4 @@
+import {deductionMatchesRow} from "./historical-deduction";
 import {calculateEstimates,type EstimateInput,type EstimateSource} from './estimates';
 import type {LocalDocumentPassage} from './local-document-semantic';
 import {validDrawingOcrProvenance,type OcrRotation} from './drawing-ocr-layout';
@@ -60,14 +61,16 @@ export function drawingEstimateIndex(input:EstimateInput):DrawingEstimateIndex{
  const ids=new Set<string>();
  for(const r of input.rows){
   if(!r||typeof r.id!=='string'||!r.id||ids.has(r.id)||typeof r.label!=='string'||!r.label.trim()||r.label.length>250||
-   typeof r.unit!=='string'||!r.unit.trim()||r.unit.length>24||typeof r.quantity!=='number'||!Number.isFinite(r.quantity)||r.quantity<0||
+   typeof r.unit!=='string'||!r.unit.trim()||r.unit.length>24||typeof r.quantity!=='number'||!Number.isFinite(r.quantity)||(r.quantity<0&&!deductionMatchesRow(r.historical_deduction,r as unknown as Record<string,unknown>))||
    !['boq','design','added'].includes(r.source)||!Array.isArray(r.applies_to))return {revision,rows:[],valid:false};
   ids.add(r.id);
  }
  try{
-  const result=calculateEstimates(input),priced=new Map<string,{unitCost:number;lineCost:number}>();
+  const result=calculateEstimates(input);
+  if(result.issues.some(i=>i.severity==="error"&&i.path.includes("historical_deduction")))return {revision,rows:[],valid:false};
+  const priced=new Map<string,{unitCost:number;lineCost:number}>();
   for(const v of Object.values(result.variants))for(const l of v.rows)if(l.row.pricing_state==='confirmed')priced.set(l.row.id,{unitCost:l.unitCost,lineCost:l.lineCost});
-  return {revision,valid:true,rows:input.rows.map(r=>({id:r.id,label:r.label,reference:r.reference??null,documentRevision:r.document_revision??null,unit:r.unit,quantity:r.quantity,origin:r.source,variants:r.applies_to.filter(v=>['boq','design','full'].includes(v)),
+  return {revision,valid:true,rows:input.rows.filter(r=>!r.historical_deduction).map(r=>({id:r.id,label:r.label,reference:r.reference??null,documentRevision:r.document_revision??null,unit:r.unit,quantity:r.quantity,origin:r.source,variants:r.applies_to.filter(v=>['boq','design','full'].includes(v)),
    unitCost:priced.get(r.id)?.unitCost??null,lineCost:priced.get(r.id)?.lineCost??null}))};
  }catch{return {revision,rows:[],valid:false};}
 }

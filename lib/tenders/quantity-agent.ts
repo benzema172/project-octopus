@@ -45,7 +45,7 @@ export function reviewEstimateQuantities(documents:readonly ChatDocument[],rows:
    a.push({id:d.id+":"+l.offset,documentId:d.id,title:d.title,version:d.version,page:p?.pageLabel??null,offset:l.offset,quote:l.quote,sourceUrl:p?.sourceUrl??chatDocumentLink(d.source_url),label,value:v,unit:hit[3],normalized:u});byLabel.set(key,a);
   }
  }
- const full=rows.filter(r=>r.applies_to.includes("full")),rowLabels=new Map<string,number>();for(const r of full){const k=normalizedLabel(r.label);rowLabels.set(k,(rowLabels.get(k)??0)+1);}
+ const full=rows.filter(r=>r.applies_to.includes("full")&&!r.historical_deduction),rowLabels=new Map<string,number>();for(const r of full){const k=normalizedLabel(r.label);rowLabels.set(k,(rowLabels.get(k)??0)+1);}
  const results:QuantityReview[]=[];
  for(const r of full){
   const k=normalizedLabel(r.label),a=byLabel.get(k)??[];if(!a.length)continue;

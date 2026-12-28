@@ -679,7 +679,7 @@ export async function POST(request:Request){
       const revision=num(data.revision??0,0,1000000,"wersja kosztorysu");
       if(!Number.isInteger(revision)||!Array.isArray(data.rows)||data.rows.length>750)throw new InputError("Nieprawidłowa wersja lub liczba pozycji kosztorysu.");
       const row=(r:unknown)=>{
-        const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","material_purchase_basis","cost_recipe","labor_hours","equipment","equipment_plan","dewatering_plan","transport","transport_plan","soil_balance","disposal","other","note","pricing_state","document_revision","price_reference","full_scope_note","shared_cost_basis"];
+        const x=object(r), keys=["id","label","reference","unit","quantity","source","applies_to","material","material_purchase_basis","cost_recipe","labor_hours","equipment","equipment_plan","dewatering_plan","transport","transport_plan","soil_balance","disposal","other","note","pricing_state","document_revision","price_reference","full_scope_note","shared_cost_basis","historical_deduction"];
         return Object.fromEntries(keys.filter(k=>k in x).map(k=>[k,x[k]]));
       };
       const snapshot={rows:data.rows.map(row),overhead:data.overhead,profit:data.profit,labor_rate:data.labor_rate,scope_checks:data.scope_checks??{},...(data.subcontractor_comparisons===undefined?{}:{subcontractor_comparisons:data.subcontractor_comparisons})};

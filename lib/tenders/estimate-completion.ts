@@ -26,12 +26,13 @@ export function addConfirmedToFull(input:EstimateInput,id:string):EstimateInput{
 export function reviewEstimateCompletion(input:EstimateInput){
   // Scope and pricing gate always uses direct costs; offer markups have no effect on base.
   const result=calculateEstimates({...input,overhead:0,profit:0,scope_checks:input.scope_checks??{}});
+  const deductionIds=new Set(Object.values(result.variants).flatMap(v=>v.rows.filter(l=>l.row.historical_deduction).map(l=>l.row.id)));
   const problems:CompletionProblem[]=result.issues.map(i=>({message:i.message,rowId:i.rowId,variant:i.variant}));
   for(const row of input.rows){
     if(row.source!=="added"&&!row.applies_to.includes(row.source))
       problems.push({message:"Pozycja źródłowa nie należy do swojego wariantu: "+row.label,rowId:row.id,variant:row.source});
     if(row.pricing_state!=="confirmed")problems.push({message:"Potwierdź wszystkie koszty pozycji: "+row.label,rowId:row.id});
-    if(!(row.quantity>0))problems.push({message:"Sprawdź dodatni obmiar pozycji: "+row.label,rowId:row.id});
+    if(!(row.quantity>0)&&!deductionIds.has(row.id))problems.push({message:"Sprawdź dodatni obmiar pozycji: "+row.label,rowId:row.id});
     if(!hasText(row.reference))problems.push({message:"Brak źródła zakresu: "+row.label,rowId:row.id});
     if(!hasText(row.price_reference))problems.push({message:"Brak źródła ceny: "+row.label,rowId:row.id});
     if(components.every(k=>row[k]===0)&&!hasText(row.note))

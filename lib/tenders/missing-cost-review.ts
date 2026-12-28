@@ -31,7 +31,7 @@ const canonicalUnit=(u:string)=>norm(u).replace(/³/g,"3").replace(/²/g,"2").re
 
 /** Read-only, conservative signals from actual FULL rows, not a document audit or price generator. */
 export function reviewMissingCosts(rows:readonly EstimateRow[],priced:readonly EstimateLine[]){
-  const full=rows.filter(r=>r.applies_to.includes("full"));
+  const full=rows.filter(r=>!r.historical_deduction&&r.applies_to.includes("full"));
   const keyed=full.map(row=>({row,text:rowText(row),label:norm(row.label)}));
   if(!keyed.some(x=>excav.test(x.text)))return {checks:[] as MissingCheck[],overlaps:[] as OverlapClue[],truncated:false};
   const pricedMap=new Map(priced.map(x=>[x.row.id,x]));

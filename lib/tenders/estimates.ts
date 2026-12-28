@@ -1,3 +1,4 @@
+import {DEDUCTION_COMPONENTS,deductionMatchesRow,describeHistoricalDeduction,signedGrosz,type HistoricalDeduction} from "./historical-deduction";
 import {validSubcontractPackages,type SubcontractPackage} from "./subcontractor-comparison";
 import {costRecipeMatches,describeCostRecipe,type CostRecipe} from "./cost-recipe";
 import {materialPurchaseBasisMatches,describeMaterialPurchaseBasis,type MaterialPurchaseBasis} from "./material-purchase-basis";
@@ -17,6 +18,8 @@ export interface EstimateRow {
   reference?: string | null;
   unit: string;
   quantity: number;
+  /** Signed quantity copied verbatim from an auditable historical correction. */
+  historical_deduction?: HistoricalDeduction;
   source: EstimateSource;
   applies_to: string[];
   material: number;
@@ -154,8 +157,10 @@ export function calculateEstimates(input: unknown): EstimateResult {
     if (value.source === "added" && memberships.some((v) => v !== "full")) {
       if(!text(value.shared_cost_basis)||value.shared_cost_basis.length>1000||!text(value.reference))detail("applies_to", "Uzupełnienie w wariancie porównawczym wymaga jawnego uzasadnienia wspólnego kosztu i odwołania do źródła.");
     }
+    const deduction=value.historical_deduction===undefined?null:deductionMatchesRow(value.historical_deduction,value);
+    if(value.historical_deduction!==undefined&&!deduction)detail("historical_deduction","Nieprawidłowa korekta historyczna: sprawdź źródło, ilość i składniki.");
     for (const key of ["quantity", ...components] as const) {
-      if (!amount(value[key])) detail(key, "Podaj nieujemną liczbę. Brak wartości nie oznacza zera.",
+      if (!(key==="quantity"&&deduction)&&!amount(value[key])) detail(key, "Podaj nieujemną liczbę. Brak wartości nie oznacza zera.",
         absent(value[key]) ? "missing_value" : "invalid_value");
     }
     if(value.material_purchase_basis!==undefined&&!materialPurchaseBasisMatches(value.material_purchase_basis,{label:value.label,unit:value.unit,quantity:value.quantity,material:value.material,transport:value.transport}))detail("material_purchase_basis","Historyczna cena materiału lub rozliczenie dostawy niezgodne z pozycją. Zweryfikuj ponownie albo odłącz podstawę ceny.");
@@ -200,8 +205,44 @@ export function calculateEstimates(input: unknown): EstimateResult {
     }
   });
 
+  // A correction must have a unique positive priced parent in every signed
+  // variant. Bound aggregate deductions per component, not nominal quantity:
+  // e.g. 145 m² × -2 cm is legitimately -290 m² of a thickness increment.
+  const rejectedDeductions=new Set<string>();
+  const validById=new Map(valid.map(r=>[r.id,r]));
+  const duplicateRowIds=new Set(issues.filter(i=>i.code==="duplicate_id").map(i=>i.rowId));
+  const signedGroups=new Map<string,EstimateRow[]>(),sourceKeys=new Map<string,EstimateRow[]>();
+  const reject=(r:EstimateRow,variant:EstimateVariant,message:string)=>{
+    rejectedDeductions.add(r.id);report("invalid_value","rows.historical_deduction",message,{rowId:r.id,variant});
+  };
+  for(const r of valid.filter(r=>r.historical_deduction)){
+    const d=r.historical_deduction!,base=validById.get(d.baseRowId);
+    for(const variant of ESTIMATE_VARIANTS.filter(v=>r.applies_to.includes(v))){
+      if(!base||duplicateRowIds.has(base.id)||duplicateRowIds.has(r.id)||base.historical_deduction||!(base.quantity>0)||base.unit!==r.unit||base.source!==r.source||!base.applies_to.includes(variant)||base.pricing_state!=="confirmed"||!base.price_reference?.includes(d.sourceFile)||!base.price_reference.includes(d.sourceDate)){
+        reject(r,variant,"Korekta historyczna wymaga jednoznacznej, wycenionej pozycji bazowej z tego samego źródła i wariantu.");continue;
+      }
+      const group=JSON.stringify([base.id,variant]),rows=signedGroups.get(group)??[];rows.push(r);signedGroups.set(group,rows);
+      const sourceKey=JSON.stringify([d.sourceSha256,d.sourceRow,variant]),same=sourceKeys.get(sourceKey)??[];same.push(r);sourceKeys.set(sourceKey,same);
+    }
+  }
+  for(const [key,rows] of signedGroups){
+    const [baseId,variant]=JSON.parse(key) as [string,EstimateVariant],base=validById.get(baseId)!;
+    const extended=(r:EstimateRow)=>signedGrosz(DEDUCTION_COMPONENTS.reduce((a,k)=>a+r[k]*(k==="labor_hours"?Number(cfg.labor_rate):1),0)*r.quantity);
+    const baseCents=extended(base),creditCents=rows.map(extended);
+    if(DEDUCTION_COMPONENTS.some(k=>{const baseAmount=base[k]*base.quantity,credit=rows.reduce((sum,r)=>sum+r[k]*Math.abs(r.quantity),0);return !Number.isFinite(credit)||credit>baseAmount+Math.max(1e-7,Math.abs(baseAmount)*1e-12);})||baseCents===null||creditCents.some(c=>c===null)||creditCents.reduce<number>((total,c)=>total+Math.abs(c??0),0)>baseCents)
+      for(const row of rows)reject(row,variant,"Suma odjęć przewyższa dodatni koszt bazowy w składniku albo po zaokrągleniu.");
+  }
+  for(const [key,rows] of sourceKeys)if(rows.length>1){
+    const variant=JSON.parse(key)[2] as EstimateVariant;
+    for(const row of rows)reject(row,variant,"Powtórzona korekta z tego samego wiersza archiwum w wariancie.");
+  }
+  // If any membership is invalid, exclude this correction everywhere and
+  // block every affected total, never silently omit it from a 'ready' variant.
+  for(const r of valid.filter(r=>rejectedDeductions.has(r.id)))for(const variant of ESTIMATE_VARIANTS.filter(v=>r.applies_to.includes(v)))if(!issues.some(i=>i.rowId===r.id&&i.variant===variant&&i.code==="invalid_value"))
+    report("invalid_value","rows.historical_deduction","Korekta historyczna została wyłączona z powodu rozbieżności w innym wariancie.",{rowId:r.id,variant});
+
   function compute(variant: EstimateVariant): EstimateVariantResult {
-    const selected = valid.filter((row) => row.applies_to.includes(variant));
+    const selected = valid.filter((row) => row.applies_to.includes(variant)&&!rejectedDeductions.has(row.id));
     const pendingRows = pending.filter(row => row.applies_to.includes(variant));
     if (!selected.length && !pendingRows.length) report("empty_variant", "rows", "Wariant nie ma poprawnych pozycji do rozliczenia.", { variant });
     const rows: EstimateLine[] = [];
@@ -211,11 +252,12 @@ export function calculateEstimates(input: unknown): EstimateResult {
     const labor = cfg.labor_rate;
     if (amount(labor)) for (const row of selected) {
       const unitCost = row.material + row.labor_hours * labor + row.equipment + row.transport + row.disposal + row.other;
-      const line = toGrosz(unitCost * row.quantity);
+      const line = row.historical_deduction?signedGrosz(unitCost*row.quantity):toGrosz(unitCost * row.quantity);
       if (!amount(unitCost) || line === null || !Number.isSafeInteger(cents + line)) { overflow("rows", row.id); continue; }
       rows.push({ row, unitCost, lineCost: line / 100 });
       cents += line;
     }
+    if(cents<0)overflow("rows");
     for(const i of duplicateDewateringRows([...valid,...pending],variant))report("pending_scope_check","dewatering_plan","Dwie metody lub pakiety tego samego rodzaju dla tej samej strefy. Rozdziel zakres albo wybierz jeden.",{variant,rowId:i.rowId,relatedRowId:i.prior});
     for(const i of reviewSoilLinks([...valid,...pending],new Set(rows.map(line=>line.row.id)),variant))report("pending_scope_check","soil_balance",i.message,{variant,rowId:i.rowId});
     if(variant==="full"&&cfg.scope_checks!==undefined&&validScopeDecisions(cfg.scope_checks)){
@@ -270,9 +312,9 @@ export function exportEstimateCsv(input: unknown, variant: EstimateVariant): str
     ["ID", "Opis", "Odwołanie", "J.m.", "Ilość", "Źródło", "M/j.m.", "r-g/j.m.", "S/j.m.", "Transport/j.m.", "Utylizacja/j.m.", "Inne/j.m.", "Netto/j.m.", "Netto pozycji", "Uwagi", "Status ceny", "Wersja dokumentu", "Źródło i data ceny", "Rozstrzygnięcie pełnego zakresu"],
     ...result.rows.map(({ row, unitCost, lineCost }) => [
       row.id, row.label, row.reference, row.unit, row.quantity, row.source, row.material, row.labor_hours,
-      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeMaterialPurchaseBasis(row.material_purchase_basis),describeCostRecipe(row.cost_recipe,(input as EstimateInput).labor_rate),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), "Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
+      row.equipment, row.transport, row.disposal, row.other, unitCost, lineCost, [row.note,describeHistoricalDeduction(row.historical_deduction),describeMaterialPurchaseBasis(row.material_purchase_basis),describeCostRecipe(row.cost_recipe,(input as EstimateInput).labor_rate),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), row.historical_deduction?"Korekta ujemna":"Wyceniona", row.document_revision, row.price_reference, row.full_scope_note,
     ]),
-    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeMaterialPurchaseBasis(row.material_purchase_basis),describeCostRecipe(row.cost_recipe,(input as EstimateInput).labor_rate),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
+    ...result.pendingRows.map(row => [row.id, row.label, row.reference, row.unit, row.quantity, row.source, null, null, null, null, null, null, null, null, [row.note,describeHistoricalDeduction(row.historical_deduction),describeMaterialPurchaseBasis(row.material_purchase_basis),describeCostRecipe(row.cost_recipe,(input as EstimateInput).labor_rate),describeEquipmentPlan(row.equipment_plan),describeTransportPlan(row.transport_plan),describeSoilBalance(row.soil_balance),describeDewateringPlan(row.dewatering_plan,(input as EstimateInput).labor_rate)].filter(Boolean).join(" | "), "Brak potwierdzonej ceny", row.document_revision, row.price_reference, row.full_scope_note]),
     [],
     ["Podsumowanie poprawnie wycenionych pozycji", result.pricedSubtotal],
     ["Koszt bezpośredni", result.directCost], ["Podstawa narzutu", result.overheadBase], ["Narzut", result.overheadAmount],

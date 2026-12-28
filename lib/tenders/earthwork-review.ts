@@ -14,7 +14,7 @@ const polish = (value:string)=>value.toLocaleLowerCase("pl-PL").normalize("NFD")
 
 /** A matching entry is a review clue, not proof the price or scope is adequate. */
 export function reviewEarthworks(rows: readonly EstimateRow[]): EarthworkReview[] {
-  const full=rows.filter(row=>row.applies_to.includes("full")).map(row=>({row, text:polish([row.label,row.note].filter(Boolean).join(" "))}));
+  const full=rows.filter(row=>!row.historical_deduction&&row.applies_to.includes("full")).map(row=>({row, text:polish([row.label,row.note].filter(Boolean).join(" "))}));
   if(!full.some(({text})=>excavation.test(text)))return [];
   const earth=full.filter(({text})=>excavation.test(text));
   const explicit=(pattern:RegExp)=>full.some(({text})=>pattern.test(text));
