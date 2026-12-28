@@ -6,19 +6,19 @@ export const INFERENCE_PRESETS = {
 export type InferencePreset=keyof typeof INFERENCE_PRESETS;
 export type Usage={input:number|null;output:number|null;total:number|null};
 export type InferenceReceipt={
-  provider:"openrouter"|"gemini"|"native"|"configured-gemini";
+  provider:"openrouter"|"gemini"|"cloudflare"|"native"|"configured-gemini";
   task:string; model:string; preset:InferencePreset|"fixed"; elapsedMs:number;
   inputChars:number;inputBytes:number;estimatedInputTokens:number|null;fragments:number;
   pages:number|null;outputLimit:number|null;timeLimitMs:number;calls:number|null;callLimit:number;
   generationAttempts:number|null;status:"complete"|"partial"|"failed";
   reason:"completed"|"truncated"|"quota"|"timeout"|"cancelled"|"budget"|"unverified"|"unavailable";
-  usage:Usage;costUsd:number|null;costEvidence:"provider-zero"|"billing-disabled-project"|"local-no-api"|"unknown";
+  usage:Usage;costUsd:number|null;costEvidence:"provider-zero"|"billing-disabled-project"|"cloudflare-free-account"|"local-no-api"|"unknown";
 };
 export const unknownUsage:Usage={input:null,output:null,total:null};
 const int=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
-export function providerUsage(raw:unknown,provider:"openrouter"|"gemini"):Usage{
+export function providerUsage(raw:unknown,provider:"openrouter"|"gemini"|"cloudflare"):Usage{
  const x=raw&&typeof raw==="object"?raw as Record<string,unknown>:{};
- return provider==="openrouter"?{input:int(x.prompt_tokens),output:int(x.completion_tokens),total:int(x.total_tokens)}:{input:int(x.promptTokenCount),output:int(x.candidatesTokenCount),total:int(x.totalTokenCount)};
+ return provider!=="gemini"?{input:int(x.prompt_tokens),output:int(x.completion_tokens),total:int(x.total_tokens)}:{input:int(x.promptTokenCount),output:int(x.candidatesTokenCount),total:int(x.totalTokenCount)};
 }
 export function inputSize(text:string){
  const bytes=new TextEncoder().encode(text).length;
