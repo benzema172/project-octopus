@@ -117,6 +117,7 @@ import TenderFitScore from "./TenderFitScore";
 import {tenderPreference} from "@/lib/tenders/preference-agent";
 import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
 import TenderClarificationImpact from "./TenderClarificationImpact";
+import TenderClarificationSourceImport from "./TenderClarificationSourceImport";
 import {appendImpactLinks} from "@/lib/tenders/clarification-impact";
 import TenderCompanyEvidence from "./TenderCompanyEvidence";
 import TenderQualificationMatrix from "./TenderQualificationMatrix";
@@ -746,6 +747,7 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
           <Field label="Wpływ na zakres lub wycenę"><textarea name="impact" maxLength={3000} required/></Field>
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
+      {canWrite&&["detailed","priced","submitted"].includes(tender.status)&&<TenderClarificationSourceImport key={workspaceId+":"+tender.id} workspaceId={workspaceId} tender={tender} busy={busy} mutate={mutate}/>}
     </section>
     <TenderPlatformMessages key={workspaceId+":"+userId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} tender={tender} canWrite={canWrite}/>
     <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} drawingTargetSequence={drawingTargetSequence} onDrawing={openDrawing} onRow={openRow} onCrossRow={openCrossRow} returnRow={crossReturn} onPdfDraftChange={onPdfDraftChange} onDocument={openDocument} documentTarget={documentTarget} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} cachedPages={drawingPages} onLibraryChange={setDrawingLibrary} />

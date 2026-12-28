@@ -1,3 +1,4 @@
+import {parseClarificationSource,planClarificationSource} from "../../../../lib/tenders/clarification-source";
 import type {InferenceReceipt} from "@/lib/tenders/inference-budget";
 import {WADIUM_BOOK_KEY} from "../../../../lib/tenders/wadium-register";
 import {RENEWAL_KEY} from "../../../../lib/tenders/contract-renewal";
@@ -456,7 +457,7 @@ export async function POST(request:Request){
       await insertEvent(db,workspaceId,row.id,user.id,"case_created");
       return reply({ok:true,tender:row},201);
     }
-    if(!["update","document","recordClarification","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation","freezeOfferPackage","saveSupplyRequest","recordSupplyReply","saveWorkSchedule"].includes(action))
+    if(!["update","document","recordClarification","previewClarificationSource","saveClarificationSource","resolveClarification","saveEstimate","draftQuestions","saveQuestion","approveQuestion","recordQuestionSent","freezeHypotheticalPrice","logMarketOpening","logMarketAward","verifyLocation","setTenderValue","setPlannedValue","setPlannedTenderValue","saveQualificationMatrix","savePreparationTask","assignPreparationTask","saveSwzDocumentTasks","changeCustomPreparation","freezeOfferPackage","saveSupplyRequest","recordSupplyReply","saveWorkSchedule"].includes(action))
       throw new InputError("Nieobsługiwana operacja.");
     const tenderId=uuid(b.tenderId,"przetarg");
     const tender=await findCase(db,workspaceId,tenderId);
@@ -695,6 +696,32 @@ export async function POST(request:Request){
         revision:revision+1,snapshot,author_id:user.id}).select("revision").single());
       if(!saved)throw new Error("Nie zapisano kosztorysu.");
       return reply({ok:true,revision:saved.revision,message:"Zapisano kosztorys – wersja "+saved.revision},201);
+    }
+    if(action==="previewClarificationSource"||action==="saveClarificationSource"){
+      if(!["detailed","priced","submitted"].includes(tender.status))throw new InputError("Import odpowiedzi wymaga istniejącej analizy szczegółowej.",409);
+      const source=parseClarificationSource(b.source,tender);
+      if(!source)throw new InputError("Pakiet źródłowy, numer sprawy lub numerowane odpowiedzi są nieprawidłowe.");
+      const caseVersion=typeof tender.updated_at==="string"?tender.updated_at:new Date(tender.updated_at).toISOString();
+      const documents=checked(await db.from("tender_documents").select("id,version,source_url").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("source_url",source.sourceUrl).order("id",{ascending:true}).limit(9))??[];
+      if(!documents.length||documents.length>8)throw new InputError("Brak jednoznacznego zapisanego dokumentu z tym dokładnym adresem. Najpierw zweryfikuj źródło w dokumentach.",409);
+      const existing=checked(await db.from("tender_events").select("id,detail").eq("workspace_id",workspaceId).eq("tender_id",tenderId).eq("kind","clarification_logged").order("id",{ascending:true}).limit(1001))??[];
+      if(existing.length>1000)throw new InputError("Historia odpowiedzi przekracza bezpieczny zakres importu. Wymaga ręcznej kontroli.",409);
+      const baseline=checked(await db.from("tender_estimate_revisions").select("revision").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+      const plan=planClarificationSource(source,existing),revision=baseline?.revision??0;
+      const digest=hash(JSON.stringify({workspaceId,tenderId,caseVersion,source,documents,plan,revision}));
+      if(action==="previewClarificationSource")return reply({plan,digest,revision,documents:documents.length});
+      if(b.confirmed!==true||b.digest!==digest)throw new InputError("Dane zmieniły się od podglądu. Ponownie sprawdź źródło i plan importu.",409);
+      if(plan.some(item=>item.state==="conflict"))throw new InputError("Sprzeczny istniejący wpis. Nie zapisano żadnych odpowiedzi.",409);
+      const fresh=source.items.filter(item=>plan.some(p=>p.number===item.number&&p.state==="new"));
+      const events=fresh.map(item=>{
+        const h=hash([workspaceId,tenderId,source.sourceSha256,item.number].join("|"));
+        const id=h.slice(0,8)+"-"+h.slice(8,12)+"-5"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20,32);
+        return {id,workspace_id:workspaceId,tender_id:tenderId,actor_id:user.id,kind:"clarification_logged",detail:{title:"Odpowiedź nr "+item.number+" · "+source.sourceFile+" ("+source.sourceDate+")",source_url:source.sourceUrl,excerpt:item.excerpt,impact:item.impact,baseline_revision:revision,source_question_number:item.number,source_sha256:source.sourceSha256,source_date:source.sourceDate,source_file:source.sourceFile,source_procedure_url:source.sourceProcedureUrl,source_documents:documents.map(doc=>({id:doc.id,version:doc.version}))}};
+      });
+      // One atomic insert; the deterministic event primary key prevents parallel
+      // identical source/question imports. A concurrent duplicate rolls back the batch.
+      if(events.length)checked(await db.from("tender_events").insert(events));
+      return reply({ok:true,saved:events.length,existing:plan.length-events.length,message:"Zapisano "+events.length+" odpowiedzi do rozpatrzenia; istniejących "+(plan.length-events.length)+". Bez zmiany ceny lub etapu."},201);
     }
     if(action==="recordClarification"){
       const x=object(b.clarification);
