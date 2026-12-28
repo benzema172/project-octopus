@@ -386,7 +386,7 @@ function DocumentRevisions({ workspaceId, userId, detail, canWrite, busy, mutate
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTechnicalParameters key={"parameter-dictionary:"+detail.tender.id} documents={detail.documents} onDocument={onDocument}/>}
     {["detailed","priced"].includes(detail.tender.status)&&<TenderTradeDependencies key={"trade-dependencies:"+detail.tender.id} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} links={projectMap.list} onDocument={onDocument} onRow={onRow}/>}
 
-    <TenderContractRisk documents={detail.documents}/>
+    <TenderContractRisk documents={detail.documents} history={detail.history?.documents} onDocument={onDocument}/>
     </div>}</details>
     {["detailed","priced"].includes(detail.tender.status)&&<TenderPageAnnotations key={`${userId}:${workspaceId}:${detail.tender.id}`} scope={originalScope(userId,workspaceId,detail.tender.id)} workspaceId={workspaceId} tenderId={detail.tender.id} revision={detail.estimates?.revision??0} documentKey={documentKey} documents={detail.documents} questions={detail.questions} onDocument={onDocument} onRow={onRow} onQuestion={onQuestion}/>}
   </section>;
