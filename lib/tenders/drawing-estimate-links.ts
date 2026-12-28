@@ -1,6 +1,7 @@
 import {deductionMatchesRow} from "./historical-deduction";
 import {calculateEstimates,type EstimateInput,type EstimateSource} from './estimates';
 import type {LocalDocumentPassage} from './local-document-semantic';
+import {scopeDocumentRole} from './scope-agent';
 import {validDrawingOcrProvenance,type OcrRotation} from './drawing-ocr-layout';
 import type {PdfGeometry} from './pdf-page-compare';
 
@@ -42,7 +43,7 @@ function semantics(v:string){
  if(has(t,/^malow|^farb/))f.add('paint');
  if(has(t,/^izolac|^ociepl/))f.add('insulation');
  const zones=new Set<string>();
- if(has(t,/^posadzk|^podlog/))zones.add('floor');
+ if(has(t,/^posadz|^podlog/))zones.add('floor');
  if(has(t,/^scian|^scien/))zones.add('wall');
  if(has(t,/^sufit|^strop/))zones.add('ceiling');
  if(has(t,/^nawierzchni|^chodnik|^jezdni|^plac/))zones.add('outside');
@@ -135,4 +136,30 @@ export function findProjectPassages(row:DrawingCostRow,passages:readonly LocalDo
   }
  }
  return found.sort((a,b)=>a.rank-b.rank||Number(a.passage.id)-Number(b.passage.id)).slice(0,8);
+}
+
+/** AI retrieval candidates only, never evidence of a match. Exclude explicit
+ * contradictions before either model receives text. Scope is bounded and source
+ * roles are title-based; unknown or mixed attributes are not proof. */
+export const PROJECT_AI_PASSAGE_LIMIT=100;
+export function guardedProjectAiPassages(row:DrawingCostRow,passages:readonly LocalDocumentPassage[]){
+ const eligible:{passage:LocalDocumentPassage;overlap:number}[]=[];
+ const q=semantics(row.label),qUnit=unit(row.unit);let checked=0,excluded=0;
+ const seen=new Set<string>();
+ if(row.quantity<0||!row.label.trim()||!qUnit)return {passages:[] as LocalDocumentPassage[],checked,excluded,eligible:0,partial:false};
+ for(const p of passages.slice(0,1200)){
+  checked++;const role=scopeDocumentRole(p.title),s=semantics(p.quote),n=fold(p.quote);
+  const units=new Set([...n.matchAll(/\b\d+(?:[,.]\d+)?\s*(m\^?[23]|mb|m|szt(?:uk[ai]?)?|kpl)\b/gu)].map(m=>unit(m[1])));
+  const key=p.documentId+"\0"+p.version+"\0"+p.offset+"\0"+p.quote;
+  if(!["design","specification","opz","clarification"].includes(role)||p.version===null||p.quote.trim().length<5||p.quote.includes("?")||
+   /\b(?:poza zakresem|nie (?:nalezy|obejmuje|wykonac|przewiduje|wymaga|dopuszcza)|bez (?:wykonan\w*|montaz\w*|dostaw\w*|ukladan\w*|robot\w*))\b/u.test(n)||
+   q.destructive!==s.destructive||(q.zones.size&&s.zones.size&&![...q.zones].some(z=>s.zones.has(z)))||
+   (q.f.size&&s.f.size&&![...q.f].some(f=>s.f.has(f)))||
+   (q.specs.length&&s.specs.length&&q.specs.join('|')!==s.specs.join('|'))||
+   (units.size>0&&(!units.has(qUnit)||units.size>1))||seen.has(key)){excluded++;continue;}
+  seen.add(key);const overlap=[...q.t].filter(t=>s.t.has(t)).length+4*[...q.f].filter(f=>s.f.has(f)).length+2*[...q.zones].filter(z=>s.zones.has(z)).length;
+  eligible.push({passage:p,overlap});
+ }
+ eligible.sort((a,b)=>b.overlap-a.overlap||Number(a.passage.id)-Number(b.passage.id));
+ return {passages:eligible.slice(0,PROJECT_AI_PASSAGE_LIMIT).map(x=>x.passage),checked,excluded,eligible:eligible.length,partial:eligible.length>PROJECT_AI_PASSAGE_LIMIT||passages.length>1200};
 }
