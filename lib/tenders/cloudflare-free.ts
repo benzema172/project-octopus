@@ -11,24 +11,46 @@ export function workspaceCloudflareFreeConfig(workspace:string,env:Record<string
  if(env.TENDERLOOP_CLOUDFLARE_ENABLED!=="true"||env.TENDERLOOP_CLOUDFLARE_WORKSPACE_ID!==workspace||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspace))||!account||!/^[a-f0-9]{32}$/.test(account)||!token(aiToken)||!token(billingToken)||aiToken===billingToken)return null;
  return {account,aiToken:aiToken!,billingToken:billingToken!};
 }
-const denied=()=>new FreeAiError("Nie potwierdzono konta Cloudflare bez subskrypcji płatnej i metod płatności. Nie wysłano tekstu.",409);
+const denied=(reason:string)=>new FreeAiError("Nie potwierdzono konta Cloudflare bez subskrypcji płatnej i metod płatności ("+reason+"). Nie wysłano tekstu.",409);
 async function read(config:Config,path:string,credential:string,fetcher:typeof fetch,max=256*1024){
- const data=object(await boundedJson(await fetcher(BASE+config.account+path,{method:"GET",headers:{Authorization:"Bearer "+credential},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(6000)}),max));
- if(data.success!==true||!Array.isArray(data.errors)||data.errors.length!==0||!Array.isArray(data.result))throw denied();
+ const stage=path.startsWith("/subscriptions")?"subskrypcje":path.startsWith("/payment-methods")?"metody płatności":"katalog modeli";
+ const response=await fetcher(BASE+config.account+path,{method:"GET",headers:{Authorization:"Bearer "+credential},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(6000)});
+ if(!response.ok){await response.body?.cancel().catch(()=>{});throw denied(stage+": HTTP "+response.status);}
+ const data=object(await boundedJson(response,max));
+ if(data.success!==true||!Array.isArray(data.result)||!Array.isArray(data.errors)||data.errors.length!==0)throw denied(stage+": niepoprawne potwierdzenie API");
  return data;
 }
-// New standalone accounts default to Workers Free: any unknown subscription,
-// contract, payment method, missing response, or incomplete list denies inference.
-// Never return payment details, raw billing responses, or token material.
+// On a fresh standalone account Cloudflare defaults to Workers Free if no
+// subscription is present. Validate successful first-page empty lists; the
+// optional pagination object may omit fields, but contradictory fields deny.
+// Never return raw payment data, subscription identifiers, names or tokens.
 export async function verifyCloudflareFree(config:Config,fetcher:typeof fetch){
- function emptyComplete(data:Record<string,unknown>){
-   const rows=data.result as unknown[],info=object(data.result_info);
-   return rows.length===0&&(data.result_info===undefined||(info.page===1&&info.count===0&&info.total_count===0));
+ function emptyComplete(data:Record<string,unknown>,stage:string){
+   const rows=data.result as unknown[];
+   if(rows.length){
+     if(stage==="subskrypcje"){
+       // Only bounded provider plan code, never ID of a user's subscription,
+       // name, billing address, account or payment data. Unknown codes never
+       // convert into approved free tiers.
+       const summary=rows.slice(0,5).map(row=>{
+         const x=object(row),plan=object(x.rate_plan),id=typeof plan.id==="string"&&/^[A-Za-z0-9_-]{1,40}$/.test(plan.id)?plan.id:"nieznany";
+         const price=x.price===0?"0":typeof x.price==="number"&&x.price>0?"dodatnia":"nieustalona";
+         return id+" / cena "+price;
+       }).join(", ");
+       throw denied(stage+": "+rows.length+" pozycji; "+summary);
+     }
+     throw denied(stage+": wykryto metodę płatności");
+   }
+   if(data.result_info!==undefined){
+     if(!data.result_info||typeof data.result_info!=="object"||Array.isArray(data.result_info))throw denied(stage+": niepoprawne metadane paginacji");
+     const info=object(data.result_info);
+     if((info.page!==undefined&&info.page!==1)||(info.count!==undefined&&info.count!==0)||(info.total_count!==undefined&&info.total_count!==0)||(info.total_pages!==undefined&&info.total_pages!==0&&info.total_pages!==1))throw denied(stage+": niepełna lub sprzeczna strona");
+   }
  }
  const subs=await read(config,"/subscriptions?page=1&per_page=50",config.billingToken,fetcher);
- if(!emptyComplete(subs))throw denied();
+ emptyComplete(subs,"subskrypcje");
  const payments=await read(config,"/payment-methods?page=1&per_page=50",config.billingToken,fetcher);
- if(!emptyComplete(payments))throw denied();
+ emptyComplete(payments,"metody płatności");
 }
 // Current account-scoped catalog. Allow only reviewed text models known to be
 // available on Free; Cloudflare rejects paid-only models and exhausted Free quotas.

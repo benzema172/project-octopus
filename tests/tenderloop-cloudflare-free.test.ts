@@ -55,3 +55,15 @@ describe("Cloudflare Free fail-closed account boundary",()=>{
   }
  });
 });
+it("accepts documented optional pagination fields only for a complete empty first page",async()=>{
+ const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(envelope([],{page:1,count:0,per_page:50})).mockResolvedValueOnce(envelope([],{count:0})).mockResolvedValueOnce(models());
+ expect(await cloudflareFreeCatalog(config,fetcher)).toHaveLength(CLOUDFLARE_FREE_MODELS.length);
+});
+it("sanitizes billing diagnostics and provides actual safe reason without inference",async()=>{
+ const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(models()).mockResolvedValueOnce(envelope([{id:"sensitive-subscription-id",rate_plan:{id:"WORKERS_PAID",public_name:"sensitive"},price:5,address:"sensitive"}]));
+ await expect(runCloudflareFree(input,config,fetcher)).rejects.toThrow("subskrypcje: 1 pozycji; WORKERS_PAID / cena dodatnia");
+ expect(fetcher).toHaveBeenCalledTimes(2);
+ const second=vi.fn<typeof fetch>().mockResolvedValueOnce(models()).mockResolvedValueOnce(empty()).mockResolvedValueOnce(envelope([{id:"private-card-id"}]));
+ try{await runCloudflareFree(input,config,second);throw Error("unexpected")}catch(e){expect(String(e)).toContain("wykryto metodę płatności");expect(String(e)).not.toContain("private-card-id")}
+ expect(second).toHaveBeenCalledTimes(3);
+});
