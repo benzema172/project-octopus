@@ -17,7 +17,7 @@ export default function TenderTechnologyEvidence({documents,history,rows,priced,
  const attention=result?.items.filter(x=>x.state==="no_match"||x.state==="pending"||x.state==="no_estimate").length;
  return <details className={s.scopeCheck} aria-label="Kontrola robót technologicznych" onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open)setActive(true);}}>
   <summary><strong>Roboty technologiczne — kontrola na podstawie dokumentów</strong>{result&&` · ${attention} do sprawdzenia`}</summary>
-  <p className={base.muted}>Lokalne porównanie wymagań z aktualnych zapisanych wyciągów projektu, specyfikacji i OPZ/PFU z pozycjami FULL. Wskazania nie są potwierdzeniem obowiązku, obmiaru lub ceny.</p>
+  <p className={base.muted}>Lokalne porównanie wymagań z aktualnych zapisanych wyciągów projektu, specyfikacji, OPZ/PFU oraz oznaczonych odpowiedzi zamawiającego z pozycjami FULL. Wskazania nie są potwierdzeniem obowiązku, obmiaru lub ceny.</p>
   {result&&<div className={base.stack}>
    <small>{result.readable}/{result.series} serii z czytelnym wyciągiem · {result.fullRows} pozycji FULL. {result.partial?"Odczyt częściowy.":"Przejrzano zapisane wyciągi."}</small>
    {!result.readable&&<p className={base.notice}>Brak czytelnych wyciągów projektu lub specyfikacji. Nie można ustalić wymaganych robót.</p>}

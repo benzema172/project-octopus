@@ -35,3 +35,10 @@ it("renders actual component, source and anchors without inventing scope or pric
  expect(html).toContain("Możliwy wspólny obmiar");expect(html).toContain("Nie ma wyceny");
  expect(html).toContain("Nie zmieniamy obmiaru ani cen.");
 });
+it("distinguishes excavation labour mentioning haul/disposal from the actual separate fund; notes are not paid scope",()=>{
+ const a=row("a","Wykopy z wywozem na składowisko",{labor_hours:0.16,reference:"D058"}),b=row("b","Wywóz czystej ziemi",{transport:280,unit:"kurs",quantity:202}),c=row("c","Bramowa taryfa czystej ziemi modelowo",{disposal:60,unit:"t",quantity:4838.31}),d=row("d","Montaż przewodu",{labor_hours:1,note:"Wykop, najem pomp oraz odbiór urobku poza ceną."}),e=row("e","Systemowe boksy do wykopów",{equipment:800,unit:"box-mies.",quantity:8});
+ const r=reviewMissingCosts([a,b,c,d,e],[line(a,96),line(b,56560),line(c,290298.6),line(d,600),line(e,6400)]);const get=(key:string)=>r.checks.find(c=>c.key===key)?.clues??[];
+ expect(get("haul").find(c=>c.row.id==="a")).toMatchObject({state:"zero",component:"transport"});expect(get("fees").find(c=>c.row.id==="a")).toMatchObject({state:"zero",component:"disposal"});
+ expect(get("haul").find(c=>c.row.id==="b")?.state).toBe("priced");expect(get("fees").find(c=>c.row.id==="c")?.state).toBe("priced");
+ expect(get("pump_hire").some(c=>c.row.id==="d")).toBe(false);expect(get("shoring").find(c=>c.row.id==="e")?.state).toBe("priced");
+});
