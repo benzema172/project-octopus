@@ -74,5 +74,5 @@ function Editor({workspaceId,tenderId,checklist,deadline,canWrite,busy,pending,o
 }
 export default function TenderSwzDocumentTasks(props:Props){
  const [open,setOpen]=useState(false);const prior=readSwzTaskBook(props.checklist);
- return <section className={styles.panel} aria-label="Wykaz dokumentów SWZ" style={{minWidth:0,maxWidth:"100%"}}><h3>Wykaz dokumentów SWZ {prior?" · "+prior.tasks.length+" zapisanych":""}</h3><button className={styles.button} type="button" onClick={()=>setOpen(!open)}>{open?"Zamknij wykaz":"Otwórz generator dokumentów"}</button>{open&&<Editor {...props} result={generateSwzCandidates(props.documents)}/>}</section>;
+ return <section id="tender-swz-tasks" tabIndex={-1} className={styles.panel} aria-label="Wykaz dokumentów SWZ" style={{minWidth:0,maxWidth:"100%"}}><h3>Wykaz dokumentów SWZ {prior?" · "+prior.tasks.length+" zapisanych":""}</h3><button className={styles.button} type="button" onClick={()=>setOpen(!open)}>{open?"Zamknij wykaz":"Otwórz generator dokumentów"}</button>{open&&<Editor {...props} result={generateSwzCandidates(props.documents)}/>}</section>;
 }

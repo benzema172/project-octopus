@@ -728,3 +728,25 @@ describe("TenderLoop detail history",()=>{
   expect(response.status).toBe(200);expect(history.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(history.eq).toHaveBeenCalledWith("tender_id",tenderId);expect(history.range).toHaveBeenCalledWith(150,179);expect(await response.json()).toMatchObject({total:151,page:5,size:30,hasMore:false,rows:[{id:"q"}]});
  });
 });
+
+describe("bounded exact revision controller",()=>{
+ const endpoint=(revision:string)=>url+"?workspaceId="+workspaceId+"&tenderId="+tenderId+"&format=estimate-readiness&revision="+revision;
+ it("reads only the latest scoped snapshot and returns only aggregate states",async()=>{
+  const tender=query({id:tenderId,status:"detailed"}),latest=query({revision:2,created_at:"2026-12-27T15:00:00Z",snapshot:{...estimate,rows:[]}});
+  mock.from.mockReturnValueOnce(tender).mockReturnValueOnce(latest);
+  const r=await GET(new Request(endpoint("2")));expect(r.status).toBe(200);
+  const data=await r.json();expect(data.readiness).toMatchObject({revision:2,status:"incomplete",variants:[{variant:"boq",directCost:null},{variant:"design",directCost:null},{variant:"full",directCost:null}]});
+  expect(data.readiness.snapshot).toBeUndefined();expect(data.readiness.variants[0].rows).toBeUndefined();
+  expect(latest.eq.mock.calls).toEqual([["workspace_id",workspaceId],["tender_id",tenderId]]);expect(latest.limit).toHaveBeenCalledWith(1);
+ });
+ it("refuses stale revision and early phases",async()=>{
+  mock.from.mockReturnValueOnce(query({id:tenderId,status:"detailed"})).mockReturnValueOnce(query({revision:3,snapshot:estimate}));
+  expect((await GET(new Request(endpoint("2")))).status).toBe(409);
+  mock.from.mockClear();mock.from.mockReturnValueOnce(query({id:tenderId,status:"formal"}));
+  expect((await GET(new Request(endpoint("2")))).status).toBe(409);expect(mock.from).toHaveBeenCalledTimes(1);
+ });
+ it("denies access before opening database",async()=>{
+  mock.access.mockResolvedValue(false);
+  expect((await GET(new Request(endpoint("2")))).status).toBe(403);expect(mock.service).not.toHaveBeenCalled();
+ });
+});

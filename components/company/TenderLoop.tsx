@@ -1,4 +1,6 @@
 "use client";
+import {readSwzTaskBook,swzBookCurrent} from "@/lib/tenders/swz-document-tasks";
+import {readFreezeHistory,freezeCurrent} from "@/lib/tenders/offer-package-freeze";
 import TenderRoadAccess from "./TenderRoadAccess";
 import TenderIntentAssistant from "./TenderIntentAssistant";
 import TenderDiscussions,{TenderMentionInbox} from "./TenderDiscussions";
@@ -13,7 +15,7 @@ import TenderDeadlineBadge from "./TenderDeadlineBadge";
 import {localDate,dateForApi,deadlineFormPatch} from "../../lib/tenders/deadline-form";
 import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan,BulkRequestError,type BulkTarget,type BulkSelection,type BulkOutcome} from "./tender-bulk-cases";
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
-import {factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
+import {requiredFacts,factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import {formatApprovedQuestion,questionPackets,MAX_QUESTION_PACKET} from "@/lib/tenders/question-packet";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
@@ -420,7 +422,7 @@ function Questions({ workspaceId,detail, canWrite, canApprove, busy, mutate }: {
   const coverageValid=coverage&&[coverage.localDocuments,coverage.series,coverage.localChars,coverage.aiDocuments,coverage.aiChars].every(v=>Number.isSafeInteger(v)&&v>=0)&&Array.isArray(coverage.omitted)&&coverage.omitted.every(d=>d&&typeof d.title==="string"&&typeof d.reason==="string"&&Number.isSafeInteger(d.version));
   const partialQuestions=detail.history?.questions.partial===true;
   const packageReview=questionPackets(detail.questions,partialQuestions);
-  return <section className={`${styles.panel} ${styles.stack}`} aria-label="Pytania do zamawiającego">
+  return <section id="tender-question-panel" tabIndex={-1} className={`${styles.panel} ${styles.stack}`} aria-label="Pytania do zamawiającego">
     <div className={styles.toolbar}><h2>Pytania do zamawiającego</h2>
       {canWrite && phaseAllowsDrafting && <button className={styles.button} disabled={busy || !detail.documents.some((doc) => doc.content_excerpt?.trim())} onClick={() => void mutate("draftQuestions", { tenderId }, "Zapisano propozycje do przejrzenia. Niczego nie wysłano.")}>Zaproponuj pytania z dokumentów</button>}
     </div>
@@ -640,7 +642,17 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
   useEffect(()=>{if(view!=="questions"||!annotationQuestionTarget.current)return;const id=annotationQuestionTarget.current;annotationQuestionTarget.current=null;document.getElementById(id)?.scrollIntoView({block:"start"});},[view]);
   const change = (status: Phase) => void mutate("update", { tenderId: tender.id, caseVersion:tender.updated_at, patch: { status } }, `Zapisano etap: ${PHASES[status].toLowerCase()}.`);
   const actions=tenderDecisionActions(tender.status,tender.formal_checklist).filter(([to])=>!["detailed","submitted"].includes(to)||canApprove);
-  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return;if(!confirmExit())return;onFeedbackClear();if(next==="estimate")setEstimateTarget(null);if(next==="documents"){setDrawingTarget(null);setDocumentTarget(null);}setCrossReturn(null);setNavigationIssue("");setView(next);};
+  const navigateDetail=(next:TenderDetailView)=>{if(next===view)return true;if(!confirmExit())return false;onFeedbackClear();if(next==="estimate")setEstimateTarget(null);if(next==="documents"){setDrawingTarget(null);setDocumentTarget(null);}setCrossReturn(null);setNavigationIssue("");setView(next);return true;};
+  const briefFocus=useRef<{view:TenderDetailView;anchor:string}|null>(null);
+  const focusBriefAnchor=(anchor:string)=>{const node=document.getElementById(anchor);if(node){node.focus({preventScroll:true});node.scrollIntoView({block:"start"});}};
+  useEffect(()=>{const target=briefFocus.current;if(!target||view!==target.view)return;briefFocus.current=null;focusBriefAnchor(target.anchor);},[view]);
+  const navigateBrief=(target:TenderDetailView,anchor="tender-formal-details")=>{if(target===view){focusBriefAnchor(anchor);return;}if(navigateDetail(target))briefFocus.current={view:target,anchor};};
+  const book=readSwzTaskBook(tender.formal_checklist),packageHistory=readFreezeHistory(tender.formal_checklist),pendingCount=detail.pendingClarifications?.length??null;
+  const documentsComplete=detail.history?.documents.partial===false&&detail.history.documents.total===detail.documents.length;
+  const bookCurrent=documentsComplete&&swzBookCurrent(book,projectDocumentKey(detail.documents),tender.offer_deadline)&&pendingCount===0;
+  const packageCurrent=bookCurrent&&packageHistory?.some(record=>freezeCurrent(record,book,detail.estimates?.revision??0,0,now));
+  const evidence={book:bookCurrent?"current":!documentsComplete||pendingCount===null?"unknown":book?"stale":"missing",package:packageCurrent?"current":packageHistory===null||!documentsComplete||pendingCount===null?"unknown":packageHistory?.length?"stale":"missing"} as const;
+  const latestDocAt=detail.documents.reduce<string|null>((latest,d)=>d.created_at&&Number.isFinite(Date.parse(d.created_at))&&(!latest||Date.parse(d.created_at)>Date.parse(latest))?d.created_at:latest,null);
   const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
   const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
   return <div className={styles.stack}>
@@ -670,11 +682,11 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>navigateDetail(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
-    <section className={styles.panel}><TenderRequiredFactRow tender={tender} detected={detectedFacts}/><TenderDocumentFacts workspaceId={workspaceId} tenderId={tender.id} documentKey={documentKey} count={detail.documents.length} visibleDocumentIds={detail.documents.map(d=>d.id)} onDocument={openDocument} onScopeEvidence={setScopeObservation}/></section>
-    <TenderDecisionBrief input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:detail.pendingClarifications?.length??0,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0}} now={now} onNavigate={target=>{if(target==="decision")document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"});else navigateDetail(target);}}/>
+    <section id="tender-required-fact-detail" tabIndex={-1} className={styles.panel}><TenderRequiredFactRow tender={tender} detected={detectedFacts}/><TenderDocumentFacts workspaceId={workspaceId} tenderId={tender.id} documentKey={documentKey} count={detail.documents.length} visibleDocumentIds={detail.documents.map(d=>d.id)} onDocument={openDocument} onScopeEvidence={setScopeObservation}/></section>
+    <TenderDecisionBrief workspaceId={workspaceId} tenderId={tender.id} caseVersion={tender.updated_at??""} input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:pendingCount,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0,facts:requiredFacts(tender),history:detail.history,excerptCount:detail.documents.filter(d=>d.content_excerpt?.trim()).length,scopeState:currentScope?.state??(detail.documents.length?"pending":"unavailable"),scopePartial:currentScope?.scope?.coverage.partial,evidence,latestDocumentAt:latestDocAt,sourceRevisionAt:tender.source_revision_published_at}} now={now} onNavigate={navigateBrief}/>
     <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <TenderNoticePlanEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
-    <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" aria-label="Szczegóły postępowania">
+    <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" tabIndex={-1} aria-label="Szczegóły postępowania">
       <h3>Status udziału i dane formalne</h3>
       <dl className={styles.facts}>
         <Fact title="Numer referencyjny">{tender.reference}</Fact><Fact title="Zamawiający">{tender.buyer}</Fact>
