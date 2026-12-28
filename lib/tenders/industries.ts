@@ -42,6 +42,14 @@ const commodity = /^(?:sukcesywn[a-z]* )?(?:dostaw|zakup|sprzedaz)[a-z]* (?:ener
 const medicalTransport = /\b(?:transport[a-z]* sanitarn[a-z]*|transport[a-z]* medyczn[a-z]*|przewoz[a-z]* (?:sanitarn[a-z]*|pacjent[a-z]*|szpiku)|transport[a-z]* (?:szpiku|pacjent[a-z]*))\b/u;
 const technicalWorks=/\b(?:budow|przebudow|rozbudow|moderniz|remon|montaz|instalac|wymian|napraw|robot[a-z]* budowlan)/u;
 const isMedicalService=(title:string)=>medicalTransport.test(title)&&!technicalWorks.test(title)&&!designTitle.test(title);
+// A vehicle's electric propulsion is not an electrical building installation.
+// Direct rolling-stock servicing (official TED 884990-2026, CPV 50222000)
+// must not match only because the vehicle is called electrical. Limit the
+// title-only rule to repair/maintenance of the vehicle itself, not its depot,
+// track, traction power or other fixed infrastructure.
+const rollingStockService = /^(?:(?:wykonan|swiadczen)[a-z]* (?:uslug[a-z]* )?)?(?:napraw|konserwacj|serwis|utrzyman|przeglad)[a-z]* (?:(?:okresow[a-z]*|rewizyjn[a-z]*|glown[a-z]*|planow[a-z]*|technicz[a-z]*|[0-9]+|p[1-5]|tym|na|poziom[a-z]*|utrzyman[a-z]*|i|oraz|konserwacj[a-z]*|napraw[a-z]*) ){0,12}(?:lokomotyw(?:a|y|e|ami|ach)?|wagon(?:u|y|ow|ami|ach)?|tabor[a-z]* kolejow[a-z]*|pojazd[a-z]* szynow[a-z]*)\b/u;
+const fixedRailInfrastructure = /\b(?:instalacj|infrastruktur|torowisk|trakcji|sieci trakcyjn|lokomotywown|hala|hali|depo|rozdzieln|podstacj|budyn)[a-z]*\b/u;
+const isRollingStockService = (title: string) => rollingStockService.test(title) && !fixedRailInfrastructure.test(title);
 const sanitary = /\b(?:sanitarn|wodociag|kanaliz|przepompown|pompown|oczyszczal|hydrant|wod kan|instalacj[a-z]* (?:wodn|gazow)|uzdatnian[a-z]* wod|stacj[a-z]* uzdatnian|sieci[a-z]* gazow|odwodnien)/u;
 const electrical = /\b(?:elektrycz|elektroenerget|oswietleni|rozdzieln|fotowolta|stacj[a-z]* transformator|zasilani[a-z]* elektrycz)/u;
 const hvac = /\b(?:wentylacj|klimatyzacj|hvac\b|kotlown|pompa ciepla|pompy ciepla|pomp ciepla|sie(?:c|ci)[a-z]* ciepl|ogrzewan|wezl[a-z]* ciepl|centraln[a-z]* ogrzew)/u;
@@ -53,7 +61,7 @@ const hardWideRoad = /\b(?:autostrad|obwodnic|wez(?:el|l)[a-z]* (?:przesiadk|dro
 export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry[] {
   const title = words(notice.title ?? "");
   const codes = (notice.cpv ?? []).flatMap((cpv) => typeof cpv === "string" && /^\d{8}(?:-\d)?$/.test(cpv.trim()) ? [cpv.trim().slice(0, 8)] : []);
-  if ((isMedicalService(title) && !includesCode(codes, /^45/)) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
+  if (((isMedicalService(title) || isRollingStockService(title)) && !includesCode(codes, /^45/)) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
   const found = new Set<TenderIndustry>();
   const designCode = includesCode(codes, /^(?:712[245]|713[125])/);
   const designEvidence = designTitle.test(title) || designCode;
@@ -92,7 +100,7 @@ export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry
 /** Explicit additions, not regexes: up to 30 normalized whole-word phrases, 3–70 characters. */
 export function tenderKeywordMatches(title: string, keywords: readonly string[]): boolean {
   const phrase = words(title);
-  if (!phrase || commodity.test(phrase) || isMedicalService(phrase)) return false;
+  if (!phrase || commodity.test(phrase) || isMedicalService(phrase) || isRollingStockService(phrase)) return false;
   return keywords.slice(0, 30).some((keyword) => {
     if (typeof keyword !== "string" || keyword.trim().length > 70) return false;
     const label = words(keyword);
