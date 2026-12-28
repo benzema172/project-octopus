@@ -87,6 +87,11 @@ const nextConfig = {
         headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self'; connect-src 'none'; worker-src 'none'; object-src 'none'; frame-ancestors 'none'" }, {key:"Referrer-Policy",value:"no-referrer"}]
       },
       {
+        // Independent local sparse model; inference worker has no network access.
+        source: "/tender-sparse-v1/:path*",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self'; connect-src 'none'; worker-src 'none'; object-src 'none'; frame-ancestors 'none'" }, {key:"Referrer-Policy",value:"no-referrer"}]
+      },
+      {
         source: "/api/company/invoice-quick-preview/file",
         headers: [
           { key: "Content-Security-Policy", value: contentSecurityPolicy.replace("frame-ancestors 'none'", "frame-ancestors 'self'") },
