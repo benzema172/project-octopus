@@ -33,9 +33,9 @@ const has=(t:Set<string>,p:RegExp)=>[...t].some(w=>p.test(w));
 type Family='tile'|'panel'|'paving'|'vinyl'|'pipe'|'valve'|'pump'|'paint'|'insulation';
 function semantics(v:string){
  const t=words(v),f=new Set<Family>();
- if(has(t,/^(plytk|gres|terrakot|terakot|glazur)/)&&!has(t,/^elektronicz|^drukowan/))f.add('tile');
+ if((has(t,/^(plytk|gres|terrakot|terakot|glazur)/)||has(t,/^ceramiczn/)&&has(t,/^posadz|^podlog|^scian|^scien/))&&!has(t,/^elektronicz|^drukowan|^rur|^przewod/))f.add('tile');
  if(has(t,/^panel/)&&!has(t,/^rozdzielnic|^elektrycz|^fotowolta|^sterownicz|^akustycz/))f.add('panel');
- if(has(t,/^kostk/)&&has(t,/^bruk|^nawierzchni/))f.add('paving');
+ if(has(t,/^kostk/)&&has(t,/^bruk|^nawierzchni/)||has(t,/^nawierzchni/)&&has(t,/^prefabryk/)&&has(t,/^beton|^grafitow/))f.add('paving');
  if(has(t,/^winyl|^wykladzin|^linoleum/))f.add('vinyl');
  if(has(t,/^rur|^przewod/))f.add('pipe');
  if(has(t,/^zawor|^zasuw|^armatur/))f.add('valve');
@@ -146,15 +146,21 @@ export function guardedProjectAiPassages(row:DrawingCostRow,passages:readonly Lo
  const eligible:{passage:LocalDocumentPassage;overlap:number}[]=[];
  const q=semantics(row.label),qUnit=unit(row.unit);let checked=0,excluded=0;
  const seen=new Set<string>();
+ const boilerplate=/^(?:robot\w*|wykon\w*|montaz\w*|dostaw\w*|material\w*|pozyc\w*|zakres\w*|ilosc\w*|zgodn\w*|wymian\w*|regulac\w*|wraz|nalezy|projekt\w*|prace|koszt\w*|przedmiar\w*|budow\w*)$/;
  if(row.quantity<0||!row.label.trim()||!qUnit)return {passages:[] as LocalDocumentPassage[],checked,excluded,eligible:0,partial:false};
  for(const p of passages.slice(0,1200)){
   checked++;const role=scopeDocumentRole(p.title),s=semantics(p.quote),n=fold(p.quote);
   const units=new Set([...n.matchAll(/\b\d+(?:[,.]\d+)?\s*(m\^?[23]|mb|m|szt(?:uk[ai]?)?|kpl)\b/gu)].map(m=>unit(m[1])));
+  // Ranking cannot supply missing positive scope evidence. Known material/element
+  // families require a shared family; for unclassified rows require a specific
+  // shared term, not generic construction verbs.
+  const sharedFamily=[...q.f].some(f=>s.f.has(f));
+  const sharedSpecific=[...q.t].some(t=>!boilerplate.test(t)&&s.t.has(t));
+  const positive=q.f.size>0?sharedFamily:sharedSpecific;
   const key=p.documentId+"\0"+p.version+"\0"+p.offset+"\0"+p.quote;
-  if(!["design","specification","opz","clarification"].includes(role)||p.version===null||p.quote.trim().length<5||p.quote.includes("?")||
+  if(!positive||!["design","specification","opz","clarification"].includes(role)||p.version===null||p.quote.trim().length<5||p.quote.includes("?")||
    /\b(?:poza zakresem|nie (?:nalezy|obejmuje|wykonac|przewiduje|wymaga|dopuszcza)|bez (?:wykonan\w*|montaz\w*|dostaw\w*|ukladan\w*|robot\w*))\b/u.test(n)||
    q.destructive!==s.destructive||(q.zones.size&&s.zones.size&&![...q.zones].some(z=>s.zones.has(z)))||
-   (q.f.size&&s.f.size&&![...q.f].some(f=>s.f.has(f)))||
    (q.specs.length&&s.specs.length&&q.specs.join('|')!==s.specs.join('|'))||
    (units.size>0&&(!units.has(qUnit)||units.size>1))||seen.has(key)){excluded++;continue;}
   seen.add(key);const overlap=[...q.t].filter(t=>s.t.has(t)).length+4*[...q.f].filter(f=>s.f.has(f)).length+2*[...q.zones].filter(z=>s.zones.has(z)).length;

@@ -60,6 +60,12 @@ describe('drawing to estimate evidence',()=>{
   const many=guardedProjectAiPassages(r,Array.from({length:105},(_,i)=>({...common,id:String(i),offset:i,quote:'Posadzka ceramiczna 8 mm, 25 m².'})));expect(many.eligible).toBe(105);expect(many.passages).toHaveLength(100);expect(many.partial).toBe(true);
   expect(guardedProjectAiPassages({...r,quantity:-1},[p('1','Posadzka ceramiczna 8 mm.')]).passages).toEqual([]);
  });
+ it('refuses unrelated sanitary fragments for a paving position even when dimensions are absent',()=>{
+  const base=drawingEstimateIndex(input).rows[0],r={...base,label:'Nawierzchnie z kostki brukowej betonowej o grubości 8 cm grafitowej',unit:'m2'};
+  const common={documentId:'doc',title:'Projekt techniczny',version:2,sourceUrl:null,offset:25,pageLabel:4};
+  const p=(id:string,quote:string)=>({...common,id,quote});
+  expect(guardedProjectAiPassages(r,[p('1','Płukanie i dezynfekcja sieci wodociągowej po zakończeniu budowy.'),p('2','Roboty ziemne: odwodnienie wykopów i zagęszczanie gruntu.'),p('3','Nawierzchnia z elementów prefabrykowanych grafitowych grubości 8 cm, 20 m².'),p('4','Ułożenie kostki brukowej betonowej 8 cm.')]).passages.map(x=>x.id)).toEqual(['3','4']);
+ });
  it('reverse quotes preserve exact passage and reject contrary surface',()=>{
   const r=drawingEstimateIndex(input).rows[0],common={documentId:'doc',title:'Projekt',version:2,sourceUrl:null,offset:25,pageLabel:4};
   const get=findProjectPassages(r,[{...common,id:'1',quote:'Posadzki: płytki gresowe w korytarzu.'},{...common,id:'2',quote:'Ściany: płytki ceramiczne.'},{...common,id:'3',quote:'Rozbiórka płytek podłogowych.'}]);
