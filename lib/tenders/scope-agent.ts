@@ -1,3 +1,5 @@
+import {CHAT_MAX_DOCUMENT_CHARS} from "./document-chat";
+import {dateContextLines} from "./date-context";
 import {currentFactSeries,FACT_DOCUMENT_SERIES_LIMIT,type FactDocument} from "./document-series";
 import {collectLocalDocumentPassages,type LocalDocumentPassage} from "./local-document-semantic";
 import {classifyScopeQuote} from "./pfu-preflight";
@@ -88,13 +90,14 @@ function roundRobin(rows:ScopeAgentEvidence[]){
 }
 export function recognizeTenderScope(documents:readonly FactDocument[],total:number|null):ScopeAgentResult{
  const selection=currentFactSeries(documents),latest=selection.latest.slice(0,FACT_DOCUMENT_SERIES_LIMIT);
- const docById=new Map(latest.map(d=>[d.id,d])),passages=collectLocalDocumentPassages(latest),rows:ScopeAgentEvidence[]=[],seen=new Set<string>();let scanned=0,scanLimited=false;
+ const docById=new Map(latest.map(d=>[d.id,d])),questionLines=new Map(latest.map(d=>[d.id,dateContextLines(typeof d.content_excerpt==="string"?d.content_excerpt.slice(0,CHAT_MAX_DOCUMENT_CHARS):"").filter(l=>!l.eligible)])),passages=collectLocalDocumentPassages(latest),rows:ScopeAgentEvidence[]=[],seen=new Set<string>();let scanned=0,scanLimited=false;
  outer:for(const p of passages.passages){const d=docById.get(p.documentId);if(!d||p.version!==d.version||p.title!==d.title||typeof d.content_excerpt!=="string")continue;
   const raw=d.content_excerpt,{role,roleBasis}=documentRole(d);
   for(const q of exactQuotes(p)){
    if(scanned>=SCOPE_AGENT_SCAN_LIMIT){scanLimited=true;break outer;}scanned++;
    if(raw.slice(q.offset,q.offset+q.quote.length)!==q.quote)continue;
-   const c=classifyEvidence(q.quote,role,contextHeading(raw,q.offset));if(!c)continue;
+   const request=(questionLines.get(d.id)??[]).some(l=>l.offset<=q.offset&&l.offset+l.quote.length>=q.offset+q.quote.length);
+   const c=classifyEvidence(q.quote,role,request||contextHeading(raw,q.offset));if(!c)continue;
    const key=d.id+"\0"+normalized(q.quote);if(seen.has(key))continue;seen.add(key);
    rows.push({...c,id:d.id+":"+q.offset,documentId:d.id,title:d.title,version:d.version,role,roleBasis,sourceUrl:p.sourceUrl,page:p.pageLabel??null,offset:q.offset,quote:q.quote});
   }

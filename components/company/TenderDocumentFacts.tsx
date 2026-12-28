@@ -14,12 +14,14 @@ import TenderActivityMark from './TenderActivityMark';
 const labels={date:'Termin ofert',amount:'Kwota zamówienia',location:'Miejsce robót'};
 const money=new Intl.NumberFormat('pl-PL',{style:'currency',currency:'PLN'});
 const date=new Intl.DateTimeFormat('pl-PL',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Warsaw'});
-export default function TenderDocumentFacts({workspaceId,tenderId,documentKey,count,visibleDocumentIds=[],onDocument}:{workspaceId:string;tenderId:string;documentKey:string;count:number;visibleDocumentIds?:readonly string[];onDocument:(id:string)=>void}){
+export type ScopeObservation={documentKey:string;state:"pending"|"ready"|"unavailable";scope:ScopeAgentResult|null};
+export default function TenderDocumentFacts({workspaceId,tenderId,documentKey,count,visibleDocumentIds=[],onDocument,onScopeEvidence}:{workspaceId:string;tenderId:string;documentKey:string;count:number;visibleDocumentIds?:readonly string[];onDocument:(id:string)=>void;onScopeEvidence?:(observation:ScopeObservation)=>void}){
  const [result,setResult]=useState<{key:string;data:ReturnType<typeof detectDocumentFacts>&{scope?:ScopeAgentResult;scopeError?:string;worksite?:WorksiteAgentResult;worksiteError?:string;dates?:TenderDateAgentResult;datesError?:string;amounts?:TenderAmountAgentResult;amountsError?:string}}|null>(null),[error,setError]=useState<{key:string;message:string}|null>(null),[attempt,setAttempt]=useState(0);
  const key=workspaceId+':'+tenderId+':'+documentKey+':'+attempt;
  useEffect(()=>{if(count===0)return;const ctrl=new AbortController();const q=new URLSearchParams({workspaceId,tenderId});fetch('/api/company/tenders/document-facts?'+q,{signal:ctrl.signal,cache:'no-store'}).then(async r=>{const b=await r.json();if(!r.ok||!Array.isArray(b.candidates)||!b.coverage||!Array.isArray(b.conflictTypes))throw Error(b.error??'Nie udało się odczytać danych.');if(!ctrl.signal.aborted){setResult({key,data:b});setError(null);}}).catch(e=>{if(!ctrl.signal.aborted)setError({key,message:e.message});});return()=>ctrl.abort();},[workspaceId,tenderId,key,count]);
  const data=result?.key===key?result.data:null,problem=error?.key===key?error.message:null;
  const scope=data?.scope&&Array.isArray(data.scope.evidence)&&Array.isArray(data.scope.signals)&&Array.isArray(data.scope.coverage?.reasons)?data.scope:null;
+ useEffect(()=>{onScopeEvidence?.({documentKey,state:scope?"ready":count===0||problem||data?"unavailable":"pending",scope});},[onScopeEvidence,documentKey,count,scope,problem,data]);
  const worksite=data?.worksite&&Array.isArray(data.worksite.evidence)&&Array.isArray(data.worksite.coverage?.reasons)&&data.worksite.review?data.worksite:null;
  const dates=data?.dates&&Array.isArray(data.dates.evidence)&&Array.isArray(data.dates.conflicts)&&Array.isArray(data.dates.coverage?.reasons)&&data.dates.review?data.dates:null;
  const coveredDate=(c:DocumentFactCandidate)=>c.kind==='date'&&dates?.evidence.some(e=>e.kind==='offer'&&e.documentId===c.documentId&&e.value.instant===c.date&&e.quote.replace(/\s+/gu,' ')===c.quote);
