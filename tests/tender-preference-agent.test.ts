@@ -46,4 +46,5 @@ describe("source-evidenced preference agent",()=>{
 it("reuses scope evidence from the existing authorized read and uses one compact card clue",()=>{
  const loop=readFileSync("components/company/TenderLoop.tsx","utf8"),facts=readFileSync("components/company/TenderDocumentFacts.tsx","utf8");
  expect(loop).toContain("onScopeEvidence={setScopeObservation}");expect(loop).toContain("scopeObservation?.documentKey===documentKey");expect(loop).toContain("<TenderPreferenceHint tender={tender} profile={profile}/>");expect(facts).toContain("onScopeEvidence?.({documentKey,state:scope?");
+ for(const k of ["date","amount","scope","worksite"])expect(facts).toContain('key={key+":'+k+'"}');
 });
