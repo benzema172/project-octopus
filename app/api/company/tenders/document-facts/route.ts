@@ -3,6 +3,7 @@ import {getRequestUser} from '@/lib/auth';
 import {getWorkspaceRoleForUser} from '@/lib/data/workspace';
 import {hasDomainAccess} from '@/lib/authorization';
 import {createServiceSupabaseClient} from '@/lib/supabase/service';
+import {recognizeTenderFormal} from '@/lib/tenders/formal-agent';
 import {recognizeTenderAmounts} from '@/lib/tenders/value-agent';
 import {recognizeTenderDates} from '@/lib/tenders/date-agent';
 import {recognizeTenderWorksite} from '@/lib/tenders/worksite-agent';
@@ -17,6 +18,8 @@ export async function GET(request:Request){try{
  const docs=await db.from('tender_documents').select('id,title,version,created_at,source_url,content_excerpt',{count:'exact'}).eq('workspace_id',w).eq('tender_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(FACT_DOCUMENT_READ_LIMIT);if(docs.error)throw docs.error;
  const records=(docs.data??[]) as unknown as FactDocument[];
  const facts=detectDocumentFacts(records,docs.count);
+ let formal:ReturnType<typeof recognizeTenderFormal>|undefined,formalError:string|undefined;
+ try{formal=recognizeTenderFormal(records,docs.count);}catch{formalError="Nie udało się potwierdzić odczytu warunków formalnych.";}
  let amounts:ReturnType<typeof recognizeTenderAmounts>|undefined,amountsError:string|undefined;
  let dates:ReturnType<typeof recognizeTenderDates>|undefined,datesError:string|undefined;
  let scope:ReturnType<typeof recognizeTenderScope>|undefined,scopeError:string|undefined,worksite:ReturnType<typeof recognizeTenderWorksite>|undefined,worksiteError:string|undefined;
@@ -24,5 +27,5 @@ export async function GET(request:Request){try{
  try{worksite=recognizeTenderWorksite(records,docs.count,c.data);}catch{worksiteError="Nie udało się potwierdzić odczytu miejsca robót.";}
  try{dates=recognizeTenderDates(records,docs.count,c.data);}catch{datesError="Nie udało się potwierdzić odczytu terminów.";}
  try{amounts=recognizeTenderAmounts(records,docs.count,c.data);}catch{amountsError="Nie udało się potwierdzić odczytu kwot.";}
- return reply({...facts,scope,scopeError,worksite,worksiteError,dates,datesError,amounts,amountsError});
+ return reply({...facts,scope,scopeError,worksite,worksiteError,dates,datesError,amounts,amountsError,formal,formalError});
 }catch{return reply({error:'Nie udało się odczytać dowodów z dokumentów.'},500);}}
