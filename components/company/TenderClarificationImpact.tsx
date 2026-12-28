@@ -18,16 +18,26 @@ export default function TenderClarificationImpact({workspaceId,tenderId,excerpt,
  if(!latest||!excerpt?.trim())return <small className={styles.muted}>Brak zapisanej wyceny lub treści odpowiedzi do powiązania pozycji.</small>;
  return <div className={styles.stack}>
   <h4>Pozycje kosztorysu do sprawdzenia · rew. {latest}</h4>
-  <p className={styles.muted}>Sugestie z treści odpowiedzi: zgodny zapis numeru pozycji albo pełna fraza nazwy. Nie ustalają zmiany zakresu ani ceny, a powtarzające się numery mogą dotyczyć różnych branż.</p>
+  <p className={styles.muted}>Agent rozdziela pytanie od odpowiedzi, wskazuje pozycje i proponuje kontrole ilości, materiałów oraz robót pomocniczych. Niczego nie zmienia automatycznie.</p>
   {!request||error?<div><button type="button" className={styles.button} onClick={()=>{setResult(null);setSelected([]);setError("");setRequest(v=>v+1);}}>{error?"Ponów odczyt":"Znajdź powiązania pozycji"}</button></div>:null}
   {request>0&&!result&&!error&&<p role="status">Sprawdzam pozycje zapisanej rewizji…</p>}
   {error&&<p role="alert" className={styles.alert}>{error}</p>}
   {result&&<>
     <p className={styles.muted}>Znaleziono {result.matchedCount} sugestii w {result.scannedCount} sprawdzonych pozycjach.{result.truncated?" Wyniki ograniczone (2000 pozycji, do 30 sugestii).":""}</p>
+    {result.checks.length>0&&<details className={styles.auditGroup} open={!result.candidates.length}>
+      <summary>Kontrole wynikające z odpowiedzi ({result.checks.length})</summary>
+      <ul>{result.checks.map((check,i)=><li key={i}><strong>{check.label}</strong><p className={styles.body}>{check.quote}</p></li>)}</ul>
+      <small className={styles.muted}>Sprawdź też zakres nieujęty w pozycjach. Cytat to przesłanka do kontroli, nie potwierdzenie rozliczenia.</small>
+    </details>}
     {!result.candidates.length&&<p>Brak wystarczająco jednoznacznych dopasowań. Sprawdź również prace pominięte w kosztorysie.</p>}
     {result.candidates.map(c=><article className={styles.listItem} key={c.id}>
       <strong>{c.label}</strong><p>{c.reference||"Brak odwołania w pozycji"} · {c.variants.map(v=>variantLabels[v]).join(", ")}</p>
       <small className={styles.muted}>{c.kind==="ambiguous_position"?"Powtarzający się numer (niejednoznaczny)":c.kind==="position"?"Zgodny numer (wymaga sprawdzenia)":"Zgodna fraza (wymaga sprawdzenia)"}: {c.evidence}</small>
+      {c.review&&<div className={styles.notice}>
+        <strong>{c.review.kind==="already"?"Ilość zgodna z odpowiedzią":c.review.kind==="quantity"?"Propozycja korekty ilości": "Sprawdź rozbieżność rewizji"}</strong>
+        {c.review.current!==undefined&&c.review.proposed!==undefined&&<p>{c.review.current.toLocaleString("pl-PL")} → {c.review.proposed.toLocaleString("pl-PL")} {c.review.unit} · różnica {(c.review.proposed-c.review.current).toLocaleString("pl-PL",{maximumFractionDigits:4,signDisplay:"exceptZero"})} {c.review.unit}</p>}
+        <p className={styles.body}>{c.review.source}</p><small>{c.review.note} Kwota nie została przeliczona.</small>
+      </div>}
       {canSelect&&<label className={styles.field}><input type="checkbox" name="impactPosition" value={formatImpactLink(c,latest)} checked={selected.includes(c.id)} disabled={!selected.includes(c.id)&&selected.length>=5} onChange={e=>setSelected(old=>e.target.checked?[...old,c.id]:old.filter(id=>id!==c.id))}/>Potwierdzam po sprawdzeniu tej pozycji</label>}
     </article>)}
     {canSelect&&<small className={styles.muted}>Zaznaczenie do 5 sprawdzonych pozycji dołączy identyfikatory do uzasadnienia przy zapisie decyzji. Nie zapisuje zmian w kosztorysie.</small>}
