@@ -27,7 +27,7 @@ export function decodePfuWorker(data:unknown,expected:number[]):{pageCount:numbe
  const count=d.pageCount,rows=d.pages as PfuPage[];if(rows.some((p,i)=>!p||p.page!==expected[i]||p.page>count||typeof p.text!=="string"||p.text.length>PFU_MAX_CHARS||typeof p.truncated!=="boolean"))return null;
  return {pageCount:d.pageCount,pages:rows};
 }
-function classify(quote:string):{industries:TenderIndustry[];kind:ScopeKind}|null{
+export function classifyScopeQuote(quote:string):{industries:TenderIndustry[];kind:ScopeKind}|null{
  const n=fold(quote),direct=classifyTenderIndustries({title:quote}).filter(i=>i!=="design"),fromHints=Object.entries(hints).filter(([k,re])=>!(k==="sanitary"&&/\bkanalizacj\w* kablow\w*/u.test(n))&&re.test(n)).map(([k])=>k as TenderIndustry);
  // Reuse existing scoped trade extraction only for positive passages; never qualify a bid from this result.
  const trade=reviewSubcontractScope({notes:quote}).evidence.map(r=>tradeMap[r.trade]);
@@ -40,7 +40,7 @@ function quoteSpans(text:string){const result:{quote:string;offset:number}[]=[];
  let suppress=false;for(const m of text.matchAll(/[^\r\n]+/gu)){const line=m[0];const heading=/:\s*$/.test(line);if(heading)suppress=restriction.test(fold(line))||planning.test(fold(line));else if(suppress){if(/^\s*(?:\d+[.)]|[-–•])/.test(line))continue;suppress=false;continue;}for(const sub of line.matchAll(/[^.!?;]+(?:[.!?;]+|$)/gu)){const quote=sub[0].trim();if(quote.length<10||quote.length>500)continue;result.push({quote,offset:m.index!+sub.index!+sub[0].indexOf(quote)});if(result.length>=240)return result;}}
  return result;
 }
-function indexText(text:string,base:Base,prefix:string){return quoteSpans(text).flatMap(({quote,offset})=>{const c=classify(quote);return c?[{...base,...c,quote,offset,id:`${prefix}:${offset}`}]:[];});}
+function indexText(text:string,base:Base,prefix:string){return quoteSpans(text).flatMap(({quote,offset})=>{const c=classifyScopeQuote(quote);return c?[{...base,...c,quote,offset,id:`${prefix}:${offset}`}]:[];});}
 export function indexPfuPreview(preview:PfuPreview,sourceUrl:string|null){const rows=preview.pages.flatMap(p=>indexText(p.text,{title:preview.name,version:null,page:p.page,sourceUrl:chatDocumentLink(sourceUrl),sha256:preview.sha256},`local:${p.page}`));return limit(rows);}
 function limit(rows:ScopeEvidence[]){const ordered=rows.sort((a,b)=>({works:0,restriction:1,design_or_supply:2,mention:3}[a.kind]-{works:0,restriction:1,design_or_supply:2,mention:3}[b.kind]));return {rows:ordered.slice(0,PFU_MAX_QUOTES),omitted:Math.max(0,rows.length-PFU_MAX_QUOTES)};}
 /** Already authorized case excerpts only. Latest uniquely versioned PFU records, no guessed page numbers. */
@@ -53,7 +53,7 @@ export function indexSavedPfu(docs:readonly ChatDocument[]){
  for(const d of current){const raw=d.content_excerpt??"";
   // Our minimal accepted excerpt format separately carries original PDF digest and exact page numbers (up to 200).
   const header=raw.match(/^\[PFU: lokalny wyciąg natywny; SHA-256 PDF: ([a-f0-9]{64}); wybrane cytaty; wymaga weryfikacji\]\n/);
-  if(header){for(const m of raw.matchAll(/^\[Strona PDF ([1-9]\d{0,2}); offset (\d{1,5})\]\n([^\r\n]{10,500})$/gm)){const page=Number(m[1]),offset=Number(m[2]),quote=m[3],c=classify(quote);if(page<=200&&offset<PFU_MAX_CHARS&&c)result.push({...c,id:`${d.id}:${page}:${offset}`,quote,offset,page,title:d.title,version:chatDocumentVersion(d),sourceUrl:chatDocumentLink(d.source_url),documentId:d.id,sha256:header[1]});}continue;}
+  if(header){for(const m of raw.matchAll(/^\[Strona PDF ([1-9]\d{0,2}); offset (\d{1,5})\]\n([^\r\n]{10,500})$/gm)){const page=Number(m[1]),offset=Number(m[2]),quote=m[3],c=classifyScopeQuote(quote);if(page<=200&&offset<PFU_MAX_CHARS&&c)result.push({...c,id:`${d.id}:${page}:${offset}`,quote,offset,page,title:d.title,version:chatDocumentVersion(d),sourceUrl:chatDocumentLink(d.source_url),documentId:d.id,sha256:header[1]});}continue;}
   for(const p of collectLocalDocumentPassages([d]).passages){for(const q of indexText(p.quote,{title:p.title,version:p.version,page:p.pageLabel??null,sourceUrl:p.sourceUrl,documentId:p.documentId},p.id))result.push({...q,offset:p.offset+q.offset,id:`${d.id}:${p.offset+q.offset}`});}
  }
  return {...limit(result),documents:current.length,ambiguous,recordLimit:docs.length>=75};
