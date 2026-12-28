@@ -1,0 +1,4 @@
+export type TenderDateKind="offer"|"opening"|"questions"|"visit"|"binding";
+export type TenderDateValue={day:string;instant:string|null;precision:"day"|"instant"};
+export type TenderDateEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;kind:TenderDateKind;value:TenderDateValue;before:TenderDateValue|null;superseded:boolean;comparison:"matches"|"same_day"|"differs"|"unrecorded"|"not_comparable"};
+export type TenderDateAgentResult={method:"local_dates";evidence:TenderDateEvidence[];conflicts:TenderDateKind[];coverage:{series:number;readable:number;versionsRead:number;totalVersions:number|null;found:number;shown:number;partial:boolean;reasons:string[]};review:{matches:number;different:number;dayOnly:number;unrecorded:number;changes:number}};
