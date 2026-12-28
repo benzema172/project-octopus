@@ -25,3 +25,6 @@ supabase/.temp/
 /public/tender-semantic-v1/tokenizer.json
 /public/tender-semantic-v1/LICENSE
 /public/tender-semantic-v1/*.tmp
+/public/tender-sparse-v1/model.safetensors
+/public/tender-sparse-v1/tokenizer.json
+/public/tender-sparse-v1/*.tmp

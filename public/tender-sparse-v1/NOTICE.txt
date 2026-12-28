@@ -1,0 +1,9 @@
+Shimmer-multilingual by Minish Lab (Stephan Tulkens and Thomas van Dongen).
+Model: https://huggingface.co/minishlab/shimmer-multilingual
+Pinned revision: b55d696f4d6b8c6b4da8387d9c736b6426aa1aaa; model card declares MIT.
+Model2Vec: https://github.com/MinishLab/model2vec ; DOI 10.5281/zenodo.17270888.
+Reference implementation: model2vec 0.13.0 / model2vec-rs 0.6.1.
+This isolated browser implementation uses pinned learned sparse token weights
+and the published pooling, mass normalization, query weighting and saturation
+formula for Latin-script Polish/English text only. It never submits user text
+to a model provider and does not infer a fact from retrieval relevance.
