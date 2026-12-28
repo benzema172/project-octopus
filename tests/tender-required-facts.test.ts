@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {requiredFacts,summarizeRequiredFacts,requiredFactBreakdown,updateFactProjection,factsFromProjection,type RequiredFactCase} from '../lib/tenders/required-facts';
+import {requiredFacts,displayedRequiredFacts,summarizeRequiredFacts,requiredFactBreakdown,updateFactProjection,factsFromProjection,type RequiredFactCase} from '../lib/tenders/required-facts';
 const base:RequiredFactCase={id:'a',title:'Budowa testowa',status:'new',source:'bzp',external_id:'2026/BZP 00000001/01',source_url:'https://ezamowienia.gov.pl/test',offer_deadline:'2027-01-05T08:00:00Z',work_location:'Łekno',latitude:52.839,longitude:17.295,location_accuracy_km:.2,location_review_status:'located',location_review_source:'GUGiK PRNG',value_pln:10000,value_basis:'net',value_kind:'official_estimate',value_evidence:'Wartość netto 10 000 PLN',value_source_url:'https://ezamowienia.gov.pl/test',value_recorded_at:'2026-12-27T09:00:00Z'};
 describe('TenderLoop required facts',()=>{
  it('requires independently evidenced fields and never guesses zero',()=>{expect(requiredFacts(base).complete).toBe(true);const f=requiredFacts({...base,value_pln:null,offer_deadline:null,location_review_status:'ambiguous'});expect(f.complete).toBe(false);expect(f.date.state).toBe('missing');expect(f.amount.state).toBe('missing');expect(f.amount.amount).toBeUndefined();expect(f.location.state).toBe('review');});
@@ -39,4 +39,14 @@ describe('review breakdown and fact-page projection',()=>{
   expect(factsFromProjection(v,'w:2').size).toBe(0);
   v=updateFactProjection(v,'other:1',0,[b]);expect([...factsFromProjection(v,'other:1').keys()]).toEqual(['b']);
  });
+});
+
+it("keeps the detected plan identical across the card, facts and decision brief, only for this case and only where amount is absent",()=>{
+ const missing={...base,value_pln:null};
+ const projection=requiredFacts(missing,{amount:420000,source:"https://ezamowienia.gov.pl/test#page=2",ref:"2026/BZP 00000001/01/P",position:"1.1.1",page:2,title:base.title,publisher:"Gmina",sha256:"a".repeat(64),observedAt:"2026-12-27T09:00:00Z"});
+ expect(displayedRequiredFacts(missing,projection).amount).toEqual(projection.amount);
+ expect(displayedRequiredFacts(missing,projection).complete).toBe(false);
+ expect(displayedRequiredFacts({...missing,id:"other"},projection).amount.state).toBe("missing");
+ expect(displayedRequiredFacts(base,projection).amount).toMatchObject({kind:"official",amount:10000});
+ expect(displayedRequiredFacts({...base,value_evidence:null},projection).amount).toMatchObject({state:"review",label:"Kwota bez pełnego potwierdzenia źródła"});
 });

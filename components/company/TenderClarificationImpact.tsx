@@ -18,8 +18,8 @@ export default function TenderClarificationImpact({workspaceId,tenderId,excerpt,
  if(!latest||!excerpt?.trim())return <small className={styles.muted}>Brak zapisanej wyceny lub treści odpowiedzi do powiązania pozycji.</small>;
  return <div className={styles.stack}>
   <h4>Pozycje kosztorysu do sprawdzenia · rew. {latest}</h4>
-  <p className={styles.muted}>Agent rozdziela pytanie od odpowiedzi, wskazuje pozycje i proponuje kontrole ilości, materiałów oraz robót pomocniczych. Niczego nie zmienia automatycznie.</p>
   {!request||error?<div><button type="button" className={styles.button} onClick={()=>{setResult(null);setSelected([]);setError("");setRequest(v=>v+1);}}>{error?"Ponów odczyt":"Znajdź powiązania pozycji"}</button></div>:null}
+  <p className={styles.muted}>Agent wskazuje powiązane pozycje i kontrole ilości, materiałów oraz robót pomocniczych. Bez automatycznych zmian.</p>
   {request>0&&!result&&!error&&<p role="status">Sprawdzam pozycje zapisanej rewizji…</p>}
   {error&&<p role="alert" className={styles.alert}>{error}</p>}
   {result&&<>

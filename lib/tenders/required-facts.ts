@@ -38,6 +38,14 @@ export function requiredFacts(t:RequiredFactCase,candidate?:PlanFactCandidate):C
  }else location={state:nonempty(t.work_location)?'review':'missing',locationKind:'unverified',label:nonempty(t.work_location)?t.work_location+' – miejsce robót do potwierdzenia':'Miejsce robót nieustalone',source};
  return {id:t.id,title:t.title,reference:t.reference??null,status:t.status,date,amount,location,complete:[date,amount,location].every(f=>f.state==='known')};
 }
+/** One presentation projection for cards, detail and decision controller.
+ * Only supplement a missing amount from the same case's read-only plan evidence.
+ * Do not replace an amount recorded in the current case with a cached plan. */
+export function displayedRequiredFacts(tender:RequiredFactCase,detected?:CaseFacts):CaseFacts{
+ const current=requiredFacts(tender);
+ return detected?.id===tender.id&&detected.amount.kind==="plan"&&detected.amount.state==="review"&&detected.amount.amount!=null&&current.amount.state==="missing"
+  ? {...current,amount:detected.amount,complete:false}:current;
+}
 export function summarizeRequiredFacts(rows:readonly RequiredFactCase[],count:number|null,candidates?:ReadonlyMap<string,PlanFactCandidate>){
  const cases=rows.map(row=>requiredFacts(row,candidates?.get(row.id))),partial=count===null||count!==cases.length;
  const counts={complete:cases.filter(c=>c.complete).length,date:cases.filter(c=>c.date.state!=='known').length,amount:cases.filter(c=>c.amount.state!=='known').length,location:cases.filter(c=>c.location.state!=='known').length};

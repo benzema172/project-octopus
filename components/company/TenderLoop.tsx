@@ -15,7 +15,7 @@ import TenderDeadlineBadge from "./TenderDeadlineBadge";
 import {localDate,dateForApi,deadlineFormPatch} from "../../lib/tenders/deadline-form";
 import {BULK_CASE_LIMIT,bulkEligible,selectBulkRows,makeBulkPlan,executeBulkPlan,BulkRequestError,type BulkTarget,type BulkSelection,type BulkOutcome} from "./tender-bulk-cases";
 import {hasQuickCaseVersion,quickDecisionAllowed,type QuickDecisionCase,type QuickDecisionState,type QuickTarget} from "./tender-quick-decision";
-import {requiredFacts,factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
+import {displayedRequiredFacts,factsFromProjection,updateFactProjection,type CaseFacts,type FactProjection} from "@/lib/tenders/required-facts";
 import type {QuestionCoverage} from "@/lib/tenders/questions";
 import {formatApprovedQuestion,questionPackets,MAX_QUESTION_PACKET} from "@/lib/tenders/question-packet";
 import TenderRequiredFacts,{TenderRequiredFactRow,TenderRequiredFactSummary} from "./TenderRequiredFacts";
@@ -28,7 +28,7 @@ import {Map as MapIcon, ListChecks, CalendarDays, SlidersHorizontal, FolderOpen,
 import workspaceStyles from "./TenderWorkspace.module.css";
 import {resolveTenderShortcut,tenderNavShortcut,TENDER_SEARCH_SHORTCUT} from "./tender-keyboard";
 import {MAIN_VIEW_DEFAULTS,parseMainViewMemory,readViewMemory,saveViewMemory,viewMemoryKey} from "./tender-view-memory";
-import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, approveDraftExit, tenderDecisionActions, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
+import { WORKSPACE_VIEWS, TENDER_DETAIL_VIEWS, DEADLINE_LABELS, canEstimate, approveDraftExit, tenderDecisionActions, tenderReviewAction, type WorkspaceView, type TenderDetailView } from "./tender-workspace-view";
 import TenderEstimate from "./TenderEstimate";
 import TenderRenderPager from "./TenderRenderPager";
 import {DOCUMENT_PAGE_SIZE,renderPage,exactItemPage} from "@/lib/tenders/render-window";
@@ -512,10 +512,12 @@ function ClarificationQueue({ workspaceId, detail, busy, canResolve, mutate }: {
         <summary>{answer.detail?.title??"Odpowiedź"} · {resolved?"rozpatrzono":"oczekuje na decyzję"}</summary>
         <div className={styles.stack}>
           <small className={styles.muted}>{displayDate(answer.created_at)}</small>
-          <p className={styles.body}>{answer.detail?.excerpt}</p>
           <p className={styles.body}><strong>Wpływ do sprawdzenia:</strong> {answer.detail?.impact}</p>
-          {baseline!==undefined&&<small className={styles.muted}>Wersja przy rejestracji odpowiedzi: {baseline||"brak zapisanej wyceny"}.</small>}
-          {sourceLink(answer.detail?.source_url,"Otwórz źródło odpowiedzi")}
+          <div className={styles.clarificationSource}>
+            {sourceLink(answer.detail?.source_url,"Otwórz źródło odpowiedzi")}
+            {baseline!==undefined&&<small className={styles.muted}>Wersja przy rejestracji: {baseline||"brak zapisanej wyceny"}.</small>}
+          </div>
+          {answer.detail?.excerpt&&<details className={styles.auditGroup}><summary>Pełna treść pytania i odpowiedzi</summary><p className={styles.body}>{answer.detail.excerpt}</p></details>}
           {resolved?<p className={styles.body}><strong>Decyzja:</strong> {resolved.detail?.resolution} · {resolved.detail?.estimate_revision ? "Powiązana wersja kosztorysu: "+resolved.detail.estimate_revision : "Bez zmiany wyceny"}</p>:
             canResolve?<form key={latest} data-tender-draft="true" inert={busy} className={styles.stack} onSubmit={async(event)=>{
               event.preventDefault();
@@ -654,6 +656,8 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
   const evidence={book:bookCurrent?"current":!documentsComplete||pendingCount===null?"unknown":book?"stale":"missing",package:packageCurrent?"current":packageHistory===null||!documentsComplete||pendingCount===null?"unknown":packageHistory?.length?"stale":"missing"} as const;
   const latestDocAt=detail.documents.reduce<string|null>((latest,d)=>d.created_at&&Number.isFinite(Date.parse(d.created_at))&&(!latest||Date.parse(d.created_at)>Date.parse(latest))?d.created_at:latest,null);
   const checklist = (tender.formal_checklist ?? {}) as Record<string, unknown>;
+  const reviewAction=tenderReviewAction(tender.status,detail.estimates?.revision??0,pendingCount);
+  const secondaryActions=reviewAction?actions:actions.slice(1);
   const verified = Object.entries(FORMAL_FIELDS).filter(([key]) => checklist[key] === true).map(([, label]) => label);
   return <div className={styles.stack}>
     {navigationIssue&&<p role="alert" className={styles.notice}>{navigationIssue}</p>}
@@ -661,12 +665,12 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
       <div className={styles.toolbar}><h2>{tender.title}</h2><span className={styles.chip} data-phase={tender.status}>{PHASES[tender.status] ?? tender.status}</span></div>
       <div className={workspaceStyles.detailContext}><span>{tender.reference || "Brak numeru"}</span><span>{tender.worksite_set?currentLocation(tender,profile).label:tender.work_location||"Nieustalone miejsce robót"}</span><span>Oferty: {formatTenderDeadline(tender.offer_deadline)}</span><TenderDeadlineBadge date={tender.offer_deadline} now={now} status={tender.status}/></div>
       {view==="decision"&&canWrite&&<div className={workspaceStyles.nextDecision} aria-label="Następna decyzja">
-        <div><small>{actions.length?"Następny krok":"Decyzje dotyczące sprawy"}</small><strong>{tender.status==="new"||tender.status==="observed"?"Najpierw analiza formalna":tender.status==="formal"?"Sprawdź wymagania przed analizą szczegółową":"Zarządzaj etapem postępowania"}</strong><span>Sprawdzenia formalne: {verified.length}/{Object.keys(FORMAL_FIELDS).length} · {detail.pendingClarifications?.length??0} zmian do rozpatrzenia</span></div>
+        <div><small>{reviewAction||actions.length?"Następny krok":"Decyzje dotyczące sprawy"}</small><strong>{reviewAction?reviewAction.context:tender.status==="new"||tender.status==="observed"?"Najpierw analiza formalna":tender.status==="formal"?"Sprawdź wymagania przed analizą szczegółową":"Zarządzaj etapem postępowania"}</strong>{!reviewAction&&<span>Formalnie: {verified.length}/{Object.keys(FORMAL_FIELDS).length}{pendingCount!==null?` · ${pendingCount} zmian do rozpatrzenia`:" · kolejka odpowiedzi niepotwierdzona"}</span>}</div>
         <div className={workspaceStyles.decisionButtons}>
-          {actions[0]&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>change(actions[0][0])}>{actions[0][1]}</button>}
-          <button type="button" className={styles.button} onClick={()=>document.getElementById("tender-formal-details")?.scrollIntoView({block:"start"})}>Dane formalne ↓</button>
-          {(actions.length>1||tender.status!=="archived")&&<details className={workspaceStyles.otherDecisions}><summary>Inne decyzje</summary><div className={styles.actions}>
-            {actions.slice(1).map(([to,label])=><button type="button" key={to} className={styles.button} disabled={busy} onClick={()=>change(to)}>{label}</button>)}
+          {reviewAction?<button type="button" className={styles.primary} onClick={()=>navigateBrief(reviewAction.view,reviewAction.anchor)}>{reviewAction.label}</button>:actions[0]&&<button type="button" className={styles.primary} disabled={busy} onClick={()=>change(actions[0][0])}>{actions[0][1]}</button>}
+          <button type="button" className={styles.button} onClick={()=>focusBriefAnchor("tender-formal-details")}>Dane formalne ↓</button>
+          {(secondaryActions.length>0||tender.status!=="archived")&&<details className={workspaceStyles.otherDecisions}><summary>Inne decyzje</summary><div className={styles.actions}>
+            {secondaryActions.map(([to,label])=><button type="button" key={to} className={styles.button} disabled={busy||(to==="priced"&&(!(detail.estimates?.revision)||pendingCount!==0))} onClick={()=>change(to)}>{label}</button>)}
             {!["archived","rejected","submitted"].includes(tender.status)&&<button type="button" className={styles.button} disabled={busy} onClick={()=>change("rejected")}>Odrzuć</button>}
             {tender.status!=="archived"&&<button type="button" className={styles.button} disabled={busy} onClick={()=>change("archived")}>Archiwizuj</button>}
           </div></details>}
@@ -682,8 +686,8 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
       {(Object.entries(TENDER_DETAIL_VIEWS) as [TenderDetailView,string][]).map(([key,label])=><button type="button" key={key} aria-current={view===key?"page":undefined} onClick={()=>navigateDetail(key)}>{label}{key==="documents"&&detail.pendingClarifications?.length?` (${detail.pendingClarifications.length})`:key==="questions"&&detail.questions.length?` (${detail.questions.length})`:""}</button>)}
     </nav>
     {view==="decision"&&<>
+    <TenderDecisionBrief workspaceId={workspaceId} tenderId={tender.id} caseVersion={tender.updated_at??""} input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:pendingCount,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0,facts:displayedRequiredFacts(tender,detectedFacts),history:detail.history,excerptCount:detail.documents.filter(d=>d.content_excerpt?.trim()).length,scopeState:currentScope?.state??(detail.documents.length?"pending":"unavailable"),scopePartial:currentScope?.scope?.coverage.partial,evidence,latestDocumentAt:latestDocAt,sourceRevisionAt:tender.source_revision_published_at}} now={now} onNavigate={navigateBrief}/>
     <section id="tender-required-fact-detail" tabIndex={-1} className={styles.panel}><TenderRequiredFactRow tender={tender} detected={detectedFacts}/><TenderDocumentFacts workspaceId={workspaceId} tenderId={tender.id} documentKey={documentKey} count={detail.documents.length} visibleDocumentIds={detail.documents.map(d=>d.id)} onDocument={openDocument} onScopeEvidence={setScopeObservation}/></section>
-    <TenderDecisionBrief workspaceId={workspaceId} tenderId={tender.id} caseVersion={tender.updated_at??""} input={{status:tender.status,formal_checklist:tender.formal_checklist,offer_deadline:tender.offer_deadline,questions_deadline:tender.questions_deadline,site_visit_at:tender.site_visit_at,location:currentLocation(tender,profile).bucket,documentCount:detail.documents.length,pendingClarifications:pendingCount,questionStatuses:detail.questions.map(q=>q.status),estimateRevision:detail.estimates?.revision??0,facts:requiredFacts(tender),history:detail.history,excerptCount:detail.documents.filter(d=>d.content_excerpt?.trim()).length,scopeState:currentScope?.state??(detail.documents.length?"pending":"unavailable"),scopePartial:currentScope?.scope?.coverage.partial,evidence,latestDocumentAt:latestDocAt,sourceRevisionAt:tender.source_revision_published_at}} now={now} onNavigate={navigateBrief}/>
     <TenderNoticeFormalEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <TenderNoticePlanEvidence events={detail.events??[]} changed={Boolean(tender.revision_key||detail.pendingClarifications?.length||(detail.events??[]).some(e=>e.kind==="source_change"||(e.kind==="clarification_received"||e.kind==="clarification_logged")))}/>
     <section className={`${styles.panel} ${styles.stack}`} id="tender-formal-details" tabIndex={-1} aria-label="Szczegóły postępowania">
@@ -727,7 +731,6 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
     </>}
     {view==="documents"&&<>
     <TenderImportantChanges events={detail.events??[]} pending={detail.pendingClarifications} offerDeadline={tender.offer_deadline} partial={detail.history?.events.partial}/>
-    <TenderPlatformMessages key={workspaceId+":"+userId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} tender={tender} canWrite={canWrite}/>
     <section id="tender-clarification-queue" tabIndex={-1} className={styles.panel} aria-label="Odpowiedzi zamawiającego">
       <h3>Odpowiedzi zamawiającego i wpływ na kosztorys</h3>
       <ClarificationQueue key={"ClarificationQueue:"+(tender.id)} workspaceId={workspaceId} detail={detail} busy={busy} canResolve={canApprove&&["detailed","priced"].includes(tender.status)} mutate={mutate} />
@@ -744,6 +747,7 @@ function TenderDetail({ detectedFacts,initialView,workspaceId, userId, detail, p
           <button className={styles.button} disabled={busy}>Zapisz odpowiedź</button>
         </form></details>}
     </section>
+    <TenderPlatformMessages key={workspaceId+":"+userId+":"+tender.id+":"+tender.updated_at} workspaceId={workspaceId} tender={tender} canWrite={canWrite}/>
     <DocumentRevisions workspaceId={workspaceId} userId={userId} detail={detail} canWrite={canWrite} busy={busy} mutate={mutate} documentKey={documentKey} onDrawingEvidence={onDrawingEvidence} projectMap={projectMap} drawingTarget={drawingTarget} drawingTargetSequence={drawingTargetSequence} onDrawing={openDrawing} onRow={openRow} onCrossRow={openCrossRow} returnRow={crossReturn} onPdfDraftChange={onPdfDraftChange} onDocument={openDocument} documentTarget={documentTarget} onQuestion={openAnnotationQuestion} cachedLibrary={drawingLibrary} cachedPages={drawingPages} onLibraryChange={setDrawingLibrary} />
     <details className={styles.auditGroup}><summary>Podgląd IFC i wyszukiwanie</summary><div className={styles.stack}>
     <TenderIfcModel key={workspaceId+":"+userId+":"+tender.id+":"+documentKey} tenderId={tender.id}/><TenderLocalDocumentSearch key={`${workspaceId}:${tender.id}:${detail.documents.map(d=>d.id+":"+d.version+":"+d.created_at).join("|")}`} documents={detail.documents} onDocument={openDocument}/>
@@ -1175,12 +1179,6 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
       </nav>
       <div className={workspaceStyles.view} aria-label={WORKSPACE_VIEWS[view].label}>
         {view==="overview"&&<>
-          <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
-            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><Search size={20} aria-hidden="true"/><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><Eye size={20} aria-hidden="true"/><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
-            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeDeadline("open");navigate("cases");}}><CalendarClock size={20} aria-hidden="true"/><small>Trwa przyjmowanie ofert</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
-          </div>
           {lastDaily&&<TenderScanCoverageStrip run={lastDaily} onSources={()=>navigate("scanner")} activity={<TenderScanActivity read={scanActivity} localRunning={scannerRunning}/>}/>}
           <section className={styles.mapFilterBar} aria-label="Zakres mapy">
             <details className={styles.mapFilterDisclosure} open={mapFiltersOpen} onToggle={e=>{if(e.target===e.currentTarget)setMapFiltersOpen(e.currentTarget.open);}}><summary><span><SlidersHorizontal size={16} aria-hidden="true"/> Filtry wyszukiwania</span><small>{mapPhaseLabel(filter)} · {DEADLINE_FILTERS[deadlineFilter]} · {LOCATION_LABELS[locationFilter]}{phrase.trim()?` · „${phrase.trim()}”`:""}{advancedLabel}</small></summary>{sharedFilters}<div className={styles.toolbar}><small className={styles.muted}>Filtry obejmują cały rejestr, nie tylko bieżącą stronę.</small><button type="button" className={styles.button} onClick={resetFilters}>Przywróć lokalne / aktywne / otwarte</button></div></details>
@@ -1201,6 +1199,12 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
               {unknownBreakdown.length>0&&<div className={styles.stack}><h3>Brak pinezki w wczytanym zbiorze</h3><div className={styles.actions}>{unknownBreakdown.map(([label,count])=><span className={styles.chip} key={label}>{label}: {count}</span>)}</div></div>}
               <p className={styles.muted}>Brak punktu na mapie nie oznacza, że przetarg jest poza zasięgiem.</p></div></details>
             </section>
+          </div>
+          <div className={workspaceStyles.briefStats} aria-label="Skróty do postępowań i terminów">
+            <button type="button" className={workspaceStyles.briefTile} data-color="new" onClick={()=>openCases("new",locationFilter)}><Search size={20} aria-hidden="true"/><small>Nowe do decyzji</small><strong>{facetNumber(counts?.new??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="observed" onClick={()=>openCases("observed",locationFilter)}><Eye size={20} aria-hidden="true"/><small>Obserwowane</small><strong>{facetNumber(counts?.observed??(counts?0:null))}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="analysis" onClick={()=>openCases("participating",locationFilter)}><Layers size={20} aria-hidden="true"/><small>Udział / analiza</small><strong>{counts?(counts.formal??0)+(counts.detailed??0)+(counts.priced??0)+(counts.submitted??0):"…"}</strong></button>
+            <button type="button" className={workspaceStyles.briefTile} data-color="deadline" onClick={()=>{changeDeadline("open");navigate("cases");}}><CalendarClock size={20} aria-hidden="true"/><small>Trwa przyjmowanie ofert</small><strong>{countsData?countsData.deadlineCounts.open??0:"…"}</strong></button>
           </div>
           <TenderRequiredFacts workspaceId={workspaceId} generation={reload} onSelect={selectTender} onRead={onFactRead}/>
           <section className={`${styles.panel} ${styles.stack}`} aria-label="Krótka lista pod mapą"><div className={workspaceStyles.viewHead}><div><h2>{locationFilter==="local"?"Lokalne postępowania":LOCATION_LABELS[locationFilter]} ({facetNumber(countsData?.total)})</h2><p>Do 6 postępowań według kolejności zapisania, najnowsze najpierw.</p></div><div className={styles.actions}><button type="button" className={styles.primary} onClick={()=>{setPaging(null);navigate("cases");}}>Pełna lista ({facetNumber(countsData?.total)}) →</button><button type="button" className={styles.button} onClick={openUrgentAgenda}>Terminy do 72 godz. →</button></div></div>
@@ -1251,15 +1255,16 @@ export function TenderLoop({ workspaceId, userId, canWrite, canApprove, canSetti
             <div className={styles.toolbar}><small className={styles.muted}>Promień: {effectiveProfile.radius_km} km {radiusChanged?"(podgląd)":"(zapisany)"}. Filtr terminu ofert, CPV i wadium z rejestru nie ogranicza tego terminarza.</small><button type="button" className={styles.button} onClick={()=>navigate("overview")}>Zmień promień na mapie</button></div>
           </section>
           <div className={styles.agendaKinds} aria-label="Rodzaj terminu">{(Object.entries(AGENDA_LABELS) as [AgendaKind,string][]).map(([kind,label])=><button type="button" key={kind} data-kind={kind} aria-pressed={agendaKind===kind} onClick={()=>changeAgendaKind(kind)}><span>{label}</span><strong>{agendaCounts?(kind==="all"?Object.values(agendaCounts.kindCounts).reduce((sum,n)=>sum+n,0):agendaCounts.kindCounts[kind]??0):"…"}</strong></button>)}</div>
-          <TenderWadiumPortfolio key={"wadium-portfolio:"+workspaceId} workspaceId={workspaceId} onSelect={selectTender}/><section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">
+          <section className={`${styles.panel} ${styles.stack}`} aria-label="Terminy z całego rejestru">
             <div className={workspaceStyles.viewHead}><div><h2>{agendaPeriod==="upcoming"?"Nadchodzące terminy":"Minione terminy"} {agendaDays} dni</h2>{agendaReady&&agendaData?<p>{agendaData.counts.total} terminów · {agendaData.counts.caseTotal} postępowań · od {displayDate(agendaData.agenda.from)} do {displayDate(agendaData.agenda.to)}</p>:<p>Liczniki obejmują cały dopasowany rejestr, niezależnie od strony.</p>}</div><button type="button" className={styles.button} onClick={()=>{setPaging(null);setDeadlineFilter("unknown");navigate("cases");}}>Postępowania bez terminu ofert</button></div>
             {currentAgendaError&&<div className={styles.alert} role="alert">{currentAgendaError} <button type="button" className={styles.button} onClick={()=>{setAgendaPaging(null);setReload(value=>value+1);}}>Wróć do pierwszej strony i odśwież</button></div>}
             {agendaPending&&<p className={styles.notice} role="status">Aktualizuję terminarz i dokładne liczniki…</p>}
             {agendaReady&&agendaData&&<>{agendaData.deadlines.length?<><TenderAgendaExport key={agendaKey} rows={agendaData.deadlines} page={agendaPageState.page} total={agendaData.counts.total} asOf={agendaData.agenda.asOf}/><AgendaRows rows={agendaData.deadlines} onSelect={selectTender} reference={Date.parse(agendaData.agenda.asOf)}/>{agendaControls}</>:<div className={styles.emptyState}><h3>Brak terminów w wybranym zakresie</h3><p>Zwiększ liczbę dni lub wybierz inne filtry. Nieustalone daty nie są wpisywane do terminarza.</p></div>}</>}
             <small className={styles.muted}>Terminy bez ustalonej daty nie występują w terminarzu. Poszczególne rodzaje dat jednego postępowania pozostają osobnymi pozycjami.</small>
           </section>
+          <TenderWadiumPortfolio key={"wadium-portfolio:"+workspaceId} workspaceId={workspaceId} onSelect={selectTender}/>
         </>}
-        {view==="plans"&&<><TenderRenewalRadar key={"renewal-radar:"+workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} industries={profile.industries} onSelect={selectTender}/><TenderPlannedInvestments workspaceId={workspaceId} userId={userId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/></>}
+        {view==="plans"&&<><TenderPlannedInvestments workspaceId={workspaceId} userId={userId} canWrite={canWrite} profile={effectiveProfile} key={`planned-investments-${workspaceId}`}/><TenderRenewalRadar key={"renewal-radar:"+workspaceId+":"+userId} workspaceId={workspaceId} userId={userId} industries={profile.industries} onSelect={selectTender}/></>}
         {view==="scanner"&&<>
           <section className={`${styles.panel} ${styles.stack}`}><div className={workspaceStyles.viewHead}><div><h2>Skanowanie źródeł <TenderScanActivity read={scanActivity} localRunning={scannerRunning}/></h2><p>Skaner: {profile.enabled?"włączony":"wyłączony"} · {profile.sources.join(", ").toUpperCase()||"brak źródeł"} · {profile.radius_km} km</p></div><div className={styles.actions}>
             {canWrite && <button className={styles.primary} disabled={busy || !profile.enabled} type="button" onClick={() => void mutate("scan", {}, "Zakończono skan. Zakres i wynik znajdziesz w historii profilu.")}>{scannerRunning ? "Skanowanie…" : "Sprawdź źródła teraz"}</button>}
