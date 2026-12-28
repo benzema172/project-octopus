@@ -42,9 +42,11 @@ export function groupedEstimateCosts(view:EstimateVariantResult,scopeRows:readon
  const scope=new Set(scopeRows.map(r=>r.id)),covered=new Set<string>();
  let valid=scope.size===scopeRows.length&&scopeRows.every(row=>row.applies_to.includes(view.variant)),subtotal=0,priced=0,pending=0;
  function add(row:EstimateRow,cents:number|null){
-  if(covered.has(row.id)||!scope.has(row.id)||!row.applies_to.includes(view.variant)||!SOURCE_GROUPS.includes(row.source)||cents!==null&&(!Number.isSafeInteger(cents)||cents<0)){valid=false;return;}
+  if(covered.has(row.id)||!scope.has(row.id)||!row.applies_to.includes(view.variant)||!SOURCE_GROUPS.includes(row.source)||cents!==null&&(!Number.isSafeInteger(cents)||cents<0&&!row.historical_deduction)){valid=false;return;}
   covered.add(row.id);
-  const classification=suggestEstimateTrade(row);
+  const base=row.historical_deduction?scopeRows.find(r=>r.id===row.historical_deduction?.baseRowId):undefined;
+  if(row.historical_deduction&&!base){valid=false;return;}
+  const classification=suggestEstimateTrade(base??row);
   const source=bySource[row.source],trade=byTrade[classification.group];
   for(const g of [source,trade]){
    if(cents===null)g.pending++;else {g.priced++;g.cents+=cents;}

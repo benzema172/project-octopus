@@ -7,6 +7,7 @@ export type BulkOperation={field:BulkField;mode:"percent"|"set";value:number};
 export const BULK_LIMIT=750;
 const RICH_FIELDS=["cost_recipe","material_purchase_basis","equipment_plan","transport_plan","soil_balance","dewatering_plan","shared_cost_basis"] as const;
 export function bulkEstimateBlock(row:EstimateRow):string|null{
+ if(row.historical_deduction)return "Korekta z archiwum – zachowaj źródłową ilość i stawki.";
  if(RICH_FIELDS.some(field=>row[field]!==undefined&&row[field]!==null&&row[field]!==""))return "Pozycja ma powiązaną podstawę kosztu lub wspólny koszt. Edytuj ją indywidualnie.";
  if(typeof row.id!=="string"||!row.id.trim()||typeof row.label!=="string"||!row.label.trim()||typeof row.unit!=="string"||!row.unit.trim()||!["boq","design","added"].includes(row.source)||!Array.isArray(row.applies_to)||!row.applies_to.length||new Set(row.applies_to).size!==row.applies_to.length||row.applies_to.some(v=>!ESTIMATE_VARIANTS.includes(v as EstimateVariant)))return "Nieprawidłowa pozycja lub brak wariantu.";
  if(BULK_FIELDS.some(k=>typeof row[k]!=="number"||!Number.isFinite(row[k])||row[k]<0))return "Pozycja zawiera nieprawidłowe wartości.";

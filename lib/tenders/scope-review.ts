@@ -35,7 +35,7 @@ export function validScopeDecisions(value:unknown):value is ScopeDecisions{
 /** Keyword signals only suggest candidates. A reviewer must link a confirmed, nonzero line
  * or explain why this cost is not applicable / already covered by an explicitly linked bundle. */
 export function reviewScope(rows:readonly EstimateRow[],priced:readonly EstimateLine[],decisions?:ScopeDecisions):ScopeCheck[]{
-  const full=rows.filter(r=>r.applies_to.includes("full"));
+  const full=rows.filter(r=>!r.historical_deduction&&r.applies_to.includes("full"));
   const text=full.map(r=>canonical([r.label,r.reference,r.note].filter(Boolean).join(" "))).join(" ");
   const pricedMap=new Map(priced.filter(r=>r.lineCost>0).map(r=>[r.row.id,r]));
   return checkDefs.filter(def=>groups[def.group].test(text)).map(def=>{

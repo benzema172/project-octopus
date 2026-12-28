@@ -64,3 +64,5 @@
 .reconcileRow p,.reconcileRow ul{margin:0}.reconcileRow ul{padding-inline-start:18px;display:grid;gap:8px}.reconcileRow li small{display:block;color:#625775}.reconcileRow button{justify-self:start;margin:5px 0;font-size:.81rem;white-space:normal;max-width:100%}
 @media(max-width:720px){.reconcileRow button{min-height:44px}}
 .reconcileRow .specReview{color:#80520e;font-weight:600}
+
+.deductionFlag{display:block;color:#8d3c15;background:#fff2df;padding:4px 7px;border-radius:6px;max-width:max-content;margin:4px 0;overflow-wrap:break-word}
