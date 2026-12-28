@@ -59,3 +59,8 @@
 .localDraft{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--text-muted,#64748b);font-size:.77rem;line-height:1.35;margin:0 0 8px;overflow-wrap:anywhere}.localDraft small{font-size:.7rem}.localDraft[data-draft-state=saved]>span{color:var(--tender-success-ink,#245a3d)}.localDraft[data-draft-state=error]>span,.localDraft[data-draft-state=candidate]>span{color:var(--tender-review-ink,#70501c)}.localDraft[data-draft-state=candidate]{padding:6px 0}.localDraft[data-draft-state=candidate]>small{flex-basis:100%}
 
 .tableCheckTarget{display:inline-flex;align-items:center;justify-content:center;min-height:24px;min-width:24px;cursor:pointer}
+
+.reconcileRow{min-width:0;display:grid;gap:6px;border-bottom:1px solid #e8e1ec;padding:10px 0;overflow-wrap:anywhere;line-height:1.35}
+.reconcileRow p,.reconcileRow ul{margin:0}.reconcileRow ul{padding-inline-start:18px;display:grid;gap:8px}.reconcileRow li small{display:block;color:#625775}.reconcileRow button{justify-self:start;margin:5px 0;font-size:.81rem;white-space:normal;max-width:100%}
+@media(max-width:720px){.reconcileRow button{min-height:44px}}
+.reconcileRow .specReview{color:#80520e;font-weight:600}
