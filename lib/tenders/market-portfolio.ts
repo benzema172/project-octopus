@@ -1,4 +1,5 @@
 import {latestPublication} from "./market-chronology";
+import {marketResultLearning} from "./market-learning";
 import {money} from "./market-comparison";
 import {externalLink} from "./policy";
 export const PORTFOLIO_EVENT_LIMIT=50;
@@ -38,11 +39,14 @@ export function marketPortfolio(cases:readonly PortfolioCase[],events:readonly P
  const rows=[...latest].map(([id,e])=>{
   const c=allowed.get(id)!,b=obj(e.hypothetical_price_frozen?.[0]?.detail),benchmark=b.not_submitted===true?positive(b.gross):null,o=opening(latestPublication(e.market_opening_logged??[])?.detail),a=award(latestPublication(e.market_award_logged??[])?.detail);
   const lowest=o?.prices.length?Math.min(...o.prices):null,budget=o?.budgetGross??null;
+  const learning=marketResultLearning(e.hypothetical_price_frozen?.[0],e.market_opening_logged??[],e.market_award_logged??[],truncated||((e.hypothetical_price_frozen?.length??0)>1));
+  const marketMedian=learning.distribution?.median??null;
   const hypotheticalRank=benchmark!==null&&o?1+o.prices.filter(p=>p<benchmark).length:null,hypotheticalRankThrough=hypotheticalRank!==null&&o?hypotheticalRank+o.prices.filter(p=>p===benchmark).length:null;
   return {id,title:c.title,buyer:c.buyer??null,sourceUrl:source(c.source_url),benchmark,benchmarkRevision:benchmark!==null&&Number.isSafeInteger(b.estimateRevision)&&Number(b.estimateRevision)>0?Number(b.estimateRevision):null,
-   opening:o?{sourceUrl:o.sourceUrl,publishedAt:o.publishedAt,offerCount:o.prices.length,budgetGross:budget,lowestGross:lowest}:null,award:a,hypotheticalRank,hypotheticalRankThrough,
+   opening:o?{sourceUrl:o.sourceUrl,publishedAt:o.publishedAt,offerCount:o.prices.length,budgetGross:budget,lowestGross:lowest}:null,award:a,hypotheticalRank,hypotheticalRankThrough,learning,vsMedian:percent(benchmark,marketMedian),
    vsLowest:percent(benchmark,lowest),vsBudget:percent(benchmark,budget),vsAward:percent(benchmark,a?.outcome==="selected"?a.gross:null)};
  });
- return {truncated,eventLimit:PORTFOLIO_EVENT_LIMIT,rows,totals:{cases:rows.length,benchmarks:rows.filter(r=>r.benchmark!==null).length,openings:rows.filter(r=>r.opening!==null).length,selected:rows.filter(r=>r.award?.outcome==="selected").length,cancelled:rows.filter(r=>r.award?.outcome==="cancelled").length,unknownAward:rows.filter(r=>r.award===null).length,vsLowest:median(rows.map(r=>r.vsLowest)),vsBudget:median(rows.map(r=>r.vsBudget)),vsAward:median(rows.map(r=>r.vsAward))}};
+ const eligible=rows.filter(r=>r.learning.eligible),learningSummary={eligible:eligible.length,excluded:rows.length-eligible.length,vsLowest:median(eligible.map(r=>r.vsLowest)),vsMedian:median(eligible.map(r=>r.vsMedian)),vsAward:median(eligible.filter(r=>!r.learning.cancelled).map(r=>r.vsAward))};
+ return {truncated,eventLimit:PORTFOLIO_EVENT_LIMIT,rows,learningSummary,totals:{cases:rows.length,benchmarks:rows.filter(r=>r.benchmark!==null).length,openings:rows.filter(r=>r.opening!==null).length,selected:rows.filter(r=>r.award?.outcome==="selected").length,cancelled:rows.filter(r=>r.award?.outcome==="cancelled").length,unknownAward:rows.filter(r=>r.award===null).length,vsLowest:median(rows.map(r=>r.vsLowest)),vsBudget:median(rows.map(r=>r.vsBudget)),vsAward:median(rows.map(r=>r.vsAward))}};
 }
 export type MarketPortfolio=ReturnType<typeof marketPortfolio>;

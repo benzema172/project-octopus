@@ -305,6 +305,8 @@ test("local tender workflow: two decisions, three estimates, approved question, 
     await post("logMarketOpening",{observation:{sourceUrl:"https://example.test/actual",publishedAt,budgetGross:3000,offers:[{bidder:"Test B",gross:3000},{bidder:"Test A",gross:2000}]}},200);
     const market=await (await get("market-comparison")).json();
     expect(market.benchmark).toEqual(frozen);
+    expect(market.learning.status).toBe("retrospective"); // fixture moved the deadline and published a result before the freeze timestamp
+    expect(market.learningCostBasis).toMatchObject({revision:1,directCost:1890,cost:{material:1300,labor:390,equipment:200,transport:0,disposal:0}});
     expect(market.opening.detail.offers).toHaveLength(2);
     expect(market.opening.detail).toMatchObject({publishedAt,firstSeenAt:expect.any(String),notificationAt:null,revision:expect.stringMatching(/^[a-f0-9]{64}$/)});
     expect(Number((await db.query<{n:string}>("select count(*) n from public.tender_events where kind='market_opening_logged'")).rows[0].n)).toBe(1);
