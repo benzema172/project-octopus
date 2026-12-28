@@ -26,6 +26,7 @@ import {navMatchesEstimate,type CrossRowNavigation} from "../../lib/tenders/proj
 import {resolveEstimateVariantTarget} from "../../lib/tenders/variant-focus";
 import {collectLocalDocumentPassages} from "@/lib/tenders/local-document-semantic";
 import type {ChatDocument} from "@/lib/tenders/document-chat";
+import TenderPublicTariffs from "./TenderPublicTariffs";
 import TenderRateArchive from "./TenderRateArchive";
 import TenderLicensedRms from "./TenderLicensedRms";
 import TenderPurchaseEvidence from "./TenderPurchaseEvidence";
@@ -317,6 +318,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     </div></details>}
     <section className={s.groupBody} aria-label="Historia i katalog cen">
     <TenderRateArchive key={workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
+    <TenderPublicTariffs key={workspaceId+":"+tenderId} workspaceId={workspaceId} canWrite={canWrite}/>
     <TenderLicensedRms key={workspaceId+":"+userId} workspaceId={workspaceId} userId={userId}/>
     </section>
     {tab==="full"&&<details className={s.editor}><summary><strong>Harmonogram, logistyka, zakupy i analizy kosztów</strong></summary><div className={s.groupBody}>
