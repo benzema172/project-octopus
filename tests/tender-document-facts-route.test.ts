@@ -1,5 +1,5 @@
 import {beforeEach,describe,it,expect,vi} from 'vitest';
-const m=vi.hoisted(()=>({user:vi.fn(),role:vi.fn(),access:vi.fn(),service:vi.fn(),from:vi.fn(),failScope:false}));
+const m=vi.hoisted(()=>({user:vi.fn(),role:vi.fn(),access:vi.fn(),service:vi.fn(),from:vi.fn(),failScope:false,failWorksite:false}));
 vi.mock('@/lib/auth',()=>({getRequestUser:m.user}));
 vi.mock('@/lib/data/workspace',()=>({getWorkspaceRoleForUser:m.role}));
 vi.mock('@/lib/authorization',()=>({hasDomainAccess:m.access}));
@@ -11,12 +11,18 @@ vi.mock('@/lib/tenders/scope-agent',async()=>{
   if(m.failScope)throw Error('fixture scope failure');return actual.recognizeTenderScope(...args);
  }};
 });
+vi.mock('@/lib/tenders/worksite-agent',async()=>{
+ const actual=await import('../lib/tenders/worksite-agent');
+ return {...actual,recognizeTenderWorksite:(...args:Parameters<typeof actual.recognizeTenderWorksite>)=>{
+  if(m.failWorksite)throw Error('fixture worksite failure');return actual.recognizeTenderWorksite(...args);
+ }};
+});
 import {GET} from '../app/api/company/tenders/document-facts/route';
 const w='00000000-0000-4000-8000-000000000001',id='00000000-0000-4000-8000-000000000002',url='https://example.test/api/company/tenders/document-facts?workspaceId='+w+'&tenderId='+id;
-beforeEach(()=>{vi.resetAllMocks();m.failScope=false;m.user.mockResolvedValue({id:'actor'});m.role.mockResolvedValue('member');m.access.mockResolvedValue(true);m.service.mockReturnValue({from:m.from});});
+beforeEach(()=>{vi.resetAllMocks();m.failScope=false;m.failWorksite=false;m.user.mockResolvedValue({id:'actor'});m.role.mockResolvedValue('member');m.access.mockResolvedValue(true);m.service.mockReturnValue({from:m.from});});
 function sourceFixture(){
- const c={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:{id},error:null})};c.select.mockReturnValue(c);c.eq.mockReturnValue(c);
- const docs={select:vi.fn(),eq:vi.fn(),order:vi.fn(),limit:vi.fn().mockResolvedValue({data:[{id:'d',title:'SWZ',version:1,source_url:'https://example.test/swz',content_excerpt:'Termin składania ofert: 05.01.2027 09:00\nMontaż hydrantów naziemnych DN80.'}],count:1,error:null})};docs.select.mockReturnValue(docs);docs.eq.mockReturnValue(docs);docs.order.mockReturnValue(docs);
+ const c={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:{id,work_location:'Łekno',latitude:52.839,longitude:17.295,location_registry:'GUGiK PRNG 2026-12-22; SIMC 0531909'},error:null})};c.select.mockReturnValue(c);c.eq.mockReturnValue(c);
+ const docs={select:vi.fn(),eq:vi.fn(),order:vi.fn(),limit:vi.fn().mockResolvedValue({data:[{id:'d',title:'SWZ',version:1,source_url:'https://example.test/swz',content_excerpt:'Termin składania ofert: 05.01.2027 09:00\nMontaż hydrantów naziemnych DN80.\nMiejsce robót: Łekno, gmina Wągrowiec'}],count:1,error:null})};docs.select.mockReturnValue(docs);docs.eq.mockReturnValue(docs);docs.order.mockReturnValue(docs);
  m.from.mockReturnValueOnce(c).mockReturnValueOnce(docs);return docs;
 }
 describe('document facts route',()=>{
@@ -26,12 +32,15 @@ describe('document facts route',()=>{
  it('exactly scopes source reads and returns facts and scope from the same authorized read',async()=>{
   const docs=sourceFixture(),r=await GET(new Request(url));expect(r.status).toBe(200);
   expect(docs.eq).toHaveBeenCalledWith('workspace_id',w);expect(docs.eq).toHaveBeenCalledWith('tender_id',id);expect(docs.limit).toHaveBeenCalledWith(150);expect(m.from).toHaveBeenCalledTimes(2);
-  expect(await r.json()).toMatchObject({candidates:[{kind:'date',date:'2027-01-05T08:00:00.000Z',documentId:'d'}],coverage:{read:1,partial:false},
-    scope:{method:'local_rules',evidence:[{documentId:'d',version:1,kind:'works',quote:'Montaż hydrantów naziemnych DN80.'}],coverage:{series:1,readable:1}}});
+  expect(await r.json()).toMatchObject({candidates:expect.arrayContaining([expect.objectContaining({kind:'date',date:'2027-01-05T08:00:00.000Z',documentId:'d'})]),coverage:{read:1,partial:false},
+    scope:{method:'local_rules',evidence:expect.arrayContaining([expect.objectContaining({documentId:'d',version:1,kind:'works',quote:'Montaż hydrantów naziemnych DN80.'})]),coverage:{series:1,readable:1}},worksite:{evidence:[{documentId:'d',result:{status:'located'},comparison:'same_locality'}]}});
+ });
+ it('isolates worksite failure from facts and scope',async()=>{
+  sourceFixture();m.failWorksite=true;const r=await GET(new Request(url));expect(r.status).toBe(200);const body=await r.json();expect(body.candidates[0].kind).toBe('date');expect(body.scope.evidence.length).toBeGreaterThan(0);expect(body.worksiteError).toBeTruthy();expect(m.from).toHaveBeenCalledTimes(2);
  });
  it('keeps already verified fact candidates available if the optional local scope agent fails',async()=>{
   sourceFixture();m.failScope=true;const r=await GET(new Request(url));expect(r.status).toBe(200);
-  expect(await r.json()).toMatchObject({candidates:[{kind:'date',documentId:'d'}],scopeError:'Nie udało się potwierdzić odczytu zakresu.'});
+  expect(await r.json()).toMatchObject({candidates:expect.arrayContaining([expect.objectContaining({kind:'date',documentId:'d'})]),scopeError:'Nie udało się potwierdzić odczytu zakresu.'});
   expect(m.from).toHaveBeenCalledTimes(2);
  });
 });
