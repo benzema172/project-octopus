@@ -1,3 +1,4 @@
+import {tenderPreference,type PreferenceInput} from "./preference-agent";
 import { FORMAL_FIELDS } from "./decision-brief";
 import { classifyTenderIndustries, INDUSTRY_CATALOG, isIndustry, tenderKeywordMatches } from "./industries";
 
@@ -7,7 +8,7 @@ import { classifyTenderIndustries, INDUSTRY_CATALOG, isIndustry, tenderKeywordMa
 export const FIT_FIELDS={fit_scope:"Zakres odpowiada możliwościom firmy",fit_references:"Firma spełnia warunki kwalifikacji i referencji"} as const;
 export type FitField=keyof typeof FIT_FIELDS;
 export type FitStatus="match"|"mismatch"|"unknown";
-type FitInput={title:string;formal_checklist?:unknown;location:{bucket:"inside"|"outside"|"borderline"|"mixed"|"unknown";label:string};locationVerified:boolean;reviewStale?:boolean;industries:readonly string[];keywords:readonly string[]};
+type FitInput=PreferenceInput&{formal_checklist?:unknown;reviewStale?:boolean};
 type Criterion={id:"location"|FitField;label:string;weight:number;status:FitStatus;explanation:string};
 function record(value:unknown):Record<string,unknown>{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:{};}
 export function fitChoice(checklist:unknown,key:FitField):string{const v=record(checklist)[key];return v===true?"yes":v===false?"no":"";}
@@ -29,5 +30,5 @@ export function tenderFit(input:FitInput){
  const unknownWeight=criteria.reduce((sum,c)=>sum+(c.status==="unknown"?c.weight:0),0);
  const coverage=100-unknownWeight,upper=lower+unknownWeight;
  return {lower,upper,coverage,score:unknownWeight===0?lower:null,assessed:criteria.filter(c=>c.status!=="unknown").length,criteria,formalChecked,formalTotal:Object.keys(FORMAL_FIELDS).length,
-  titleHints:recognized.map(industry=>INDUSTRY_CATALOG[industry]),matchingHints:matching.map(industry=>INDUSTRY_CATALOG[industry]),keywordMatch};
+  preference:tenderPreference(input),titleHints:recognized.map(industry=>INDUSTRY_CATALOG[industry]),matchingHints:matching.map(industry=>INDUSTRY_CATALOG[industry]),keywordMatch};
 }
