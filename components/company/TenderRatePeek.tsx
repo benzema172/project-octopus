@@ -2,6 +2,7 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {usePreviewInteraction} from "./usePreviewInteraction";
 import {createPortal} from "react-dom";
+import {compareHistoricalRate} from "@/lib/tenders/history-rate-comparison";
 import type {RatePreview} from "@/lib/tenders/rate-preview";
 import {ARCHIVE_BASES,type ArchivedRateMatch} from "@/lib/tenders/rate-archive";
 type Match=RatePreview|ArchivedRateMatch;
@@ -11,7 +12,7 @@ type Result={matches:Match[];matched:number;checkedCases:number;checkedRows:numb
 const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const cost=(n:number|null)=>n===null?"nie wydzielono":money.format(n);
 const today=(v:string)=>new Date(v).toLocaleDateString("pl-PL",{timeZone:"Europe/Warsaw"});
-function RatePeek({workspaceId,tenderId,row}:{workspaceId:string;tenderId:string;row:{id:string;label:string;unit:string;quantity:number}}){
+function RatePeek({workspaceId,tenderId,row,currentLaborRate,currentUnitCost}:{workspaceId:string;tenderId:string;row:{id:string;label:string;unit:string;quantity:number};currentLaborRate?:number;currentUnitCost?:number|null}){
  const anchor=useRef<HTMLSpanElement>(null),[pinned,setPinned]=useState(false),[pos,setPos]=useState<{left:number;top?:number;bottom?:number;width:number;maxHeight:number}|null>(null),[data,setData]=useState<Result|null>(null),[error,setError]=useState(""),[retry,setRetry]=useState(0);
  const close=useCallback(()=>setPinned(false),[]);
  const {open,setPanel,setTrigger,focusPanel,enter,leave,focus,blur,dismiss}=usePreviewInteraction({pinned,onDismiss:close});
@@ -39,15 +40,18 @@ function RatePeek({workspaceId,tenderId,row}:{workspaceId:string;tenderId:string
   {!data&&!error&&<p role="status">Szukam podobnych pozycji w zapisanych kosztorysach…</p>}
   {error&&<p role="alert">{error}{pinned&&<button type="button" className={base.button} onClick={()=>{setError("");setRetry(n=>n+1);}}>Ponów</button>}</p>}
   {data&&<><small>{data.checkedCases} z {data.totalCases} zapisanych kosztorysów · {data.checkedRows} pozycji. Archiwum: {data.archiveSources??0} z {data.totalArchiveSources??0} dokumentów · {data.archiveRows??0} pozycji. {data.partial?"Podgląd częściowy. ":""}Najwyżej 5 dopasowań. To historyczne kalkulacje netto, nie faktyczne oferty ani dzisiejsze ceny rynkowe.</small>
-   {!data.matches.length?<p>{data.totalCases===0&&!(data.totalArchiveSources??0)?"Nie zapisano jeszcze innych kosztorysów w TenderLoop. Importuj lub zapisz dawne kosztorysy, aby zbudować historię.":"Brak porównywalnych potwierdzonych pozycji w sprawdzonym zbiorze. Doprecyzuj materiał, grubość, wymiary lub klasę; ogólny opis nie oznacza zgodnej technologii."}</p>:data.matches.map(m=><article key={m.tenderId+":"+m.rowId} className={s.rateMatch}>
+   {!data.matches.length?<p>{data.totalCases===0&&!(data.totalArchiveSources??0)?"Nie zapisano jeszcze innych kosztorysów w TenderLoop. Importuj lub zapisz dawne kosztorysy, aby zbudować historię.":"Brak porównywalnych potwierdzonych pozycji w sprawdzonym zbiorze. Doprecyzuj materiał, grubość, wymiary lub klasę; ogólny opis nie oznacza zgodnej technologii."}</p>:data.matches.map(m=>{const comparison=compareHistoricalRate(m,currentLaborRate,currentUnitCost);return <article key={m.tenderId+":"+m.rowId} className={s.rateMatch}>
     <div><small data-kind={m.similarity.kind}>{m.similarity.kind==="exact"?"Dokładny opis":"Podobny opis · "+m.similarity.score+"% zgodności słów"}</small><strong>{money.format(m.direct)} / {m.unit}</strong></div>
     <p>{m.label}</p><small>{m.tenderTitle} · {today(m.savedAt)} · {m.origin==="archive"?"archiwalna kalkulacja":("rew. "+m.revision)} · ilość {m.quantity.toLocaleString("pl-PL")} {m.unit}</small>
     <small>{m.origin==="archive"&&"priceBasis" in m?<b>{ARCHIVE_BASES[m.priceBasis]} · nie jest to potwierdzenie złożenia oferty</b>:"Potwierdzona pozycja zapisanej rewizji"}</small>
     <small>Materiał {money.format(m.material)} · R {money.format(m.labor_hours*m.previousLaborRate)} ({money.format(m.previousLaborRate)}/r-g) · sprzęt {cost(m.equipment)} · transport {cost(m.transport)} · utylizacja {cost(m.disposal)} · inne/usługi {cost(m.other)}</small>
     <small>{m.origin==="archive"&&"specialistHours" in m&&m.specialistHours!==null&&m.specialistRate!==null?"Praca specjalistyczna: "+money.format(m.specialistHours*m.specialistRate)+" ("+money.format(m.specialistRate)+"/r-g). ":""}</small>
     <small>{m.documentReference?"Pozycja: "+m.documentReference+" · ":""}Źródło ceny: {m.source}</small>
+    {comparison?.adjusted!==null&&comparison?.adjusted!==undefined&&comparison.wageDelta!==0&&<small>Historyczna kalkulacja z bieżącą stawką robocizny {money.format(currentLaborRate!)}/r-g: <b>{money.format(comparison.adjusted)} / {m.unit}</b>. Zmieniono wyłącznie zwykłe R; pozostałe historyczne stawki bez zmian.</small>}
+    {comparison?.currentDelta!==null&&comparison?.currentDelta!==undefined&&<small>Bieżąca pozycja względem historycznej kalkulacji po zmianie R: <b>{comparison.currentDelta>0?"+":""}{money.format(comparison.currentDelta)} / {m.unit}</b>. Sprawdź równoważny zakres.</small>}
+    {comparison&&!comparison.completeBasis&&<small className={s.priceMissing}>Archiwalny zakres kosztów niepełny lub nierozdzielony — nie porównujemy automatycznie z pełnym kosztem bieżącym.</small>}
     {m.similarity.kind==="similar"&&<small className={s.priceMissing}>Sprawdź zakres i technologię przed użyciem.</small>}
-   </article>)}
+   </article>;})}
    {data.matched>data.matches.length&&<small>Pozostałe dopasowania: {data.matched-data.matches.length}.</small>}
   </>}
   <small>Wyłącznie podgląd. Nie zmieniono Twoich cen.</small>
