@@ -8,6 +8,7 @@ import { compareEstimateRevisions } from "@/lib/tenders/estimate-review";
 import {reviewScope} from "@/lib/tenders/scope-review";
 import TenderScopeReview from "./TenderScopeReview";
 import {reviewMissingCosts} from "@/lib/tenders/missing-cost-review";
+import TenderTechnologyEvidence from "./TenderTechnologyEvidence";
 import TenderMissingCostReview,{estimateRowAnchor} from "./TenderMissingCostReview";
 import TenderSubcontractComparison from "./TenderSubcontractComparison";
 import TenderSubcontractScope from "./TenderSubcontractScope";
@@ -67,9 +68,9 @@ const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 const display=(n:number|null|undefined)=>n==null?"Brak wyceny":money.format(n);
 const signed=(n:number|null)=>n==null?"Nieustalone":(n>0?"+":"")+money.format(n);
 const quantity=(n:number|null,u:string|null)=>n==null?"—":n.toLocaleString("pl-PL")+(u?" "+u:"");
-type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;canPlan:boolean;onPlan:(review:unknown)=>Promise<boolean>;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;userId:string;tenderId:string;caseExternalId?:string|null;caseProcedureUrl?:string|null;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;onCrossSource?:(nav:CrossRowNavigation)=>void;documents?:readonly ChatDocument[];onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void;onDraftDiscardRegister?:(fn:(()=>void)|null)=>void};
+type Props={supply?:{checklist:unknown;revision:number;pending:number;busy:boolean;now:number;canReply:boolean;canPlan:boolean;onPlan:(review:unknown)=>Promise<boolean>;onSave:(review:unknown)=>Promise<boolean>;onReply:(id:string,review:unknown)=>Promise<boolean>};workspaceId:string;userId:string;tenderId:string;caseExternalId?:string|null;caseProcedureUrl?:string|null;canWrite:boolean;drawingPages?:DrawingPageEvidence[];documentKey?:string;projectMap?:ProjectLinkController;targetRow?:RowNavigation|null;onDrawing?:(source:DrawingLinkSource)=>void;onCrossSource?:(nav:CrossRowNavigation)=>void;documents?:readonly ChatDocument[];documentHistory?:{total:number|null;partial:boolean};onDocument?:(id:string)=>void;onSaved?:(revision:number)=>void;onDraftChange?:(dirty:boolean)=>void;onDraftDiscardRegister?:(fn:(()=>void)|null)=>void};
 
-export default function TenderEstimate({workspaceId,userId,tenderId,caseExternalId,caseProcedureUrl,canWrite,onSaved,onDraftChange,onDraftDiscardRegister,drawingPages,documentKey,documents,onDocument,projectMap,targetRow,onDrawing,onCrossSource,supply}:Props){
+export default function TenderEstimate({workspaceId,userId,tenderId,caseExternalId,caseProcedureUrl,canWrite,onSaved,onDraftChange,onDraftDiscardRegister,drawingPages,documentKey,documents,documentHistory,onDocument,projectMap,targetRow,onDrawing,onCrossSource,supply}:Props){
   const [draftHistory,dispatchDraft]=useReducer(estimateDraftHistoryReducer,emptyDraftHistory);
   const draft=draftHistory.draft;
   const setDraft=useCallback((next:DraftUpdate)=>dispatchDraft({type:"edit",next}),[]);
@@ -267,7 +268,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     {tab==="full"&&(saved?.revision??0)>0&&saved?.scope_checks===undefined&&<p className={base.muted}>Ta wcześniejsza rewizja nie zawierała kontroli kompletności. Zapisane pliki zachowują historię; nowa wycena musi przejść kontrolę.</p>}
     {tab==="full"&&<TenderSubcontractScope input={{rows:draft.rows}}/>}
     {tab==="full"&&<TenderScopeReview checks={scopeChecks} priced={result?.variants.full.rows??[]} editable={canWrite&&!saving} onSave={(key,decision)=>setDraft({...draft,scope_checks:{...draft.scope_checks,[key]:decision}})}/>}
-    {tab==="full"&&<TenderMissingCostReview {...missingCosts}/>}
+    {tab==="full"&&<TenderMissingCostReview {...missingCosts}><TenderTechnologyEvidence documents={documents??[]} history={documentHistory} rows={draft.rows} priced={result?.variants.full.rows??[]} onDocument={onDocument} navigationDisabled={!!row||saving}/></TenderMissingCostReview>}
     <div id="tender-estimate-worklist-toolbar" className={base.toolbar}><div className={base.actions}>
       {canWrite&&<button type="button" className={base.button} disabled={!!row||saving||bulkActive} onClick={()=>{const source=tab==="full"?"added":tab;setAcceptCosts(false);setRow({id:crypto.randomUUID(),label:"",unit:"",quantity:0,source,applies_to:[tab],...emptyCosts});}}>Dodaj pozycję</button>}
       {canWrite&&<button type="button" className={base.button} aria-pressed={bulkActive} disabled={!!row||saving||!rows.length} onClick={()=>{if(bulkActive)closeBulk();else {setBulkMode(tab);setBulkSelected([]);}}}>Edycja zbiorcza</button>}

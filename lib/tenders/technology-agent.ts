@@ -1,0 +1,50 @@
+import {documentInventory} from "./document-inventory";
+import {amountContextLines} from "./amount-context";
+import {collectLocalDocumentPassages} from "./local-document-semantic";
+import {chatDocumentLink,type ChatDocument,CHAT_MAX_DOCUMENT_CHARS} from "./document-chat";
+import type {EstimateRow,EstimateLine} from "./estimates";
+const norm=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
+const rules=[
+ ["earth_support","Szalowanie / obudowa wykopów",/\b(?:szalun\w*|umocnien\w* (?:scian\w* )?wykop\w*|zabezpieczen\w* (?:scian\w* )?wykop\w*|obudow\w* wykop\w*)\b/u,"Zgodnie z głębokością i warunkami gruntu uwzględnij wykonanie, użytkowanie i demontaż."],
+ ["dewatering","Odwodnienie tymczasowe",/\b(?:odwodn\w* wykop|odwadn\w* wykop\w*|odwodnieni\w* (?:czasowe|tymczasowe|wykop\w*)|iglofiltr\w*|pompowan\w* wod\w*)\b/u,"Sprawdź warunki wodne, sposób odwodnienia i czas pracy urządzeń."],
+ ["backfill","Podsypka, obsypka i zasypka",/\b(?:podsypk\w*|obsypk\w*|zasypk\w*)\b/u,"Rozdziel materiały, warstwy i wykonanie od właściwych robót instalacyjnych."],
+ ["compaction","Zagęszczenie i badania podłoża",/\b(?:badani\w* (?:stopnia |wskaznika )?zageszc\w*|zageszc\w* (?:grunt\w*|zasyp\w*|podloz\w*|warstw\w*)|proba plyta|plyt\w* dynamiczn\w*)\b/u,"Ujmij pracę urządzeń oraz wymagane badania i protokoły."],
+ ["pressure","Próby szczelności / ciśnieniowe",/\b(?:prob\w* (?:szczelnosc\w*|cisnieniow\w*|hydraulicz\w*)|badani\w* szczelnosc\w*)\b/u,"Zweryfikuj urządzenia, media, czas i protokoły prób."],
+ ["flush","Płukanie / dezynfekcja instalacji",/\b(?:plukani\w*|plukac|dezynfekcj\w*|dezynfekow\w*)\b/u,"Sprawdź wymaganą wodę, środki i sposób zagospodarowania wody po próbie."],
+ ["camera","Inspekcja kamerą / CCTV",/\b(?:cctv|kamerowan\w*|inspekcj\w* (?:telewizyjn\w*|kamera|kanal\w*))\b/u,"Sprawdź długość inspekcji, czyszczenie i raport wyników."],
+ ["survey","Geodezja / inwentaryzacja",/\b(?:geodez\w*|wytyczeni\w* (?:geodezyjn\w*|tras\w*)|inwentaryzacj\w* powykonawcz\w*)\b/u,"Wytyczenie, pomiary i dokumentacja powykonawcza powinny mieć rozpoznane źródło kosztu."],
+ ["electric_test","Pomiary elektryczne i protokoły",/\b(?:pomiar\w* (?:elektrycz\w*|rezystancj\w*|izolacj\w*|uziemien\w*)|badani\w* instalacj\w* elektrycz\w*)\b/u,"Uwzględnij specjalistę, urządzenia pomiarowe i protokoły."],
+ ["commission","Rozruch / uruchomienie",/\b(?:rozruch\w*|uruchomieni\w* (?:urzadzen\w*|instalacj\w*|system\w*|pomp\w*|automatyki))\b/u,"Ustal zakres uruchomienia, testów funkcjonalnych i wsparcia dostawcy."],
+ ["firestop","Przejścia i uszczelnienia ppoż.",/\b(?:uszczeln\w* (?:ogniochron\w*|ppoz\w*|przeciwpozar\w*)|zabezpieczen\w* (?:ogniochron\w*|ppoz\w*|przeciwpozar\w*)|przepust\w* o klasie ei)\b/u,"Sprawdź wymaganą klasę, typ rozwiązania i odpowiedzialną branżę."],
+ ["restore","Odtworzenia po robotach",/\b(?:odtworzen\w* (?:nawierzchni\w*|jezdn\w*|chodnik\w*|teren\w*|przegrod\w*)|przywroceni\w* terenu|uporzadkowan\w* terenu)\b/u,"Ustal granice, warstwy i wspólne rozliczenie branż."],
+ ["traffic","Tymczasowa organizacja ruchu",/\b(?:tymczasow\w* organizacj\w* ruch\w*|czasow\w* organizacj\w* ruch\w*|oznakowan\w* (?:czasow\w*|tymczasow\w*)|wygrodzeni\w* rob\w*)\b/u,"Ujmij projekt, uzgodnienia, oznakowanie, obsługę i demontaż według wymagań."],
+ ["collision","Ochrona istniejących sieci",/\b(?:zabezpieczen\w* (?:istniejac\w* )?(?:sieci|kabli|rurociag\w*|uzbrojen\w*)|reczn\w* wykop\w* w poblizu|nadzor\w* gestor\w*)\b/u,"Sprawdź uzgodnienia, nadzór i dokładne miejsca kolizji."],
+] as const;
+type TechKey=typeof rules[number][0];
+const action=/\b(?:nalezy|wymaga\w*|musi|musza|powin\w*|wykon\w*|przeprowadz\w*|zapewni\w*|zastosow\w*|montaz\w*|uwzgledni\w*|podlega\w*)\b/u;
+const conditional=/\b(?:jezeli|jesli|w razie|w przypadku|w miare potrzeb|ewentualn\w*|w zaleznosci|o ile|moze|dopuszcza\w*|opcjonaln\w*|lub|albo)\b/u;
+const negative=/\b(?:nie wymaga\w*|nie (?:jest|sa) wymagane|nie (?:jest|sa) konieczn\w*|nie nalezy|nie wykon\w*|nie przewiduje\w*|nie obejmuje|bez koniecznosci|poza zakresem|nie dotyczy)\b/u;
+const exclude=/\b(?:referencj\w*|wykaz robot|warunki udzialu|przyklad\w*|przed zmiana|dotychczas\w*|historyczn\w*)\b/u;
+export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;strength:"explicit"|"conditional"|"negative"|"mention"};
+export type TechRowClue={id:string;label:string;state:"priced"|"pending"|"zero";source:EstimateRow["source"];lineCost:number|null;quantity:number;unit:string};
+export type TechReview={key:TechKey;label:string;guidance:string;evidence:TechEvidence[];evidenceCount:number;rows:TechRowClue[];rowCount:number;state:"candidate"|"pending"|"no_match"|"context_only"|"no_estimate"};
+export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:readonly EstimateRow[],priced:readonly EstimateLine[],history?:{total:number|null;partial:boolean}){
+ const inv=documentInventory(documents,history),selected=inv.packages.flatMap(p=>p.latest&&p.type&&["project","st","opz"].includes(p.type)?[{...p.latest,version:p.max!}]:[]),pass=collectLocalDocumentPassages(selected);
+ const map=new Map<string,typeof pass.passages>();for(const p of pass.passages){const a=map.get(p.documentId)??[];a.push(p);map.set(p.documentId,a);}
+ const found=new Map<TechKey,TechEvidence[]>(rules.map(([k])=>[k,[]])),seen=new Set<string>();let clipped=false;
+ for(const d of selected.slice(0,75)){if(!d.content_excerpt?.trim())continue;const raw=d.content_excerpt.slice(0,CHAT_MAX_DOCUMENT_CHARS);
+  for(const l of amountContextLines(raw)){if(!l.amountEligible||l.quote.length>500||l.quote.length<10||l.text.includes("?")){if(l.quote.length>500)clipped=true;continue;}const n=norm(l.text);if(exclude.test(n))continue;
+   for(const [key,,pattern] of rules){if(!pattern.test(n))continue;const old=found.get(key)!;if(old.length>=36){clipped=true;continue;}const k=d.id+":"+key+":"+l.quote;if(seen.has(k))continue;seen.add(k);
+    const p=map.get(d.id)?.find(p=>p.offset<=l.offset&&p.offset+p.quote.length>=l.offset+l.quote.length);
+    old.push({id:d.id+":"+l.offset+":"+key,documentId:d.id,title:d.title,version:d.version,page:p?.pageLabel??null,offset:l.offset,quote:l.quote,sourceUrl:p?.sourceUrl??chatDocumentLink(d.source_url),strength:negative.test(n)?"negative":conditional.test(n)?"conditional":action.test(n)?"explicit":"mention"});
+   }
+  }
+ }
+ const full=rows.filter(r=>r.applies_to.includes("full")),pricedIndex=new Map(priced.map(x=>[x.row.id,x]));
+ const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost>0?"priced":"zero"};});
+  const state:TechReview["state"]=!strong?"context_only":!full.length?"no_estimate":clues.some(r=>r.state==="priced")?"candidate":clues.length?"pending":"no_match";
+  const sorted=[...evidence].sort((a,b)=>({explicit:0,conditional:1,negative:2,mention:3}[a.strength]-{explicit:0,conditional:1,negative:2,mention:3}[b.strength]));
+  return [{key,label,guidance,evidence:sorted.slice(0,5),evidenceCount:evidence.length,rows:clues.slice(0,8),rowCount:clues.length,state}];});
+ items.sort((a,b)=>({no_match:0,pending:1,no_estimate:2,context_only:3,candidate:4}[a.state]-{no_match:0,pending:1,no_estimate:2,context_only:3,candidate:4}[b.state]));
+ return {items,readable:selected.filter(d=>d.content_excerpt?.trim()).length,series:selected.length,fullRows:full.length,partial:inv.partial||pass.coverage.truncated>0||pass.coverage.passageLimitReached||pass.coverage.documentLimitReached||selected.length>75||clipped||items.some(x=>x.evidenceCount>x.evidence.length||x.rowCount>x.rows.length)||!selected.length};
+}

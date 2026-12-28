@@ -1,0 +1,38 @@
+import {describe,it,expect} from "vitest";
+import {reviewTechnologicalWorks} from "../lib/tenders/technology-agent";
+import type {EstimateRow,EstimateLine} from "../lib/tenders/estimates";
+const doc=(id:string,title:string,content_excerpt:string,version=1)=>({id,title,content_excerpt,version,source_url:"https://example.test/"+id});
+const row=(id:string,label:string,extra:Partial<EstimateRow>={}):EstimateRow=>({id,label,unit:"m",quantity:20,source:"boq",applies_to:["full"],material:0,labor_hours:0,equipment:0,transport:0,disposal:0,other:0,...extra});
+const line=(r:EstimateRow,n:number):EstimateLine=>({row:r,unitCost:n/r.quantity,lineCost:n});
+describe("Technology evidence in FULL cost review",()=>{
+ it("extracts direct evidence even without earthworks, keeps conditional and negative separate and identifies price clues",()=>{
+  const docs=[doc("p","Projekt sanitarny","Należy wykonać próbę szczelności instalacji.\nPrzeprowadzić inspekcję CCTV.\nWykonać inwentaryzację powykonawczą.\nJeżeli wymagane, zastosować szalunki.\nNie wymaga się odwadniania wykopów.\nNależy wykonać płukanie instalacji.")];
+  const a=row("a","Próba szczelności"),b=row("b","Inspekcja CCTV",{pricing_state:"pending"}),c=row("c","Płukanie instalacji"),d=row("d","Inwentaryzacja powykonawcza",{applies_to:["design"]});
+  const rows=[a,b,c,d],priced=[line(a,20),line(b,80),line(c,0)],original=JSON.stringify({docs,rows,priced});
+  const r=reviewTechnologicalWorks(docs,rows,priced),find=(key:string)=>r.items.find(x=>x.key===key)!;
+  expect(find("pressure").state).toBe("candidate");expect(find("pressure").rows[0].lineCost).toBe(20);
+  expect(find("camera").state).toBe("pending");expect(find("camera").rows[0].state).toBe("pending");
+  expect(find("flush").state).toBe("pending");expect(find("flush").rows[0].state).toBe("zero");
+  expect(find("survey").state).toBe("no_match");expect(find("survey").rows).toEqual([]);
+  expect(find("earth_support").state).toBe("context_only");expect(find("earth_support").evidence[0].strength).toBe("conditional");
+  expect(find("dewatering").state).toBe("context_only");expect(find("dewatering").evidence[0].strength).toBe("negative");
+  for(const item of r.items)for(const e of item.evidence)expect(docs[0].content_excerpt.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+  expect(JSON.stringify({docs,rows,priced})).toBe(original);
+ });
+ it("excludes historic versions, bidder questions, reference conditions and non-project documents",()=>{
+  const docs=[doc("old","Projekt","Należy wykonać próbę ciśnieniową.",1),doc("new","Projekt","Wykonać geodezję.\nPytanie nr 1:\nNależy wykonać odwodnienie wykopów?",2),doc("b","Przedmiar","Wykonać pomiary elektryczne."),doc("r","Projekt branży elektrycznej","Warunki udziału: należy wykonać rozruch urządzeń.")];
+  const r=reviewTechnologicalWorks(docs,[],[],{total:7,partial:true});
+  expect(r.partial).toBe(true);expect(r.items.map(x=>x.key)).toEqual(["survey"]);expect(r.items[0].state).toBe("no_estimate");expect(r.items[0].evidence[0].documentId).toBe("new");
+ });
+ it("does not infer obligations from no documentation or ambiguous mentions",()=>{
+  expect(reviewTechnologicalWorks([],[],[])).toMatchObject({items:[],partial:true,readable:0});
+  const r=reviewTechnologicalWorks([doc("p","Projekt","Roboty dotyczące geodezji.\nNależy zastosować szalunki lub wykop skarpowy.\nPłukanie instalacji nie jest wymagane.")],[row("test","Geodezja")],[]);
+  expect(r.items.every(x=>x.state==="context_only")).toBe(true);
+ });
+ it("preserves exact source page and revision when supported by local marker",()=>{
+  const source="[Wyciąg z lokalnego pliku; SHA-256: "+ "a".repeat(64)+"]\n[Strona 2]\nNależy przeprowadzić próbę szczelności.";
+  const r=reviewTechnologicalWorks([doc("p","Projekt.pdf",source,3)],[],[]);
+  expect(r.items[0].evidence[0]).toMatchObject({documentId:"p",version:3,sourceUrl:"https://example.test/p"});
+  expect(source.slice(r.items[0].evidence[0].offset,r.items[0].evidence[0].offset+r.items[0].evidence[0].quote.length)).toBe(r.items[0].evidence[0].quote);
+ });
+});
