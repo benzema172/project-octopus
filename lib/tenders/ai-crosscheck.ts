@@ -45,9 +45,66 @@ export function compareModelRuns(runs:CrosscheckRun[]){
  const usable=runs.filter(r=>r.status==='complete'&&r.returnedModel&&r.observations);
  const checked=runs.filter(r=>r.status==='complete'&&r.returnedModel&&r.observations&&CROSSCHECK_FIELDS.some(field=>r.observations![field].status==='literal'));
  const checkedIds=new Set(checked.map(r=>crosscheckModelIdentity(r.returnedModel!)));
- const distinct=new Map<string,CrosscheckRun>();for(const run of usable){const id=crosscheckModelIdentity(run.returnedModel!);if(!distinct.has(id))distinct.set(id,run);}
- const fields=CROSSCHECK_FIELDS.map(field=>{const values=[...distinct.values()].map(run=>({run,observation:run.observations![field]}));const literal=values.filter(x=>x.observation.status==='literal'),different=new Set(literal.map(x=>x.observation.value));
+ const distinct=new Set(usable.map(run=>crosscheckModelIdentity(run.returnedModel!)));
+ const fields=CROSSCHECK_FIELDS.map(field=>{const values=usable.map(run=>({run,observation:run.observations![field]}));const literal=values.filter(x=>x.observation.status==='literal'),different=new Set(literal.map(x=>x.observation.value));
   const status:CrosscheckStatus=different.size>1?'conflict':values.some(x=>x.observation.status==='invalid')?'invalid':literal.length>=2&&literal.length===runs.length&&distinct.size===runs.length?'consistent':literal.length>0?'partial':'missing';
   return {field,status,values};});
  return {attempted:runs.length,completed:distinct.size,checked:checkedIds.size,fields};
+}
+
+/** Deterministic comparison of user-labelled excerpts. A label is not authenticated provenance.
+ * Preserve literal evidence and line offsets, never select a winning revision or convert bases. */
+export type SourceExcerpt={label:string;fragment:string};
+export type SourceEvidence={source:number;label:string;line:number;endLine?:number;revisionRole?:'before'|'after';quote:string;value:string};
+export type SourceReviewStatus='potential-conflict'|'different-basis'|'scope-unverified'|'precision'|'revision-change'|'matching'|'single'|'missing';
+export function compareSourceExcerpts(excerpts:readonly SourceExcerpt[]){
+ const evidence=Object.fromEntries(CROSSCHECK_FIELDS.map(field=>[field,[] as SourceEvidence[]])) as Record<CrosscheckField,SourceEvidence[]>;
+ for(const [source,excerpt] of excerpts.slice(0,2).entries()){
+  const label=excerpt.label.trim().slice(0,300)||'Źródło bez oznaczenia';
+  if(excerpt.fragment.length>5000)continue;
+  const lines=excerpt.fragment.split(/\r?\n|\r/);
+  for(const [line,raw] of lines.entries()){
+   for(const chunk of raw.split(';')){
+    const quote=chunk.trim();if(quote.length<5||quote.length>200)continue;
+    for(const field of CROSSCHECK_FIELDS){
+     // BZP 8.1 is explicitly the offer deadline, unlike opening or binding dates.
+     const value=extract(field,field==='deadline'?quote.replace(/^8\.1\.\)?\s*/,''):quote);
+     if(value)evidence[field].push({source:source+1,label,line:line+1,quote,value});
+    }
+    if(/^8\.1\.\)?\s*Termin składania ofert$/i.test(quote)){
+     const block=lines.slice(line+1,line+12);
+     const items=block.map((text,index)=>({text:text.trim(),index:line+index+1})).filter(item=>item.text);
+     if(items.length>=4&&items[0].text==='Przed zmianą:'&&items[2].text==='Po zmianie:'){
+      for(const [,date,revisionRole] of [[items[0],items[1],'before'],[items[2],items[3],'after']] as const){
+       const value=extract('deadline','Termin składania ofert: '+date.text);
+       if(value)evidence.deadline.push({source:source+1,label,line:line+1,endLine:date.index+1,revisionRole,quote:lines.slice(line,date.index+1).join('\n'),value});
+      }
+     }
+    }
+   }
+  }
+ }
+ return CROSSCHECK_FIELDS.map(field=>{
+  const rows=evidence[field], values=[...new Set(rows.map(row=>row.value))];
+  let status:SourceReviewStatus=rows.length===0?'missing':rows.length===1?'single':'matching';
+  if(rows.length>1){
+   if(field==='quantity')status='scope-unverified'; // bare labelled quantities do not identify the same object
+   else if(values.length>1){
+    if(field==='amount'){
+     const bases=new Map<string,Set<string>>();
+     for(const value of values){const match=/^(.*?) (\d+(?:\.\d+)?) PLN (netto|brutto)$/.exec(value);if(!match)continue;
+      const key=match[1]+' '+match[3],set=bases.get(key)??new Set<string>();set.add(match[2]);bases.set(key,set);}
+     status=[...bases.values()].some(set=>set.size>1)?'potential-conflict':'different-basis';
+    }else if(field==='deadline'){
+     const dates=new Set(values.map(value=>value.slice(0,10))),times=new Set(values.filter(value=>value.length>10));
+     const before=rows.filter(row=>row.revisionRole==='before'),after=rows.filter(row=>row.revisionRole==='after');
+     const explicitChange=before.length===1&&after.length===1&&before[0].source===after[0].source&&before[0].line===after[0].line&&before[0].value!==after[0].value&&values.every(value=>value===before[0].value||value===after[0].value);
+     status=explicitChange?'revision-change':dates.size>1||times.size>1?'potential-conflict':'precision';
+    }else status='potential-conflict';
+   }
+  }
+  const representative=rows.filter((row,index)=>rows.findIndex(other=>other.value===row.value&&other.source===row.source)===index);
+  const visible=[...representative,...rows.filter(row=>!representative.includes(row))].slice(0,8);
+  return {field,status,evidence:visible,total:rows.length};
+ });
 }
