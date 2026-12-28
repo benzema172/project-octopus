@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {getRequestUser} from "@/lib/auth";
 import {hasDomainAccess} from "@/lib/authorization";
 import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
-import {fetchFreeCatalog,FreeAiError,parseFreeAiInput,runFreeAi,isGeminiFreeModel} from "@/lib/tenders/free-ai";
+import {fetchFreeCatalog,FreeAiError,FreeAiEmptyResponseError,parseFreeAiInput,runFreeAi,isGeminiFreeModel} from "@/lib/tenders/free-ai";
 import {crosscheckModelIdentity,crosscheckObservations,type CrosscheckRun} from "../../../../../lib/tenders/ai-crosscheck";
 import {workspaceGeminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "@/lib/tenders/gemini-free";
 import {openRouterStatus,openRouterSecret,verifyOpenRouterKey} from "@/lib/tenders/openrouter-vault";
@@ -48,7 +48,7 @@ async function crosscheck(raw:unknown,workspace:string,request:Request,started:n
         receipt={...receipt,...guard.stats(),usage:result.usage,costUsd:result.costUsd,costEvidence:chosen==="gemini"?"billing-disabled-project":"provider-zero",status:partial?"partial":"complete",reason:partial?"truncated":"completed"};
         return {run:{...run,returnedModel:result.returnedModel,status:receipt.status,observations:partial?undefined:crosscheckObservations(result.answer,input.fragment)} satisfies CrosscheckRun,receipt};
       }catch(err){const reason=err instanceof InferenceBudgetError?err.reason:err instanceof FreeAiError&&err.status===429?"quota":err instanceof FreeAiError&&err.status===413?"budget":request.signal.aborted?"cancelled":err instanceof Error&&["TimeoutError","AbortError"].includes(err.name)?"timeout":"unverified";
-        receipt={...receipt,...guard.stats(),reason};return {run:{...run,reason:err instanceof FreeAiError||err instanceof InferenceBudgetError?err.message:"Model nie ukończył zadania; brak ponowienia."},receipt};}
+        receipt={...receipt,...guard.stats(),reason,...(err instanceof FreeAiEmptyResponseError?{usage:err.verifiedUsage,costUsd:0,costEvidence:"provider-zero" as const}:{})};return {run:{...run,reason:err instanceof FreeAiError||err instanceof InferenceBudgetError?err.message:"Model nie ukończył zadania; brak ponowienia."},receipt};}
     }));
     return reply({runs:runs.map(x=>x.run),receipts:runs.map(x=>x.receipt)});
   }finally{pending.delete(workspace);}
@@ -109,7 +109,7 @@ export async function POST(request:Request){
   }catch(err){
     if(receipt&&guard){
       const reason=err instanceof InferenceBudgetError?err.reason:err instanceof FreeAiError&&err.status===429?"quota":err instanceof FreeAiError&&err.status===413?"budget":request.signal.aborted?"cancelled":err instanceof Error&&["TimeoutError","AbortError"].includes(err.name)?"timeout":"unverified";
-      receipt={...receipt,...guard.stats(),status:"failed",reason};
+      receipt={...receipt,...guard.stats(),status:"failed",reason,...(err instanceof FreeAiEmptyResponseError?{usage:err.verifiedUsage,costUsd:0,costEvidence:"provider-zero" as const}:{})};
       return reply({error:err instanceof FreeAiError||err instanceof InferenceBudgetError?err.message:"Zadanie AI nie zostało ukończone. Nie uruchomiono ponowienia.",receipt},err instanceof InferenceBudgetError?(err.reason==="timeout"?504:err.reason==="cancelled"?499:413):err instanceof FreeAiError?err.status:503);
     }
     return fail(err);
