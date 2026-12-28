@@ -8,6 +8,7 @@ import { compareEstimateRevisions } from "@/lib/tenders/estimate-review";
 import {reviewScope} from "@/lib/tenders/scope-review";
 import TenderScopeReview from "./TenderScopeReview";
 import {reviewMissingCosts} from "@/lib/tenders/missing-cost-review";
+import TenderPhysicalCostEvidence from "./TenderPhysicalCostEvidence";
 import TenderQuantityEvidence from "./TenderQuantityEvidence";
 import TenderTechnologyEvidence from "./TenderTechnologyEvidence";
 import TenderMissingCostReview,{estimateRowAnchor} from "./TenderMissingCostReview";
@@ -269,7 +270,7 @@ export default function TenderEstimate({workspaceId,userId,tenderId,caseExternal
     {tab==="full"&&(saved?.revision??0)>0&&saved?.scope_checks===undefined&&<p className={base.muted}>Ta wcześniejsza rewizja nie zawierała kontroli kompletności. Zapisane pliki zachowują historię; nowa wycena musi przejść kontrolę.</p>}
     {tab==="full"&&<TenderSubcontractScope input={{rows:draft.rows}}/>}
     {tab==="full"&&<TenderScopeReview checks={scopeChecks} priced={result?.variants.full.rows??[]} editable={canWrite&&!saving} onSave={(key,decision)=>setDraft({...draft,scope_checks:{...draft.scope_checks,[key]:decision}})}/>}
-    {tab==="full"&&<TenderMissingCostReview {...missingCosts}><TenderTechnologyEvidence documents={documents??[]} history={documentHistory} rows={draft.rows} priced={result?.variants.full.rows??[]} onDocument={onDocument} navigationDisabled={!!row||saving}/><TenderQuantityEvidence documents={documents??[]} history={documentHistory} rows={draft.rows} onDocument={onDocument} navigationDisabled={!!row||saving}/></TenderMissingCostReview>}
+    {tab==="full"&&<TenderMissingCostReview {...missingCosts}><TenderTechnologyEvidence documents={documents??[]} history={documentHistory} rows={draft.rows} priced={result?.variants.full.rows??[]} onDocument={onDocument} navigationDisabled={!!row||saving}/><TenderQuantityEvidence documents={documents??[]} history={documentHistory} rows={draft.rows} onDocument={onDocument} navigationDisabled={!!row||saving}/><TenderPhysicalCostEvidence rows={draft.rows} priced={result?.variants.full.rows??[]} disabled={!!row||saving}/></TenderMissingCostReview>}
     <div id="tender-estimate-worklist-toolbar" className={base.toolbar}><div className={base.actions}>
       {canWrite&&<button type="button" className={base.button} disabled={!!row||saving||bulkActive} onClick={()=>{const source=tab==="full"?"added":tab;setAcceptCosts(false);setRow({id:crypto.randomUUID(),label:"",unit:"",quantity:0,source,applies_to:[tab],...emptyCosts});}}>Dodaj pozycję</button>}
       {canWrite&&<button type="button" className={base.button} aria-pressed={bulkActive} disabled={!!row||saving||!rows.length} onClick={()=>{if(bulkActive)closeBulk();else {setBulkMode(tab);setBulkSelected([]);}}}>Edycja zbiorcza</button>}

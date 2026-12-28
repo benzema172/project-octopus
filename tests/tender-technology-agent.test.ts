@@ -36,3 +36,12 @@ describe("Technology evidence in FULL cost review",()=>{
   expect(source.slice(r.items[0].evidence[0].offset,r.items[0].evidence[0].offset+r.items[0].evidence[0].quote.length)).toBe(r.items[0].evidence[0].quote);
  });
 });
+it("uses actual official numbered answers, never a bidder question or introductory text; scoped shoring instruction recognized",()=>{
+ const docs=[doc("p","Projekt sanitarny","W miejscach uzbrojeń, przy fundamentach i ogrodzeniach wykopy zabezpieczyć szalunkami."),doc("a","Wyjaśnienia zamawiającego nr 2","Należy wykonać inspekcję CCTV.\nPYTANIE NR 11\nNależy wykonać rozruch urządzeń?\nODPOWIEDŹ NA PYTANIE NR 11\nNależy przewidzieć ewentualną konieczność odwodnienia wykopów.\nPYTANIE NR 13\nNależy wykonać geodezję?\nODPOWIEDŹ NA PYTANIE NR 13\nNależy przewidzieć zastosowanie wykopów wąskoprzestrzennych z obudową systemową.")];
+ const shoring=row("b","Systemowe boksy do wykopów");
+ const r=reviewTechnologicalWorks(docs,[shoring],[line(shoring,100)]);
+ const support=r.items.find(x=>x.key==="earth_support");
+ expect(support?.state).toBe("candidate");expect(support?.evidence.filter(e=>e.strength==="explicit")).toHaveLength(2);
+ expect(r.items.find(x=>x.key==="dewatering")?.state).toBe("context_only");
+ expect(r.items.some(x=>["camera","commission","survey"].includes(x.key))).toBe(false);
+});
