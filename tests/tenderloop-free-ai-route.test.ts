@@ -97,3 +97,12 @@ it("crosscheck an unavailable dedicated Gemini never uses Octopus key and no pai
  const response=await POST(new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws+"&mode=crosscheck",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({publicOnly:true,fragment,models:[{provider:'gemini',model:'gemini-3.5-flash-lite'},{provider:'openrouter',model:model.id}]})}));
  expect(response.status).toBe(200);const data=await response.json();expect(data.runs).toMatchObject([{status:'failed',reason:expect.stringContaining('Brak dedykowanego')},{status:'complete',returnedModel:model.id}]);expect(data.receipts[0]).toMatchObject({calls:0,generationAttempts:0,costUsd:null});expect(fetcher).toHaveBeenCalledTimes(3);expect(fetcher.mock.calls.every(c=>String(c[0]).startsWith('https://openrouter.ai/'))).toBe(true);
 });
+it("Gemini configured for one company cannot be queried by another company administrator or mixed crosscheck",async()=>{
+ const authorized="00000000-0000-4000-8000-000000000221",other="00000000-0000-4000-8000-000000000222";
+ vi.stubEnv("TENDERLOOP_GEMINI_FREE_ENABLED","true");vi.stubEnv("TENDERLOOP_GEMINI_FREE_WORKSPACE_ID",authorized);vi.stubEnv("TENDERLOOP_GEMINI_FREE_KEY","synthetic-test-api-key-only");vi.stubEnv("TENDERLOOP_GEMINI_FREE_KEY_RESOURCE","projects/123456789/locations/global/keys/abc-def");vi.stubEnv("TENDERLOOP_GEMINI_VERIFY_SERVICE_ACCOUNT_JSON",JSON.stringify({type:"service_account",client_email:"verifier@tender-free.iam.gserviceaccount.com",private_key:"-----BEGIN PRIVATE KEY-----\nfixture"}));
+ const dest="https://test/api/company/tenders/free-ai?workspaceId="+other+"&provider=gemini";
+ expect(await (await GET(new Request(dest+"&catalog=1"))).json()).toEqual({enabled:false,models:[]});
+ const request=(url:string,body:unknown)=>new Request(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ expect((await POST(request(dest,{...input,model:"gemini-3.5-flash-lite"}))).status).toBe(503);
+ const res=await POST(request(dest+"&mode=crosscheck",{publicOnly:true,fragment:input.fragment,models:[{provider:"gemini",model:"gemini-3.5-flash-lite"},{provider:"gemini",model:"gemini-4-hydrogen"}]}));expect(res.status).toBe(200);const data=await res.json();expect(data.runs.map((r:{status:string})=>r.status)).toEqual(["failed","failed"]);expect(data.receipts.every((r:{calls:number})=>r.calls===0)).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+});

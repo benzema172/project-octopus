@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
 import {generateKeyPairSync} from "node:crypto";
-import {geminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "../lib/tenders/gemini-free";
+import {geminiFreeConfig,workspaceGeminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "../lib/tenders/gemini-free";
 import {parseFreeAiInput,isGeminiFreeModel} from "../lib/tenders/free-ai";
 const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},publicKeyEncoding:{type:"spki",format:"pem"}});
 const env={TENDERLOOP_GEMINI_FREE_ENABLED:"true",TENDERLOOP_GEMINI_FREE_KEY:"fake-key-for-mocked-tests-only",TENDERLOOP_GEMINI_FREE_KEY_RESOURCE:"projects/123456789/locations/global/keys/abc-def",TENDERLOOP_GEMINI_VERIFY_SERVICE_ACCOUNT_JSON:JSON.stringify({type:"service_account",client_email:"verifier@tender-free.iam.gserviceaccount.com",private_key:privateKey})};
@@ -17,6 +17,16 @@ describe("Gemini dedicated no-billing gate",()=>{
   expect(geminiFreeConfig({...env,TENDERLOOP_GEMINI_FREE_KEY_RESOURCE:"https://evil.example/keys/secret"})).toBeNull();
   expect(()=>parseFreeAiInput({model,task:"summary",publicOnly:false,fragment:"publiczny dokument"},isGeminiFreeModel)).toThrow();
   expect(()=>parseFreeAiInput({model:"gemini-4-carbon",task:"summary",publicOnly:true,fragment:"publiczny dokument"},isGeminiFreeModel)).toThrow();
+ });
+ it("only permits the exact explicitly configured workspace and fails closed before provider calls",()=>{
+  const a="10000000-0000-4000-8000-000000000001",b="10000000-0000-4000-8000-000000000002";
+  expect(workspaceGeminiFreeConfig(a,env)).toBeNull();
+  expect(workspaceGeminiFreeConfig(b,{...env,TENDERLOOP_GEMINI_FREE_WORKSPACE_ID:a})).toBeNull();
+  expect(workspaceGeminiFreeConfig(a,{...env,TENDERLOOP_GEMINI_FREE_WORKSPACE_ID:a})).toEqual(config);
+ });
+ it("rejects verifier from another project before accessing billing or generating text",async()=>{
+  const other=geminiFreeConfig({...env,TENDERLOOP_GEMINI_VERIFY_SERVICE_ACCOUNT_JSON:JSON.stringify({type:"service_account",client_email:"verifier@other-project.iam.gserviceaccount.com",private_key:privateKey})})!;
+  const mock=fixtures();await expect(runGeminiFree(input,other,mock)).rejects.toThrow("Weryfikator Google nie należy");expect(mock).toHaveBeenCalledTimes(3);
  });
  it("blocks mismatched key before checking or sending inference",async()=>{
   const mock=vi.fn().mockResolvedValueOnce(response({access_token:"test-token",token_type:"Bearer"})).mockResolvedValueOnce(response({keyString:"wrong"}));
