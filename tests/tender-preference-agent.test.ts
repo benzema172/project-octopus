@@ -37,6 +37,7 @@ describe("source-evidenced preference agent",()=>{
   const text="Pytanie nr 1:\nMontaż hydrantów naziemnych DN80.\nOdpowiedź: Nie przewiduje się montażu hydrantów.";
   const scope=recognizeTenderScope([doc("q","Wyjaśnienia SWZ",text)],1);
   expect(scope.evidence.every(e=>e.kind!=="works"&&e.kind!=="boq")).toBe(true);
+  const contextOnly=tenderPreference({...base,originalCpvCodes:undefined,scope});expect(contextOnly.matchedLabels).toEqual([]);expect(contextOnly.priority).toBe("no_signal");
   const unlinked=recognizeTenderScope([doc("e","Projekt sanitarny","Montaż hydrantów DN80.","")],1);
   expect(tenderPreference({...base,scope:unlinked}).priority).toBe("review");
  });
