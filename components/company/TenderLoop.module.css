@@ -330,3 +330,18 @@
     transition-duration:.01ms!important;animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;
   }
 }
+
+/* V162: scope evidence is part of the existing document-facts disclosure. */
+.scopeAgent{display:grid;gap:8px;min-width:0;border-top:1px solid var(--tender-edge,#e4e2eb);padding-top:10px}
+.scopeAgent>.toolbar>small,.scopeAgent>small{color:var(--tender-muted,#6b6576)}
+.scopeSignals{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+.scopeSignals li{display:grid;gap:2px;min-width:0;padding:5px 0;border-bottom:1px solid var(--tender-edge,#e4e2eb);font-size:.84rem;overflow-wrap:anywhere}
+.scopeSignals li>small{font-size:.73rem;color:var(--tender-muted,#6b6576)}
+.scopeSignals .scopeReviewSignal{color:var(--tender-review-ink,#70501c)}
+.scopeEvidence{min-width:0;overflow-wrap:anywhere}
+.scopeEvidence article{display:grid;gap:4px;min-width:0}
+.scopeEvidence article blockquote{margin:4px 0;border-inline-start:2px solid var(--tender-edge,#e4e2eb);padding-inline-start:9px}
+.scopeEvidence article small{color:var(--tender-muted,#6b6576);line-height:1.35}
+.scopeSemanticCheck{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;margin-top:3px}
+.scopeSemanticCheck>small{color:var(--tender-muted,#6b6576)}
+.scopeSemanticCheck article blockquote{margin:4px 0;padding-inline-start:9px;border-inline-start:2px solid var(--tender-edge,#e4e2eb)}
