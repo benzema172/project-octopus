@@ -1,0 +1,5 @@
+import type {ValueBasis} from "./value";
+export type AmountKind="estimate"|"order_value"|"buyer_budget"|"plan"|"offer"|"award"|"wadium"|"contract"|"threshold";
+export type AmountScope="whole_explicit"|"lot"|"unqualified";
+export type AmountEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;kind:AmountKind;basis:ValueBasis|null;amount:number;scope:AmountScope;position:string|null;comparison:"matches"|"differs"|"unrecorded"|"not_comparable"};
+export type TenderAmountAgentResult={method:"local_amounts";evidence:AmountEvidence[];conflicts:Array<{kind:AmountKind;basis:ValueBasis}>;stored:{actual:{amount:number;basis:ValueBasis;kind:string;source:string|null}|null;plan:{amount:number;source:string|null;positions:string[]}|null};coverage:{series:number;readable:number;versionsRead:number;totalVersions:number|null;found:number;shown:number;partial:boolean;reasons:string[]};review:{matches:number;different:number;unrecorded:number;basisUnknown:number;lots:number;other:number}};
