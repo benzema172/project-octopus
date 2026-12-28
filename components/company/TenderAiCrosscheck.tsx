@@ -13,7 +13,7 @@ export default function TenderAiCrosscheck({workspaceId,disabled,onReceipt,onBus
  const [secondSource,setSecondSource]=useState(''),[secondFragment,setSecondFragment]=useState('');
  const sourceReview=useMemo(()=>compareSourceExcerpts([{label:source,fragment},{label:secondSource,fragment:secondFragment}]),[source,fragment,secondSource,secondFragment]);
  const sourceStatus={
-  'potential-conflict':'Możliwa sprzeczność – sprawdź zakres i rewizję', 'different-basis':'Różne podstawy – nie porównujemy kwot', 'scope-unverified':'Zakres ilości niepotwierdzony – sprawdź obiekt i jednostkę',precision:'Różna dokładność daty – nie dopisujemy godziny',matching:'Zgodna wartość w cytatach',single:'Jeden cytat – bez niezależnego potwierdzenia',missing:'Brak rozpoznanego cytatu'
+  'potential-conflict':'Możliwa sprzeczność – sprawdź zakres i rewizję', 'different-basis':'Różne podstawy – nie porównujemy kwot', 'scope-unverified':'Zakres ilości niepotwierdzony – sprawdź obiekt i jednostkę','revision-change':'Oznaczona zmiana terminu – sprawdź obowiązującą rewizję',precision:'Różna dokładność daty – nie dopisujemy godziny',matching:'Zgodna wartość w cytatach',single:'Jeden cytat – bez niezależnego potwierdzenia',missing:'Brak rozpoznanego cytatu'
  };
  const [operation,setOperation]=useState<'catalog'|'comparison'|null>(null);
  const ref=useRef<AbortController|null>(null);useEffect(()=>()=>ref.current?.abort(),[]);
@@ -41,7 +41,7 @@ export default function TenderAiCrosscheck({workspaceId,disabled,onReceipt,onBus
    <p className={styles.muted}>Działa bez modeli i zapytań sieciowych. Numery wierszy odnoszą się do wklejonego tekstu. Oznaczenie źródła i rewizji podaje użytkownik; autentyczność, aktualność i wspólny zakres nie są potwierdzone.</p>
    {sourceReview.map(({field,status,evidence,total})=><div key={field}>
     <b>{CROSSCHECK_LABELS[field]} · {sourceStatus[status]}</b>
-    {evidence.map((row,i)=><p key={i} style={{overflowWrap:'anywhere'}}><small>Źródło {row.source} · {row.label} · wiersz {row.line}</small><br/>„{row.quote}”</p>)}
+    {evidence.map((row,i)=><p key={i} style={{overflowWrap:'anywhere'}}><small>Źródło {row.source} · {row.label} · wiersz {row.line}{row.endLine&&row.endLine!==row.line?"–"+row.endLine:""}{row.revisionRole?" · "+(row.revisionRole==="before"?"przed zmianą":"po zmianie"):""}</small><br/><span style={{whiteSpace:"pre-wrap"}}>„{row.quote}”</span></p>)}
     {total>evidence.length&&<small>Pokazano {evidence.length} z {total} cytatów; pozostałe uwzględniono w kontroli.</small>}
    </div>)}
    <small>Nie wybieramy obowiązującego dokumentu, nie zmieniamy danych ani wyceny.</small>

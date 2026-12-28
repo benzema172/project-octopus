@@ -46,3 +46,13 @@ describe('local source conflict evidence',()=>{
   expect(result.completed).toBe(1);expect(result.fields[0].status).toBe('conflict');expect(result.fields[0].values).toHaveLength(2);
  });
 });
+
+it('reads official BZP offer-deadline field and labelled amendment block, not opening dates',()=>{
+ const original='8.1.) Termin składania ofert: 2026-12-22 09:00';
+ const amendment='8.1. Termin składania ofert\n\nPrzed zmianą:\n2026-12-22 09:00\n\nPo zmianie:\n2027-01-05 09:00\n\n8.3. Termin otwarcia ofert\n\nPrzed zmianą:\n2026-12-22 09:15\n\nPo zmianie:\n2027-01-05 09:15';
+ const result=compareSourceExcerpts([{label:'BZP 2026/BZP 00582494/01',fragment:original},{label:'BZP 2026/BZP 00611217/01',fragment:amendment}])[0];
+ expect(result.status).toBe('revision-change');
+ expect(result.evidence).toMatchObject([{quote:original,value:'2026-12-22 09:00'},{revisionRole:'before',value:'2026-12-22 09:00'},{revisionRole:'after',value:'2027-01-05 09:00'}]);
+ expect(result.total).toBe(3);
+ expect(result.evidence[2].quote).toContain('Po zmianie:\n2027-01-05 09:00');
+});
