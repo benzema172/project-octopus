@@ -22,7 +22,7 @@ import { isBzpProvince,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,regionalRunKey,r
 import { regionalDeadlineEvidence,regionalRevisionMatches,conflictingRevisionInstants,deadlineInstant,bzpTransitionConflict } from "./regional-deadlines";
 import { enrichStoredSourceLinks } from "./source-link-enrichment";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
-import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
+import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,plausibleMunicipalWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
 import { reviewPatch,reviewPendingLocations,reviewTerminalTitleLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
@@ -327,7 +327,7 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
         // Only a candidate with a plausible locality hint can join review.
         // The dashboard separates these from verified in-radius results.
         if(queued&&locationState==="unknown"&&!plausibleDeferredWorksite(n,settings)){unknownDeferred++;deferredSummary.notEligible++;finishDeferred(n);continue;}
-        if(locationState==="unknown"&&!pointLocal&&(Boolean(localScope)||!plausibleDeferredWorksite(n,settings)||unknown>=25)){
+        if(locationState==="unknown"&&!pointLocal&&(Boolean(localScope)&&!plausibleMunicipalWorksite(n,settings)||!plausibleDeferredWorksite(n,settings)||unknown>=25)){
           unknownDeferred++;
           // Fresh unknowns with actual nearby evidence are retained even when
           // this run's cap is full. Nationwide uncertainty is not queued.

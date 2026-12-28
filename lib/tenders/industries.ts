@@ -37,6 +37,11 @@ const designBuild = /\bzaprojektuj i wybuduj\b|\b(?:zaprojektowan|projektowan)[a
 const supplyStart = /^(?:sukcesywn[a-z]* )?(?:dostaw|zakup|sprzedaz|dzierzaw|najem)[a-z]*\b/u;
 const supplyInstallation = /\bz montaz|\bi montaz|\bz instalacj|\bi instalacj|\bz uruchomien|\bi uruchomien/u;
 const commodity = /^(?:sukcesywn[a-z]* )?(?:dostaw|zakup|sprzedaz)[a-z]* (?:energ|paliw|ciepl[a]\b|komputer|samochod|zywnosc)/u;
+// Medical transportation is not a sanitary installation. An explicit
+// technical works title/CPV remains eligible even for healthcare facilities.
+const medicalTransport = /\b(?:transport[a-z]* sanitarn[a-z]*|transport[a-z]* medyczn[a-z]*|przewoz[a-z]* (?:sanitarn[a-z]*|pacjent[a-z]*|szpiku)|transport[a-z]* (?:szpiku|pacjent[a-z]*))\b/u;
+const technicalWorks=/\b(?:budow|przebudow|rozbudow|moderniz|remon|montaz|instalac|wymian|napraw|robot[a-z]* budowlan)/u;
+const isMedicalService=(title:string)=>medicalTransport.test(title)&&!technicalWorks.test(title)&&!designTitle.test(title);
 const sanitary = /\b(?:sanitarn|wodociag|kanaliz|przepompown|pompown|oczyszczal|hydrant|wod kan|instalacj[a-z]* (?:wodn|gazow)|uzdatnian[a-z]* wod|stacj[a-z]* uzdatnian|sieci[a-z]* gazow|odwodnien)/u;
 const electrical = /\b(?:elektrycz|elektroenerget|oswietleni|rozdzieln|fotowolta|stacj[a-z]* transformator|zasilani[a-z]* elektrycz)/u;
 const hvac = /\b(?:wentylacj|klimatyzacj|hvac\b|kotlown|pompa ciepla|pompy ciepla|pomp ciepla|sie(?:c|ci)[a-z]* ciepl|ogrzewan|wezl[a-z]* ciepl|centraln[a-z]* ogrzew)/u;
@@ -48,7 +53,7 @@ const hardWideRoad = /\b(?:autostrad|obwodnic|wez(?:el|l)[a-z]* (?:przesiadk|dro
 export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry[] {
   const title = words(notice.title ?? "");
   const codes = (notice.cpv ?? []).flatMap((cpv) => typeof cpv === "string" && /^\d{8}(?:-\d)?$/.test(cpv.trim()) ? [cpv.trim().slice(0, 8)] : []);
-  if (commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
+  if ((isMedicalService(title) && !includesCode(codes, /^45/)) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
   const found = new Set<TenderIndustry>();
   const designCode = includesCode(codes, /^(?:712[245]|713[125])/);
   const designEvidence = designTitle.test(title) || designCode;
@@ -87,7 +92,7 @@ export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry
 /** Explicit additions, not regexes: up to 30 normalized whole-word phrases, 3–70 characters. */
 export function tenderKeywordMatches(title: string, keywords: readonly string[]): boolean {
   const phrase = words(title);
-  if (!phrase || commodity.test(phrase)) return false;
+  if (!phrase || commodity.test(phrase) || isMedicalService(phrase)) return false;
   return keywords.slice(0, 30).some((keyword) => {
     if (typeof keyword !== "string" || keyword.trim().length > 70) return false;
     const label = words(keyword);

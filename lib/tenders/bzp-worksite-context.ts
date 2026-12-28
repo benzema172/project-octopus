@@ -1,5 +1,5 @@
 import {BZP_PROVINCES,isBzpProvince} from './bzp-regions';
-import {foldPlace,lookupRegistry,PRNG_METADATA} from './prng-registry';
+import {foldPlace,lookupRegistry,uniqueCommuneQualifiers,PRNG_METADATA} from './prng-registry';
 import {makeWorksiteSet} from './worksite-set';
 import {extractWorksite,type WorksiteEvidence} from './worksite';
 import {parseWorksiteStatements} from './worksite-statements';
@@ -11,7 +11,11 @@ const localityName=(value:string|undefined)=>value?.split(',')[0].trim()??'';
 const sameAlias=(a:string,b:string)=>normalize(a)===normalize(b)||lookupRegistry(a).all.some(x=>lookupRegistry(b).all.some(y=>x[1]===y[1]));
 const hasMunicipalScope=(s:string)=>/\b(?:gminn\p{L}*|miejsk\p{L}*|komunaln\p{L}*|powiatow\p{L}*)\b/u.test(foldPlace(s));
 const distributed=(s:string)=>/\b(?:teren\p{L}*\s+zieleni|budynkach\s+(?:i\s+)?lokalach|poszczegolnych lokali|obiektach szpitala|wszystk\p{L}*\s+fili\p{L}*|obszarze\s+dzielnic)/u.test(foldPlace(s));
+export const BZP_MUNICIPAL_AREA_SOURCE='obszar gminy w tytule i opisie przedmiotu zamówienia';
 const authorityName=(s:string)=>/^(?:miasto i gmina|gmina miejska|gmina|miasto)\s+(.+)$/iu.exec(s.trim())?.[1]??'';
+const localFacility=(s:string)=>/\b(?:boisk\p{L}*|klub\p{L}* sportow\p{L}*|plac\p{L}* zabaw|swietlic\p{L}*)\b/u.test(foldPlace(s));
+const regexLiteral=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function namesMunicipality(s:string,commune:string){return new RegExp('(?:^| )(?:w gminie|na terenie gminy) '+regexLiteral(normalize(commune))+'(?: |$)','u').test(normalize(s));}
 function branchNamesPlace(text:string,aliases:readonly string[]){const value=normalize(text);return aliases.some(a=>new RegExp('(?:^| )oddzial (?:w|we) '+a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?: |$)','u').test(value));}
 /** Use actual named worksite in original scope/title, with independent
  * administrative corroboration. The buyer's city NEVER supplies a missing
@@ -30,6 +34,15 @@ export function refineBzpNamedWorksite(title:string,scopeSections:readonly strin
   if(base.work_location&&refined.location_review_status==='located'&&refined.work_location&&!sameAlias(localityName(base.work_location),localityName(refined.work_location)))return {...base,location_review_reason:base.location_review_reason+' Jawny opis wskazuje inną miejscowość; wymaga rozstrzygnięcia rozbieżności.'};
   if(scopeSections.length>1&&refined.location_review_status==='located')return {work_location:refined.work_location,location_review_status:'area',location_review_reason:'Kilka części wskazuje tę samą miejscowość bez rozróżnienia wszystkich miejsc wykonania; bez jednej sztucznej pinezki.',location_review_source:'jawne miejsca robót w opisach części BZP'};
   if(['located','multi_site','area'].includes(refined.location_review_status))return {...refined,location_review_source:'jawne miejsce robót w oficjalnym opisie przedmiotu zamówienia'+(refined.location_registry?' + '+refined.location_registry:'')};
+ }
+ const commune=authorityName(buyer.name),province=isBzpProvince(buyer.province)?BZP_PROVINCES[buyer.province]:null;
+ // A municipality named as the place of performance in BOTH title and official
+ // scope is a real area, not evidence that the site is at the buyer's seat.
+ // Use the national administrative path and leave it explicitly unpinned.
+ const admin=commune?uniqueCommuneQualifiers(commune):null;
+ if(base.location_review_status==='missing'&&!base.work_location&&scopeSections.length===1&&commune&&province&&admin&&normalize(admin.province!)===normalize(province)&&normalize(buyer.city)===normalize(commune)&&namesMunicipality(title,commune)&&namesMunicipality(scopeSections[0],commune)){
+  const scopeSite=extractWorksite({title:'',scope:scopeSections[0]});
+  if(!scopeSite.work_location||scopeSite.location_review_status==='area')return {work_location:'gmina '+admin.commune+', woj. '+province,location_review_status:'area',location_review_reason:'Tytuł i zakres zamówienia potwierdzają gminę wykonania robót; brak adresu obiektu. Nie przypisano punktu siedziby.',location_review_source:BZP_MUNICIPAL_AREA_SOURCE};
  }
  if(!base.work_location)return base;
  const name=localityName(base.work_location);if(!name)return base;
@@ -54,8 +67,9 @@ export function refineBzpNamedWorksite(title:string,scopeSections:readonly strin
  // on a municipal asset, not the site of an arbitrary tender. Name and
  // province are qualifiers only; if the compact index cannot establish a
  // unique location, keep a qualified pending lookup rather than guess.
- const commune=authorityName(buyer.name),province=isBzpProvince(buyer.province)?BZP_PROVINCES[buyer.province]:null;
- if(scopeSections.length===1&&commune&&province&&hasMunicipalScope(scopeSections[0])&&scopes[0].work_location&&sameAlias(name,localityName(scopes[0].work_location))){
+ const titleSite=localFacility(title)?extractWorksite({title}):null;
+ const specificFacility=!!commune&&normalize(buyer.city)===normalize(commune)&&sameAlias(name,commune)&&!!titleSite?.work_location&&sameAlias(name,localityName(titleSite.work_location))&&localFacility(scopeSections[0]);
+ if(scopeSections.length===1&&commune&&province&&(hasMunicipalScope(scopeSections[0])||specificFacility)&&scopes[0].work_location&&sameAlias(name,localityName(scopes[0].work_location))){
   // An explicit scope qualifier conflicting with the authority is stronger.
   const actualCommune=/\bgmina\s+([\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*){0,2})(?=\s*[,.;)]|\s*$)/u.exec(scopeSections[0])?.[1];
   if(actualCommune&&normalize(actualCommune)!==normalize(commune))return base;

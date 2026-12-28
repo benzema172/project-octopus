@@ -98,3 +98,12 @@ test("BZP deferred revisions cannot replace a current API deadline with a discon
   await expect(db.query("select public.claim_tender_deferred_discovery($1,$2)",[a,now.toISOString()])).rejects.toThrow();
  }finally{await db.close();}
 },30000);
+
+test("admits confirmed municipal area only as unpinned review, not an arbitrary town label",()=>{
+ const area={...notice(),source:"bzp" as const,work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area" as const,locality_query:undefined,location_review_source:"obszar gminy w tytule i opisie przedmiotu zamówienia"};
+ const center={...profile,radius_km:60};
+ expect(plausibleDeferredWorksite(area,center)).toBe(true);
+ expect(deferredSnapshot(area,future,now,center)?.notice).toMatchObject({location_review_status:"area",work_location:area.work_location});
+ expect(deferredSnapshot(area,future,now,center)?.notice).not.toHaveProperty("latitude");
+ for(const n of [{...area,work_location:"gmina Czerniejewo, woj. kujawsko-pomorskie"},{...area,work_location:"gmina Zakopane, woj. małopolskie"},{...area,location_review_source:"tytuł ogłoszenia"},{...area,latitude:52.4,longitude:17.3}])expect(plausibleDeferredWorksite(n,center)).toBe(false);
+});

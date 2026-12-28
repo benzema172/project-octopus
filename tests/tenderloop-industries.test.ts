@@ -33,6 +33,10 @@ describe("TenderLoop editable sector filters", () => {
     ["Budowa światłowodu między budynkami", ["45232300-5"], ["small_road", "telecom"], true],
     ["Ekspertyza konstrukcji wiaduktu", ["71320000-7"], ["design"], false],
     ["Przebudowa ul. Szkolnej", [], ["general_road"], false],
+    ["Transport sanitarny szpiku", ["85143000-3"], [], false],
+    ["Transport sanitarny pacjentów", [], [], false],
+    ["Wykonanie usług transportu sanitarnego", ["85143000-3"], [], false],
+    ["Remont instalacji sanitarnej w szpitalu", ["45330000-9"], ["sanitary"], true],
   ] as const)("classifies %s", (title, cpv, expected, defaultMatch) => {
     expect(classifyTenderIndustries({ title, cpv })).toEqual(expected);
     expect(matchesTenderIndustry({ title, cpv })).toBe(defaultMatch);
@@ -104,6 +108,22 @@ describe("TenderLoop scan entrypoint", () => {
     expect(await run(30,["design"],false)).toMatchObject({created:0,outside:1});
     expect(await run(60,defaults.industries,false)).toMatchObject({created:0,filtered:1});
     expect(await run(60,["design"],true)).toMatchObject({created:1,outside:0});
+  });
+
+  it("admits a corroborated named municipal area for review in a regular local scan",async()=>{
+    const now=new Date("2026-12-28T19:00:00Z"),title="Rozwój infrastruktury kultury w gminie Czerniejewo poprzez remont części wielofunkcyjnego budynku użyteczności publicznej";
+    const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Works"?[{
+      noticeType:"ContractNotice",noticeNumber:"2026/BZP 00617770/01",orderObject:title,
+      htmlBody:`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${title}. Zakres obejmuje remont budynku.</p><h3>4.2.6.) Główny kod CPV: 45210000-2</h3>`,publicationDate:"2026-12-28T10:00:00Z",submittingOffersDate:"2027-01-20T08:00:00Z",cpvCode:"45210000-2",organizationName:"GMINA CZERNIEJEWO",organizationCity:"Czerniejewo",organizationProvince:"PL30"
+    }]:[])) as unknown as typeof fetch});
+    const notice=feeds.notices[0];expect(notice).toMatchObject({work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area"});
+    const insert=query({id:"area-case"}),event=query(),calls=[query({id:"run"}),query([]),insert,event,query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,radius_km:60},feeds});
+    expect(result.summary).toMatchObject({created:1,unknown:1,confirmedInside:0});
+    expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({work_location:notice.work_location,latitude:null,longitude:null,distance_km:null,location_review_status:"area",status:"new"}));
+    expect(event.insert).toHaveBeenCalledWith(expect.objectContaining({detail:expect.objectContaining({location_state:"unknown",location_verified:false})}));
+    expect(calls).toHaveLength(0);
   });
 
   it("keeps a single multi-site tender and excludes only a complete all-outside set",async()=>{
