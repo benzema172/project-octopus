@@ -75,3 +75,27 @@ describe("official scope worksite refinement",()=>{
   expect(refineBzpNamedWorksite("Roboty budowlane",["Miejsce robót: Łekno"],[],stored,buyer)).toEqual(stored);
  });
 });
+
+describe("December 28 official BZP scope regressions",()=>{
+ const html=(scope:string)=>`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${scope}</p><h3>4.2.6.) Główny kod CPV: 45340000-2</h3>`;
+ const fence="Wymiana ogrodzenia na boisku sportowym w Kiszkowie";
+ const fenceScope='Zadanie obejmuje zakup i montaż ogrodzenia panelowego H=153 cm wraz z bramą na terenie klubu sportowego „Wełnianka” w Kiszkowie.';
+ const kiszkowo={name:"GMINA KISZKOWO",city:"Kiszkowo",province:"PL30"};
+ it("resolves the named facility at Kiszkowo only with corroborated local authority",()=>{
+  const r=extractBzpWorksite(fence,html(fenceScope),undefined,kiszkowo);
+  expect(r).toMatchObject({work_location:"Kiszkowo",location_review_status:"located",location_accuracy_km:5});
+  expect(r.latitude).toBeGreaterThan(52);expect(r.latitude).toBeLessThan(53);
+  expect(r.location_registry).toContain("SIMC");
+  expect(extractBzpWorksite(fence,html(fenceScope),undefined,{...kiszkowo,city:"Poznań"}).location_review_status).not.toBe("located");
+  expect(extractBzpWorksite("Wymiana ogrodzenia",html("Zakup i montaż ogrodzenia"),undefined,kiszkowo).location_review_status).not.toBe("located");
+ });
+ const title="Rozwój infrastruktury kultury w gminie Czerniejewo poprzez remont części wielofunkcyjnego budynku użyteczności publicznej";
+ const czerniejewo={name:"GMINA CZERNIEJEWO",city:"Czerniejewo",province:"PL30"};
+ it("keeps a named municipality as an area, without a fabricated city pin or address",()=>{
+  const r=extractBzpWorksite(title,html(title+". Zakres obejmuje remont budynku."),undefined,czerniejewo);
+  expect(r).toMatchObject({work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area"});
+  expect(r.latitude).toBeUndefined();expect(r.locality_query).toBeUndefined();
+  expect(extractBzpWorksite(title,html("Zakres obejmuje remont budynku."),undefined,czerniejewo)).not.toMatchObject({work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area"});
+  expect(extractBzpWorksite(title,html(title+". Zakres obejmuje remont budynku."),undefined,{...czerniejewo,province:"PL04"})).not.toMatchObject({work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area"});
+ });
+});

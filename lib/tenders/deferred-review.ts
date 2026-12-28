@@ -6,6 +6,8 @@ import type {TenderFeedNotice} from "./scanner";
 import {distanceKm} from "./policy";
 import {lookupRegistry,administrativeAreaMayOverlap,type PlaceQualifiers} from "./prng-registry";
 import {validAddressQuery} from "./geocode";
+import {BZP_MUNICIPAL_AREA_SOURCE} from "./bzp-worksite-context";
+import {uniqueCommuneQualifiers,foldPlace} from "./prng-registry";
 import {worksiteRanges} from "./worksite-set";
 import type {SearchCenter} from "./scanner";
 
@@ -36,7 +38,16 @@ function parseQuery(value:string):{name:string;q:PlaceQualifiers}|null{
   }
   return {name,q};
 }
+/** An exact named administrative area may overlap the search radius. It does
+ * not establish an individual address, distance, or in-radius classification. */
+export function plausibleMunicipalWorksite(n:TenderFeedNotice,settings:SearchCenter){
+  if(n.source!=="bzp"||n.is_update||!officialDeferredId(n)||n.location_review_status!=="area"||n.location_review_source!==BZP_MUNICIPAL_AREA_SOURCE||n.latitude!==undefined||n.longitude!==undefined||n.locality_query||n.address_query)return false;
+  const label=/^gmina ([\p{L}][\p{L} .–-]{1,100}), woj\. ([\p{L}][\p{L} .–-]{1,60})$/u.exec(n.work_location??"");
+  const admin=label&&uniqueCommuneQualifiers(label[1]);
+  return Boolean(admin&&label&&foldPlace(admin.province!)===foldPlace(label[2])&&administrativeAreaMayOverlap(admin,r=>nearby(r,settings)));
+}
 export function plausibleDeferredWorksite(n:TenderFeedNotice,settings:SearchCenter){
+  if(plausibleMunicipalWorksite(n,settings))return true;
   if(n.is_update||!officialDeferredId(n)||!officialSource.test(n.location_review_source??""))return false;
   if(validAddressQuery(n.address_query)&&lookupRegistry(n.address_query.city).all.some(r=>n.address_query!.simcs.includes(r[1])&&nearby(r,settings)))return true;
   if(worksiteRanges(n.worksite_set,settings).worksite_point_ranges.some(p=>p.range==="inside"||p.range==="borderline"))return true;
