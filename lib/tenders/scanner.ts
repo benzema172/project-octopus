@@ -134,15 +134,16 @@ export function localityPriority(notice:TenderFeedNotice,centers:readonly Search
 }
 
 /** For textual BZP fields contained in the documented feed payload only. */
-export function noticeText(value: unknown): string {
-  return visibleBzpHtml(value)
+export function noticeText(value: unknown, preserveBlocks=false): string {
+  const html=visibleBzpHtml(value);
+  return (preserveBlocks?html.replace(/<\/?(?:p|div|br|h[1-6]|li|tr|section)\b[^>]{0,1000}>/giu,"\n"):html)
     .replace(/<[^<>]{0,1000}>/g, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
     .replace(/&#(x[0-9a-f]{1,6}|\d{1,7});/gi, (_all, encoded: string) => {
       const code = /^x/i.test(encoded) ? parseInt(encoded.slice(1), 16) : Number(encoded);
       return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
     })
-    .replace(/\s+/gu, " ");
+    .replace(preserveBlocks?/[^\S\r\n]+/gu:/\s+/gu, " ");
 }
 
 export function warsawTime(day: string, time: string) {
@@ -180,7 +181,12 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
       }
     }
   }
-  if(buyer)base=refineBzpNamedWorksite(title,scopeSections,explicit,base,buyer);
+  if(buyer&&!explicit.length&&!base.worksite_set&&["ambiguous","pending","missing"].includes(base.location_review_status)&&scopeSections.length){
+    // Official HTML uses separate paragraphs for labelled worksites. The
+    // flattened legacy scope still supports existing title/municipal evidence.
+    const structured=[...noticeText(htmlBody,true).replace(/\r?\n(?:[ \t]*\r?\n)+/gu,"\n").matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
+    base=refineBzpNamedWorksite(title,scopeSections,explicit,base,buyer,structured.length===scopeSections.length?structured:scopeSections);
+  }
   if(scopeSections.length>1){
     const lots=scopeSections.map(scope=>extractWorksite({title:"",scope}));
     const multi=combineWorksiteLots(lots)??incompleteBzpLots(lots);

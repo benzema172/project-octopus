@@ -8,11 +8,11 @@ import {parseWorksiteSet} from "./worksite-set";
 import type {WorksiteAgentEvidence,WorksiteAgentResult} from "./worksite-agent-types";
 export const WORKSITE_AGENT_LIMIT=24;
 export const WORKSITE_AGENT_SCAN_LIMIT=120;
-export type StoredWorksite={work_location?:string|null;location_review_status?:string|null;latitude?:number|null;longitude?:number|null;location_accuracy_km?:number|null;location_registry?:string|null;worksite_set?:unknown};
+export type StoredWorksite={work_location?:string|null;location_review_status?:string|null;latitude?:number|null;longitude?:number|null;location_accuracy_km?:number|null;location_review_source?:string|null;worksite_set?:unknown};
 const finite=(x:unknown):x is number=>typeof x==="number"&&Number.isFinite(x);
 const simc=(s:string|null|undefined)=>/\bSIMC (\d{7})\b/u.exec(s??"")?.[1]??null;
 const fold=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l").replace(/\s+/gu," ").trim();
-const storedPointIds=(s:StoredWorksite)=>new Set([simc(s.location_registry),...(parseWorksiteSet(s.worksite_set)?.points.map(p=>p.simc)??[])].filter((x):x is string=>x!==null));
+const storedPointIds=(s:StoredWorksite)=>new Set([simc(s.location_review_source),...(parseWorksiteSet(s.worksite_set)?.points.map(p=>p.simc)??[])].filter((x):x is string=>x!==null));
 const hasStored=(s:StoredWorksite)=>finite(s.latitude)&&finite(s.longitude)||!!parseWorksiteSet(s.worksite_set)?.points.length;
 function compare(s:StoredWorksite,e:WorksiteEvidence):WorksiteAgentEvidence["comparison"]{
  if(!hasStored(s))return "not_stored";
