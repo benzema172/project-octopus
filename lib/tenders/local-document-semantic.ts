@@ -122,3 +122,10 @@ export function rankLocalDocumentCitations(selection:LocalDocumentSelection,rows
  const distinct=ranked.filter(p=>{const key=p.documentId+"\0"+(p.pageLabel??"?")+"\0"+p.quote;if(quoteKeys.has(key))return false;quoteKeys.add(key);return true;});
  return {vectorCount:ranked.length,distinctCount:distinct.length,citations:distinct.slice(0,LOCAL_DOCUMENT_RESULT_LIMIT)};
 }
+
+/** Source-identity deduplication for independent ranking scores, whose numeric
+ * ranges must not be conflated. Preserve already-ranked order and exact IDs. */
+export function distinctLocalDocumentRows(selection:LocalDocumentSelection,rows:readonly SemanticRow[]):SemanticRow[]{
+ const byId=new Map(selection.passages.map(p=>[p.id,p])),keys=new Set<string>();
+ return rows.filter(row=>{const p=byId.get(row.id);if(!p||!Number.isFinite(row.score))return false;const key=p.documentId+"\0"+(p.pageLabel??"?")+"\0"+p.quote;if(keys.has(key))return false;keys.add(key);return true;});
+}
