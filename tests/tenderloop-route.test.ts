@@ -769,3 +769,30 @@ it("persists the exact signed historical deduction and rejects invalid credits b
   expect(result.status).toBe(400);expect(mock.from).toHaveBeenCalledExactlyOnceWith("tender_cases");
  }
 });
+
+describe("exact clarification source import",()=>{
+ const sourceUrl="https://platformazakupowa.pl/file/get_new/"+"a".repeat(32)+".pdf",procedureUrl="https://ezamowienia.gov.pl/mp-client/search/list/ocds-148610-11111111-2222-3333-4444-555555555555",sourceProcedureUrl="https://platformazakupowa.pl/transakcja/123456",externalId="2026/BZP 00000001/01";
+ const answer=(n:number)=>({number:n,excerpt:`PYTANIE NR ${n}\nCzy wykonać dany element?\nODPOWIEDŹ NA PYTANIE NR ${n}\nNależy wykonać.`,impact:"Sprawdzić koszty."});
+ const source={format:"tenderloop-clarification-source-v1",reference:"TEST",externalId,procedureUrl,sourceProcedureUrl,sourceFile:"Odpowiedzi.pdf",sourceUrl,sourceSha256:"b".repeat(64),sourceDate:"2026-12-21",items:[answer(2),answer(6)]};
+ function setup(existing:unknown[],doc=true){
+  const tender=query({id:tenderId,status:"detailed",external_id:externalId,procedure_url:procedureUrl,updated_at:"2026-12-28T10:00:00Z"});
+  const sourceDoc=query(null);sourceDoc.limit.mockResolvedValue({data:doc?[{id:eventId,version:1,source_url:sourceUrl}]:[],error:null});
+  const events=query(null);events.limit.mockResolvedValue({data:existing,error:null});
+  const insert=vi.fn().mockResolvedValue({data:null,error:null});
+  const baseline=query({revision:2});
+  mock.from.mockImplementation((table:string)=>table==="tender_cases"?tender:table==="tender_documents"?sourceDoc:table==="tender_events"?{...events,insert}:table==="tender_estimate_revisions"?baseline:undefined);
+  return {events,sourceDoc,insert,baseline};
+ }
+ it("previews exact source and imports only fresh question with one atomic insert",async()=>{
+  const existing=[{id:eventId,detail:{source_url:sourceProcedureUrl,excerpt:answer(6).excerpt}}],{insert,sourceDoc,events}=setup(existing);
+  const preview=await POST(post({action:"previewClarificationSource",source}));expect(preview.status).toBe(200);const plan=await preview.json();expect(plan.plan.map((x:Record<string,unknown>)=>x.state)).toEqual(["new","existing"]);expect(insert).not.toHaveBeenCalled();
+  expect(sourceDoc.eq).toHaveBeenCalledWith("source_url",sourceUrl);expect(events.eq).toHaveBeenCalledWith("workspace_id",workspaceId);expect(events.eq).toHaveBeenCalledWith("tender_id",tenderId);
+  const save=await POST(post({action:"saveClarificationSource",source,digest:plan.digest,confirmed:true}));expect(save.status).toBe(201);expect(await save.json()).toMatchObject({saved:1,existing:1});expect(insert).toHaveBeenCalledTimes(1);const rows=insert.mock.calls[0][0];expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({workspace_id:workspaceId,tender_id:tenderId,kind:"clarification_logged",detail:{source_question_number:2,source_sha256:source.sourceSha256,source_url:sourceUrl,baseline_revision:2,excerpt:answer(2).excerpt}});
+  expect(rows[0].id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
+ });
+ it("refuses a stale preview, missing document and existing conflicts before writes",async()=>{
+  const x=setup([]);let r=await POST(post({action:"saveClarificationSource",source,digest:"invalid",confirmed:true}));expect(r.status).toBe(409);expect(x.insert).not.toHaveBeenCalled();
+  const y=setup([],false);r=await POST(post({action:"previewClarificationSource",source}));expect(r.status).toBe(409);expect(y.insert).not.toHaveBeenCalled();
+  const z=setup([{id:eventId,detail:{source_url:sourceUrl,excerpt:answer(6).excerpt.replace("Należy wykonać.","Nie wykonywać.")}}]);r=await POST(post({action:"previewClarificationSource",source}));const plan=await r.json();expect(plan.plan[1].state).toBe("conflict");r=await POST(post({action:"saveClarificationSource",source,digest:plan.digest,confirmed:true}));expect(r.status).toBe(409);expect(z.insert).not.toHaveBeenCalled();
+ });
+});
