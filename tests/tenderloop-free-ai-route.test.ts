@@ -6,6 +6,7 @@ vi.mock("@/lib/authorization",()=>({hasDomainAccess:auth.access}));
 vi.mock("@/lib/data/workspace",()=>({getWorkspaceRoleForUser:auth.role}));
 vi.mock("@/lib/tenders/free-ai",()=>import("../lib/tenders/free-ai"));
 vi.mock("@/lib/tenders/gemini-free",()=>import("../lib/tenders/gemini-free"));
+vi.mock("@/lib/tenders/cloudflare-free",()=>import("../lib/tenders/cloudflare-free"));
 vi.mock("@/lib/tenders/openrouter-vault",()=>import("../lib/tenders/openrouter-vault"));
 vi.mock("server-only",()=>({}));
 vi.mock("@/lib/supabase/service",()=>({createServiceSupabaseClient:()=>({rpc:auth.rpc})}));
@@ -110,4 +111,19 @@ it("failed zero-text inference retains provider-proven zero cost and usage witho
  const ws="00000000-0000-4000-8000-000000000250";vi.stubEnv("TENDERLOOP_OPENROUTER_FREE_WORKSPACE_ID",ws);
  fetcher.mockResolvedValueOnce(Response.json({data:{is_free_tier:true,is_management_key:false,is_provisioning_key:false,byok_usage:0}})).mockResolvedValueOnce(Response.json({data:[model]})).mockResolvedValueOnce(Response.json({model:model.id,usage:{cost:0,prompt_tokens:75,completion_tokens:250,total_tokens:325},choices:[{finish_reason:'length',message:{content:null,reasoning:'NEVER_SHOW_INTERNAL'}}]}));
  const res=await POST(new Request("https://test/api/company/tenders/free-ai?workspaceId="+ws,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,budget:"short"})}));expect(res.status).toBe(502);const d=await res.json();expect(d.receipt).toMatchObject({status:'failed',costUsd:0,costEvidence:'provider-zero',usage:{input:75,output:250,total:325},generationAttempts:1});expect(JSON.stringify(d)).not.toContain('NEVER_SHOW_INTERNAL');expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("Cloudflare configured only for dedicated company and explicit Free proof",async()=>{
+ const ws="00000000-0000-4000-8000-000000000251",other="00000000-0000-4000-8000-000000000252";
+ vi.stubEnv("TENDERLOOP_CLOUDFLARE_ENABLED","true");vi.stubEnv("TENDERLOOP_CLOUDFLARE_WORKSPACE_ID",ws);vi.stubEnv("TENDERLOOP_CLOUDFLARE_ACCOUNT_ID","a".repeat(32));vi.stubEnv("TENDERLOOP_CLOUDFLARE_AI_TOKEN","b".repeat(40));vi.stubEnv("TENDERLOOP_CLOUDFLARE_BILLING_TOKEN","c".repeat(40));
+ const endpoint=(id:string)=>"https://test/api/company/tenders/free-ai?workspaceId="+id+"&provider=cloudflare";
+ const makeReq=(id:string,body:unknown)=>new Request(endpoint(id),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const cloudModel="@cf/zai-org/glm-4.7-flash";
+ expect(await (await GET(new Request(endpoint(other)+"&catalog=1"))).json()).toEqual({enabled:false,models:[]});
+ expect((await POST(makeReq(other,{...input,model:cloudModel}))).status).toBe(503);
+ expect((await POST(makeReq(ws,{...input,model:"@cf/moonshotai/kimi-k2.6"}))).status).toBe(400);
+ expect(fetcher).not.toHaveBeenCalled();
+ fetcher.mockResolvedValueOnce(Response.json({success:true,errors:[],result:[{name:cloudModel}]})).mockResolvedValueOnce(Response.json({success:true,errors:[],result:[]})).mockResolvedValueOnce(Response.json({success:true,errors:[],result:[]})).mockResolvedValueOnce(Response.json({model:cloudModel,usage:{prompt_tokens:110,completion_tokens:10,total_tokens:120},choices:[{finish_reason:"stop",message:{content:"podpowiedź"}}]}));
+ const result=await POST(makeReq(ws,{...input,model:cloudModel,budget:"short"}));expect(result.status).toBe(200);expect(await result.json()).toMatchObject({answer:"podpowiedź",receipt:{provider:"cloudflare",costUsd:0,costEvidence:"cloudflare-free-account",generationAttempts:1,calls:4,usage:{input:110,output:10,total:120}}});
+ expect(fetcher).toHaveBeenCalledTimes(4);expect(fetcher.mock.calls.every(c=>String(c[0]).startsWith("https://api.cloudflare.com/client/v4/accounts/"+"a".repeat(32)))).toBe(true);
 });

@@ -5,7 +5,7 @@ import {CROSSCHECK_LABELS,compareModelRuns,compareSourceExcerpts,crosscheckModel
 import {inputSize,type InferenceReceipt} from '@/lib/tenders/inference-budget';
 import styles from './TenderLoop.module.css';
 import TenderActivityMark from './TenderActivityMark';
-type Provider='openrouter'|'gemini';
+type Provider='openrouter'|'gemini'|'cloudflare';
 type Choice={provider:Provider;model:string;label:string};
 const statusLabels={consistent:'Zgodne cytaty',conflict:'Sprzeczność',invalid:'Odrzucony cytat',partial:'Częściowy dowód',missing:'Brak dowodu'};
 export default function TenderAiCrosscheck({workspaceId,disabled,onReceipt,onBusyChange}:{workspaceId:string;disabled:boolean;onReceipt:(receipt:InferenceReceipt)=>void;onBusyChange?:(busy:boolean)=>void}){
@@ -21,7 +21,7 @@ export default function TenderAiCrosscheck({workspaceId,disabled,onReceipt,onBus
  const key=(c:Choice)=>`${c.provider}:${c.model}`;
  function reset(){setConfirmed(false);setRuns([]);setError('');}
  async function catalog(){if(ref.current)return;const ctrl=new AbortController();ref.current=ctrl;setBusy(true);setOperation('catalog');onBusyChange?.(true);const timeout=setTimeout(()=>ctrl.abort(),30000);setError('');setChoices([]);setSelected(['','']);setNotices([]);reset();
-  try{const results=await Promise.all((['openrouter','gemini'] as const).map(async provider=>{try{const response=await fetch(`${base}&provider=${provider}&catalog=1`,{cache:'no-store',signal:ctrl.signal});const data=await response.json();if(!response.ok||!data.enabled)return {models:[],notice:`${provider}: niedostępny lub brak konfiguracji`};return {models:(data.models as FreeModel[]).filter(model=>model.id!=='openrouter/free').map(model=>({provider,model:model.id,label:`${provider} · ${model.name}`})),notice:`${provider}: katalog dostępny, gotowość potwierdzana przed zapytaniem`};}catch{return {models:[],notice:`${provider}: nie udało się potwierdzić katalogu`};}}));if(!ctrl.signal.aborted){setChoices(results.flatMap(r=>r.models));setNotices(results.map(r=>r.notice));}else setError('Odczyt modeli przerwany; dostępność niepotwierdzona.');}
+  try{const results=await Promise.all((['openrouter','gemini','cloudflare'] as const).map(async provider=>{try{const response=await fetch(`${base}&provider=${provider}&catalog=1`,{cache:'no-store',signal:ctrl.signal});const data=await response.json();if(!response.ok||!data.enabled)return {models:[],notice:`${provider}: niedostępny lub brak konfiguracji`};return {models:(data.models as FreeModel[]).filter(model=>model.id!=='openrouter/free').map(model=>({provider,model:model.id,label:`${provider} · ${model.name}`})),notice:`${provider}: katalog dostępny, gotowość potwierdzana przed zapytaniem`};}catch{return {models:[],notice:`${provider}: nie udało się potwierdzić katalogu`};}}));if(!ctrl.signal.aborted){setChoices(results.flatMap(r=>r.models));setNotices(results.map(r=>r.notice));}else setError('Odczyt modeli przerwany; dostępność niepotwierdzona.');}
   finally{clearTimeout(timeout);ref.current=null;setBusy(false);setOperation(null);onBusyChange?.(false);}}
  const chosen=selected.map(id=>choices.find(c=>key(c)===id));const valid=chosen.every(Boolean)&&crosscheckModelIdentity(chosen[0]!.model)!==crosscheckModelIdentity(chosen[1]!.model);
  const summary=compareModelRuns(runs);

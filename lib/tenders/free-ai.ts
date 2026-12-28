@@ -100,10 +100,19 @@ export const FREE_AI_PROVIDER_NOTES=[
   {name:"OpenRouter — warianty :free",text:"Katalog aktualny na żądanie, 0 USD; limit platformy typowo 50 zapytań/dobę, 20/min dla kont bez zakupu kredytów. Dostępność zmienna.",url:"https://openrouter.ai/docs/api_reference/limits"},
   {name:"Google Gemini — projekt bez rozliczeń",text:"Wymaga osobnego klucza i osobnych uprawnień tylko do odczytu. Przed analizą potwierdza brak rozliczeń w Google Cloud; limit bezpłatny jest egzekwowany przez Google.",url:"https://ai.google.dev/gemini-api/docs/billing"},
   {name:"Groq",text:"Osobne limity Free. Włączenie płatnego planu zmienia zasady; integracja nieaktywna.",url:"https://console.groq.com/docs/rate-limits"},
-  {name:"Cloudflare Workers AI",text:"Limit 10 000 neuronów/dobę na Free. Plan Paid nalicza po przekroczeniu; integracja nieaktywna.",url:"https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+  {name:"Cloudflare Workers AI",text:"Limit 10 000 neuronów/dobę na Free. Wymaga wydzielonego konta, kontroli subskrypcji i braku metod płatności; bez płatnych modeli i fallbacku.",url:"https://developers.cloudflare.com/workers-ai/platform/pricing/"},
   {name:"Modele otwartowagowe",text:"Własny serwer może uruchamiać modele lokalnie, np. rodzinę Qwen, Gemma, Mistral lub Llama; sprzęt i energia nie są darmowe. Brak podłączonego serwera.",url:"https://openrouter.ai/collections/free-models"},
 ] as const;
 
 // Exact, reviewed Standard text models with documented free input/output (2026-12-28).
 export const GEMINI_FREE_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-4-hydrogen"] as const;
 export const isGeminiFreeModel=(id:unknown):id is string=>typeof id==="string"&&GEMINI_FREE_MODELS.some(m=>m===id);
+
+// Current text models explicitly listed on Workers Free in the 2026-07-28
+// changelog and still in the Dec 2026 public catalogue. Exclude deprecated
+// Nemotron 3 Super; no gateway/frontier paid credits or dynamic aliases.
+export const CLOUDFLARE_FREE_MODELS=[
+ {id:"@cf/zai-org/glm-4.7-flash",name:"GLM 4.7 Flash",context:131072},
+ {id:"@cf/google/gemma-4-26b-a4b-it",name:"Gemma 4 26B A4B",context:256000},
+] as const;
+export const isCloudflareFreeModel=(id:unknown):id is string=>typeof id==="string"&&CLOUDFLARE_FREE_MODELS.some(m=>m.id===id);
