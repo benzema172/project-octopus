@@ -52,3 +52,16 @@ it("never displays a response echoing an inference key or flagged as BYOK",async
   await expect(runFreeAi(parseFreeAiInput(publicInput),key,mock)).rejects.toThrow();
  }
 });
+it("uses only current model advertised low/minimal reasoning, excludes reasoning output; router unchanged",async()=>{
+ const configs=[{mandatory:false,supported_efforts:['none','low']},{mandatory:true,supported_efforts:['high','low','minimal']},{mandatory:true,supported_efforts:['high','low']},{mandatory:true,supported_efforts:['high']}];
+ const controls=[{effort:'none',exclude:true},{effort:'minimal',exclude:true},{effort:'low',exclude:true},undefined];
+ for(const [i,reasoning] of configs.entries()){
+  const mock=vi.fn().mockResolvedValueOnce(response({data:[{...model,reasoning}]})).mockResolvedValueOnce(response({model:id,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'Wynik',reasoning:'NEVER_SHOW_INTERNAL'}}]}));
+  const result=await runFreeAi(parseFreeAiInput(publicInput),'fake',mock);expect(result.answer).toBe('Wynik');expect(JSON.parse(mock.mock.calls[1][1].body).reasoning).toEqual(controls[i]);expect(mock).toHaveBeenCalledTimes(2);
+ }
+ expect(freeAiRequest(parseFreeAiInput({...publicInput,model:'openrouter/free'}),{effort:'low',exclude:true})).not.toHaveProperty('reasoning');
+});
+it("verified zero-cost empty completion carries only usage, no private reasoning and no retry",async()=>{
+ const mock=vi.fn().mockResolvedValueOnce(response({data:[model]})).mockResolvedValueOnce(response({model:id,usage:{cost:0,prompt_tokens:40,completion_tokens:650,total_tokens:690},choices:[{finish_reason:'length',message:{content:null,reasoning:'NEVER_SHOW_INTERNAL'}}]}));
+ await expect(runFreeAi(parseFreeAiInput(publicInput),'fake',mock)).rejects.toMatchObject({name:'Error',verifiedUsage:{input:40,output:650,total:690},exhausted:true,message:expect.stringContaining('bez zwrócenia tekstu')});expect(mock).toHaveBeenCalledTimes(2);
+});
