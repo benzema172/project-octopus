@@ -4,7 +4,7 @@ import {hasDomainAccess} from "@/lib/authorization";
 import {getWorkspaceRoleForUser} from "@/lib/data/workspace";
 import {fetchFreeCatalog,FreeAiError,parseFreeAiInput,runFreeAi,isGeminiFreeModel} from "@/lib/tenders/free-ai";
 import {crosscheckModelIdentity,crosscheckObservations,type CrosscheckRun} from "../../../../../lib/tenders/ai-crosscheck";
-import {geminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "@/lib/tenders/gemini-free";
+import {workspaceGeminiFreeConfig,geminiFreeCatalog,runGeminiFree} from "@/lib/tenders/gemini-free";
 import {openRouterStatus,openRouterSecret,verifyOpenRouterKey} from "@/lib/tenders/openrouter-vault";
 import {INFERENCE_PRESETS,inputSize,inferenceGuard,InferenceBudgetError,unknownUsage,type InferenceReceipt} from "../../../../../lib/tenders/inference-budget";
 export const runtime="nodejs";
@@ -38,7 +38,7 @@ async function crosscheck(raw:unknown,workspace:string,request:Request,started:n
       try{
         guard.check();let result;
         if(chosen==="gemini"){
-          const config=geminiFreeConfig();if(!config)throw new FreeAiError("Brak dedykowanego projektu Gemini bez rozliczeń.",503);
+          const config=workspaceGeminiFreeConfig(workspace);if(!config)throw new FreeAiError("Brak dedykowanego projektu Gemini bez rozliczeń.",503);
           result=await guard.wait(runGeminiFree(input,config,guard.fetch));
         }else{
           const key=await guard.wait(openRouterSecret(workspace));if(!key)throw new FreeAiError("Brak skonfigurowanego klucza OpenRouter.",503);
@@ -59,7 +59,7 @@ export async function GET(request:Request){
     const workspace=await auth(request);
     const preview=new URL(request.url).searchParams.get("catalog")==="1";
     if(provider(request)==="gemini"){
-      const config=geminiFreeConfig();
+      const config=workspaceGeminiFreeConfig(workspace);
       if(!config||!preview)return reply({enabled:false,models:[]});
       return reply({enabled:true,models:await geminiFreeCatalog(config),checkedAt:new Date().toISOString(),billingVerified:true});
     }
@@ -78,7 +78,7 @@ export async function POST(request:Request){
     const workspace=await auth(request);
     if(request.headers.get("sec-fetch-site")==="cross-site"||(request.headers.get("origin")!==null&&request.headers.get("origin")!==new URL(request.url).origin))throw new FreeAiError("Żądanie spoza aplikacji.",403);
     const multi=new URL(request.url).searchParams.get("mode")==="crosscheck";
-    const selected=provider(request),google=selected==="gemini"?geminiFreeConfig():null;
+    const selected=provider(request),google=selected==="gemini"?workspaceGeminiFreeConfig(workspace):null;
     if(!multi&&selected==="gemini"&&!google)throw new FreeAiError("Darmowe AI nie zostało włączone przez administratora serwera.",503);
     if(request.headers.get("content-type")?.split(";")[0]!=="application/json")throw new FreeAiError("Wymagany JSON.",400);
     // Bounded stream before parsing; no logs or persistence of prompts.

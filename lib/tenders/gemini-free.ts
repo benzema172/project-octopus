@@ -16,6 +16,11 @@ export function geminiFreeConfig(env:Record<string,string|undefined>=process.env
   return {key,resource,projectNumber:match[1],email:c.client_email,privateKey:c.private_key};
  }catch{return null;}
 }
+// The project and its quota belong to one explicitly configured workspace.
+export function workspaceGeminiFreeConfig(workspace:string,env:Record<string,string|undefined>=process.env):Config|null{
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workspace)||env.TENDERLOOP_GEMINI_FREE_WORKSPACE_ID!==workspace)return null;
+ return geminiFreeConfig(env);
+}
 const encoded=(x:unknown)=>Buffer.from(JSON.stringify(x)).toString("base64url");
 async function token(config:Config,fetcher:typeof fetch){
  // getKeyString requires cloud-platform scope. The service account MUST have only
@@ -38,6 +43,7 @@ async function verifyKey(config:Config,fetcher:typeof fetch){
  if(supplied.length!==confirmed.length||!timingSafeEqual(supplied,confirmed))throw new FreeAiError("Klucz Gemini nie należy do wskazanego projektu.",409);
  const project=await readGoogle("https://cloudresourcemanager.googleapis.com/v3/projects/"+config.projectNumber,access,fetcher);
  if(project.name!=="projects/"+config.projectNumber||project.state!=="ACTIVE"||typeof project.projectId!=="string"||!/^[-a-z0-9]{6,30}$/.test(project.projectId))throw new FreeAiError("Nie potwierdzono aktywnego projektu Google.",409);
+ if(!config.email.endsWith("@"+project.projectId+".iam.gserviceaccount.com"))throw new FreeAiError("Weryfikator Google nie należy do dedykowanego projektu.",409);
  return {access,projectId:project.projectId};
 }
 async function verifyNoBilling(proof:Awaited<ReturnType<typeof verifyKey>>,fetcher:typeof fetch){
