@@ -66,3 +66,11 @@ export function tenderDecisionActions(status:Phase,checklist:unknown){
  };
  return (candidates[status]??[]).filter(([to])=>canTransitionTender(status,to));
 }
+
+/** Review actions are navigation, never an implicit change in the case phase.
+ * The existing explicit transition actions and server guards remain authoritative. */
+export function tenderReviewAction(status:Phase,revision:number,pending:number|null):{view:TenderDetailView;anchor:string;label:string;context:string}|null{
+ if(!["detailed","priced"].includes(status))return null;
+ if(pending!==null&&pending>0)return {view:"documents",anchor:"tender-clarification-queue",label:"Sprawdź odpowiedzi ("+pending+")",context:"Odpowiedzi wymagają rozpatrzenia przed zmianą etapu."};
+ return {view:"estimate",anchor:"tender-estimate-header",label:revision>0?"Sprawdź kosztorys":"Otwórz kosztorys",context:revision>0?"Zapisana rewizja "+revision+" · sprawdź komplet trzech wariantów.":"Brak zapisanej wyceny · przygotuj trzy warianty."};
+}

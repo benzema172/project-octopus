@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {WORKSPACE_VIEWS,TENDER_DETAIL_VIEWS,deadlineAgenda,compareOfferDeadline,canEstimate,approveDraftExit,tenderDecisionActions} from "../components/company/tender-workspace-view";
+import {WORKSPACE_VIEWS,TENDER_DETAIL_VIEWS,deadlineAgenda,compareOfferDeadline,canEstimate,approveDraftExit,tenderDecisionActions,tenderReviewAction} from "../components/company/tender-workspace-view";
 const now=Date.parse("2026-12-22T11:00:00Z");
 const tender=(id:string,title:string,status:"new"|"formal"|"archived"|"observed",data:Record<string,string>={})=>({id,title,status,...data});
 describe("TenderLoop workspace navigation and deadlines",()=>{
@@ -33,3 +33,12 @@ it("restores mistaken closed decisions via proper stage and keeps a submitted ar
  expect(tenderDecisionActions("detailed",{}).map(x=>x[0])).toEqual(["priced","formal","observed"]);
 });
 it("only prompts when unsaved estimate is present and honors negative confirmation",()=>{let calls=0;const confirm=()=>{calls++;return false;};expect(approveDraftExit(false,confirm)).toBe(true);expect(calls).toBe(0);expect(approveDraftExit(true,confirm)).toBe(false);expect(calls).toBe(1);expect(approveDraftExit(true,()=>true)).toBe(true);});
+
+it("keeps explicit acceptance phases and routes detailed work to the real next task",()=>{
+ for(const phase of ["new","observed","formal","rejected","archived","submitted"] as const)expect(tenderReviewAction(phase,0,1)).toBeNull();
+ expect(tenderReviewAction("detailed",0,0)).toMatchObject({view:"estimate",anchor:"tender-estimate-header",label:"Otwórz kosztorys",context:expect.stringContaining("Brak zapisanej wyceny")});
+ expect(tenderReviewAction("detailed",2,3)).toMatchObject({view:"documents",anchor:"tender-clarification-queue",label:"Sprawdź odpowiedzi (3)"});
+ expect(tenderReviewAction("priced",2,0)).toMatchObject({view:"estimate",label:"Sprawdź kosztorys"});
+ expect(tenderReviewAction("detailed",2,null)).toMatchObject({view:"estimate",label:"Sprawdź kosztorys"});
+ expect(tenderDecisionActions("detailed",{}).map(a=>a[0])).toEqual(["priced","formal","observed"]);
+});

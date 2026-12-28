@@ -16,8 +16,8 @@ export default function TenderFitScore({input,onEdit,onDocument,visibleDocumentI
   <div role="img" aria-label={`Punkty potwierdzone ${fit.lower} ze 100, nierozstrzygnięte ${100-fit.coverage}, niedopasowane ${fit.coverage-fit.lower}`} className={fitStyles.bar}>
    <span data-state="match" style={{flexBasis:`${fit.lower}%`}}/><span data-state="unknown" style={{flexBasis:`${100-fit.coverage}%`}}/><span data-state="mismatch" style={{flexBasis:`${fit.coverage-fit.lower}%`}}/>
   </div>
-  <p className={styles.muted}>Przedział uwzględnia nieustalone kryteria, a nie przyznaje im zera. Wagi: zasięg 40 pkt, zakres 30 pkt, kwalifikacje 30 pkt. To nie prawdopodobieństwo wygranej ani automatyczna decyzja o starcie.</p>
-  <ul className={fitStyles.rows}>{fit.criteria.map(item=><li key={item.id} data-state={item.status}><div><strong>{item.label}</strong><span>{item.explanation}</span></div><small>{statusLabels[item.status]} · {item.weight} pkt</small></li>)}</ul>
+  <details className={styles.auditGroup}><summary>Kryteria i sposób oceny</summary><p className={styles.muted}>Przedział uwzględnia nieustalone kryteria, a nie przyznaje im zera. Wagi: zasięg 40 pkt, zakres 30 pkt, kwalifikacje 30 pkt. To nie prawdopodobieństwo wygranej ani automatyczna decyzja o starcie.</p>
+  <ul className={fitStyles.rows}>{fit.criteria.map(item=><li key={item.id} data-state={item.status}><div><strong>{item.label}</strong><span>{item.explanation}</span></div><small>{statusLabels[item.status]} · {item.weight} pkt</small></li>)}</ul></details>
   <div className={fitStyles.preference} aria-label="Agent dopasowania do preferencji">
    <div className={styles.toolbar}><strong>Agent dopasowania do preferencji</strong><span className={intelligenceStyles.badge} data-level={p.priority==="supported"?"info":"review"}>{preferenceLabels[p.priority]}</span></div>
    <small>{p.areaLabel??"Bieżący profil"}{p.radiusKm!==null?" · "+p.radiusKm+" km w linii prostej":""} · {p.locationLabel}</small>
