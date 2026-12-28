@@ -38,7 +38,13 @@ function communeMatch(value:string,expected:string){
   if(adminMatch(value,expected))return true;
   return Boolean(registry().get(foldPlace(expected))?.some(row=>foldPlace(row[0])===foldPlace(expected)&&row[8].includes(foldPlace(value))));
 }
-export function lookupRegistry(alias:string,q:PlaceQualifiers={}){
+export function lookupRegistry(alias:string,requested:PlaceQualifiers={}){
+  // A named commune in the actual worksite statement can supply missing
+  // county/province ONLY if its name identifies one administrative path
+  // in the complete pinned national TERC register. Never a buyer fallback.
+  const derived=requested.commune?uniqueCommuneQualifiers(requested.commune):null;
+  const compatible=derived&&(!requested.county||adminMatch(requested.county,derived.county!))&&(!requested.province||adminMatch(requested.province,derived.province!))&&(!requested.counties?.length||requested.counties.some(c=>adminMatch(c,derived.county!)));
+  const q=compatible?{...requested,county:requested.county??derived.county,province:requested.province??derived.province}:requested;
   const entries=registry().get(foldPlace(alias))??[];
   const matching=entries.filter(row=>!q.province||adminMatch(row[3],q.province))
     .filter(row=>!q.county||adminMatch(row[4],q.county))
@@ -74,15 +80,37 @@ export function registryHasNationalAlias(alias:string){const key=foldPlace(alias
 export function registryCoverage(){return {aliases:registry().size,...PRNG_METADATA};}
 
 let tercIndex:Record<string,[string,string,string]>|undefined;
+let communeIndex:Map<string,PlaceQualifiers|null>|undefined;
+function nationalTerc(){return tercIndex??=JSON.parse(gunzipSync(Buffer.from(tercEncoded,"base64")).toString("utf8")) as Record<string,[string,string,string]>;}
+/** Unambiguous administrative path, not geocoded coordinates. Urban/rural
+ * TERC entries with the identical county and province corroborate the same
+ * path. A commune name repeated in different counties is never expanded. */
+export function uniqueCommuneQualifiers(name:string):PlaceQualifiers|null{
+ const key=foldPlace(name);if(!key)return null;
+ if(!communeIndex){
+  const map=new Map<string,PlaceQualifiers|null>();
+  const rows=Object.values(nationalTerc());
+  // Pinned complete national snapshot; fail closed if a subsequent data
+  // generation unintentionally provides only a regional subset.
+  if(rows.length!==2479||new Set(rows.map(r=>foldPlace(r[0]))).size!==16)return null;
+  for(const [province,county,commune] of rows){
+   const k=foldPlace(commune),prior=map.get(k);
+   if(prior===undefined)map.set(k,{province,county,commune});
+   else if(prior&&(foldPlace(prior.province!)!==foldPlace(province)||foldPlace(prior.county!)!==foldPlace(county)))map.set(k,null);
+  }
+  communeIndex=map;
+ }
+ return communeIndex.get(key)??null;
+}
 export function qualifiersFromTerc(code:string):PlaceQualifiers{
  if(!/^\d{7}$/.test(code))return {};
- tercIndex??=JSON.parse(gunzipSync(Buffer.from(tercEncoded,"base64")).toString("utf8"));
+ const index=nationalTerc();
  // TERC 4 and 5 are respectively the town and rural part of an exact
  // urban-rural municipality (type 3). The compact PRNG index contains the
  // parent commune, not its subcodes. This supplies administrative qualifiers
  // only, never a locality coordinate or proof the parcel exists.
  // https://bdl.stat.gov.pl/BDL/metadane/teryt/rodzaj
- const hit=tercIndex?.[code]??(/[45]$/.test(code)?tercIndex?.[code.slice(0,6)+"3"]:undefined);return hit?{province:hit[0],county:hit[1],commune:hit[2]}:{};
+ const hit=index[code]??(/[45]$/.test(code)?index[code.slice(0,6)+"3"]:undefined);return hit?{province:hit[0],county:hit[1],commune:hit[2]}:{};
 }
 
 /** Deliberately only a boolean overlap hint for deferred review. A named

@@ -2,6 +2,7 @@ import {BZP_PROVINCES,isBzpProvince} from './bzp-regions';
 import {foldPlace,lookupRegistry,PRNG_METADATA} from './prng-registry';
 import {makeWorksiteSet} from './worksite-set';
 import {extractWorksite,type WorksiteEvidence} from './worksite';
+import {parseWorksiteStatements} from './worksite-statements';
 
 type BuyerContext={name:string;city:string;province?:string};
 const normalize=(s:string)=>foldPlace(s).replace(/[.,:;()]/g,' ').replace(/\s+/gu,' ').trim();
@@ -16,7 +17,21 @@ function branchNamesPlace(text:string,aliases:readonly string[]){const value=nor
  * administrative corroboration. The buyer's city NEVER supplies a missing
  * worksite. Coordinates are a representative PRNG locality, not a street point. */
 export function refineBzpNamedWorksite(title:string,scopeSections:readonly string[],explicitPlaces:readonly string[],base:WorksiteEvidence,buyer:BuyerContext):WorksiteEvidence{
- if(explicitPlaces.length||base.worksite_set||!['ambiguous','pending','missing'].includes(base.location_review_status)||!base.work_location||!scopeSections.length)return base;
+ if(explicitPlaces.length||base.worksite_set||!['ambiguous','pending','missing'].includes(base.location_review_status)||!scopeSections.length)return base;
+ // Official description may contain a clear performance-place label even
+ // when the dedicated BZP location field is empty. Require evidence in
+ // every returned lot, and never replace a previously verified point.
+ const named=scopeSections.map(section=>parseWorksiteStatements(section).rows.filter(r=>r.kind==='explicit'||r.kind==='area'));
+ if(named.every(rows=>rows.length>0)){
+  const values=named.flatMap(rows=>rows.map(r=>r.value));
+  const broad=named.some(rows=>rows.some(r=>r.kind==='area'));
+  if(broad)return {work_location:values.join(' · ').slice(0,250),location_review_status:'area',location_review_reason:'W oficjalnym opisie wskazano obszar robót, bez pełnego wykazu punktów wykonania.',location_review_source:'jawne miejsce robót w oficjalnym opisie przedmiotu zamówienia'};
+  const refined=extractWorksite({title,scope:scopeSections.join('; '),officialPlaces:values});
+  if(base.work_location&&refined.location_review_status==='located'&&refined.work_location&&!sameAlias(localityName(base.work_location),localityName(refined.work_location)))return {...base,location_review_reason:base.location_review_reason+' Jawny opis wskazuje inną miejscowość; wymaga rozstrzygnięcia rozbieżności.'};
+  if(scopeSections.length>1&&refined.location_review_status==='located')return {work_location:refined.work_location,location_review_status:'area',location_review_reason:'Kilka części wskazuje tę samą miejscowość bez rozróżnienia wszystkich miejsc wykonania; bez jednej sztucznej pinezki.',location_review_source:'jawne miejsca robót w opisach części BZP'};
+  if(['located','multi_site','area'].includes(refined.location_review_status))return {...refined,location_review_source:'jawne miejsce robót w oficjalnym opisie przedmiotu zamówienia'+(refined.location_registry?' + '+refined.location_registry:'')};
+ }
+ if(!base.work_location)return base;
  const name=localityName(base.work_location);if(!name)return base;
  const scopes=scopeSections.map(scope=>extractWorksite({title:'',scope}));
  const actual=title+' '+scopeSections.join(' '),normalizedName=normalize(name);
