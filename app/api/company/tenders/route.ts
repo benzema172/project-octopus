@@ -30,6 +30,7 @@ import {marketHistory,MARKET_HISTORY_LIMIT} from "../../../../lib/tenders/market
 import {marketResultLearning,verifiedLearningCostBasis} from "../../../../lib/tenders/market-learning";
 import {marketPortfolio,MARKET_EVENT_KINDS,PORTFOLIO_EVENT_LIMIT} from "@/lib/tenders/market-portfolio";
 import { historicalRates,RATE_HISTORY_LIMIT } from "@/lib/tenders/rate-history";
+import {estimateReadiness} from "../../../../lib/tenders/estimate-readiness";
 import { calculateEstimates, validateEstimate } from "@/lib/tenders/estimates";
 import { draftTenderQuestions,type QuestionCoverage } from "@/lib/tenders/questions";
 import { worksiteRanges,parseWorksiteSet } from "@/lib/tenders/worksite-set";
@@ -213,6 +214,16 @@ export async function GET(request:Request){
         const basis=snapshot&&snapshot.revision===record.revision?projectRealizationBasis({...snapshot.snapshot,revision:snapshot.revision},record):null;
         if(!basis)throw new InputError("Nie udało się potwierdzić kompletnego zamrożonego kosztorysu FULL.",409);
         return reply({basis});
+      }
+      if(format==="estimate-readiness"){
+        if(!["detailed","priced"].includes(String(tender.status)))throw new InputError("Kontrola kosztorysu jest dostępna po dopuszczeniu analizy szczegółowej.",409);
+        const expected=params.get("revision");
+        if(!expected||!/^\d{1,7}$/.test(expected)||Number(expected)<1||params.getAll("revision").length!==1)throw new InputError("Podaj dokładny numer rewizji.");
+        const current=checked(await db.from("tender_estimate_revisions").select("revision,created_at,snapshot").eq("workspace_id",workspaceId).eq("tender_id",tenderId).order("revision",{ascending:false}).limit(1).maybeSingle());
+        if(!current||current.revision!==Number(expected))throw new InputError("Rewizja kosztorysu zmieniła się. Odśwież kartę.",409);
+        const readiness=estimateReadiness(current);
+        if(!readiness)throw new InputError("Nie udało się potwierdzić zapisanej wyceny.",409);
+        return reply({readiness});
       }
       if(format==="estimate"||format==="xlsx"){
         const [current,previous]=checked(await db.from("tender_estimate_revisions").select("revision,snapshot").eq("workspace_id",workspaceId)
