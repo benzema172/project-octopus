@@ -16,12 +16,12 @@ function branchNamesPlace(text:string,aliases:readonly string[]){const value=nor
 /** Use actual named worksite in original scope/title, with independent
  * administrative corroboration. The buyer's city NEVER supplies a missing
  * worksite. Coordinates are a representative PRNG locality, not a street point. */
-export function refineBzpNamedWorksite(title:string,scopeSections:readonly string[],explicitPlaces:readonly string[],base:WorksiteEvidence,buyer:BuyerContext):WorksiteEvidence{
+export function refineBzpNamedWorksite(title:string,scopeSections:readonly string[],explicitPlaces:readonly string[],base:WorksiteEvidence,buyer:BuyerContext,structuredSections:readonly string[]=scopeSections):WorksiteEvidence{
  if(explicitPlaces.length||base.worksite_set||!['ambiguous','pending','missing'].includes(base.location_review_status)||!scopeSections.length)return base;
  // Official description may contain a clear performance-place label even
  // when the dedicated BZP location field is empty. Require evidence in
  // every returned lot, and never replace a previously verified point.
- const named=scopeSections.map(section=>parseWorksiteStatements(section).rows.filter(r=>r.kind==='explicit'||r.kind==='area'));
+ const named=structuredSections.map(section=>parseWorksiteStatements(section).rows.filter(r=>r.kind==='explicit'||r.kind==='area'));
  if(named.every(rows=>rows.length>0)){
   const values=named.flatMap(rows=>rows.map(r=>r.value));
   const broad=named.some(rows=>rows.some(r=>r.kind==='area'));

@@ -4,6 +4,7 @@ import {recognizeTenderWorksite} from "../lib/tenders/worksite-agent";
 import {refineBzpNamedWorksite} from "../lib/tenders/bzp-worksite-context";
 import type {FactDocument} from "../lib/tenders/document-series";
 import {uniqueCommuneQualifiers,lookupRegistry} from "../lib/tenders/prng-registry";
+import {extractBzpWorksite} from "../lib/tenders/scanner";
 import type {WorksiteEvidence} from "../lib/tenders/worksite";
 const doc=(id:string,title:string,text:string,version=1,source="https://example.test/"+id):FactDocument=>({id,title,version,source_url:source,content_excerpt:text});
 const unknown:WorksiteEvidence={location_review_status:"missing",location_review_reason:"Brak miejsca."};
@@ -26,7 +27,7 @@ describe("worksite statements: source-bound, never buyer headquarters",()=>{
 describe("local registry worksite evidence agent",()=>{
  it("resolves real named place and compares same locality, not buyer address or precise site",()=>{
   const entries=[doc("d","SWZ","Adres zamawiającego: Poznań\nMiejsce wykonania robót: Łekno, gmina Wągrowiec"),doc("x","Projekt sanitarny","Inwestycja jest zlokalizowana w miejscowości Wysoczka, gm. Wysoka.")];
-  const r=recognizeTenderWorksite(entries,2,{work_location:"Łekno",latitude:52.839,longitude:17.295,location_accuracy_km:5,location_registry:"GUGiK PRNG 2026-12-22; SIMC 0531909"});
+  const r=recognizeTenderWorksite(entries,2,{work_location:"Łekno",latitude:52.839,longitude:17.295,location_accuracy_km:5,location_review_source:"miejsce wskazane w ogłoszeniu + GUGiK PRNG, SIMC 0531909"});
   const lekno=r.evidence.find(e=>e.documentId==="d")!;
   expect(lekno.result.status).toBe("located");expect(lekno.result.label).toContain("Łekno");expect(lekno.result.accuracyKm).toBeGreaterThan(0.1);expect(lekno.comparison).toBe("same_locality");
   expect(r.evidence.some(e=>e.quote.includes("Adres zamawiającego"))).toBe(false);
@@ -52,6 +53,12 @@ describe("official scope worksite refinement",()=>{
  it("uses an explicitly labelled actual site in an official original even when base lacks any place",()=>{
   const r=refineBzpNamedWorksite("Roboty budowlane",["Miejsce wykonania robót: Łekno, gmina Wągrowiec"],[],unknown,buyer);
   expect(r.location_review_status).toBe("located");expect(r.work_location).toContain("Łekno");expect(r.location_review_source).toContain("oficjalnym opisie");
+ });
+ it("preserves actual HTML paragraph boundaries in BZP scope, not buyer or reference fields",()=>{
+ const html="<h3>1.4.2.) Miejscowość: Poznań</h3><h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>Zakres obejmuje remont budynku.</p><p>Miejsce robót: Łekno, gmina Wągrowiec</p><p>Wymiana instalacji elektrycznej.</p><h3>4.2.6.) Główny kod CPV: 45000000-7</h3>";
+ expect(extractBzpWorksite("Roboty budowlane",html,undefined,buyer)).toMatchObject({work_location:"Łekno",location_review_status:"located"});
+ const reference=html.replace("<p>Miejsce robót: Łekno, gmina Wągrowiec</p>","<p>Warunki udziału:</p><p>Miejsce robót: Łekno, gmina Wągrowiec</p>");
+ expect(extractBzpWorksite("Roboty budowlane",reference,undefined,buyer).location_review_status).not.toBe("located");
  });
  it("does not turn a single known lot into a confirmed whole-worksite pin",()=>{
   expect(refineBzpNamedWorksite("Roboty budowlane",["Miejsce robót: Łekno","Zakres części drugiej nie zawiera adresu."],[],unknown,buyer)).toEqual(unknown);

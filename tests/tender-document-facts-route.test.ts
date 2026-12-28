@@ -21,7 +21,7 @@ import {GET} from '../app/api/company/tenders/document-facts/route';
 const w='00000000-0000-4000-8000-000000000001',id='00000000-0000-4000-8000-000000000002',url='https://example.test/api/company/tenders/document-facts?workspaceId='+w+'&tenderId='+id;
 beforeEach(()=>{vi.resetAllMocks();m.failScope=false;m.failWorksite=false;m.user.mockResolvedValue({id:'actor'});m.role.mockResolvedValue('member');m.access.mockResolvedValue(true);m.service.mockReturnValue({from:m.from});});
 function sourceFixture(){
- const c={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:{id,work_location:'Łekno',latitude:52.839,longitude:17.295,location_registry:'GUGiK PRNG 2026-12-22; SIMC 0531909'},error:null})};c.select.mockReturnValue(c);c.eq.mockReturnValue(c);
+ const c={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data:{id,work_location:'Łekno',latitude:52.839,longitude:17.295,location_review_source:'miejsce wskazane w ogłoszeniu + GUGiK PRNG, SIMC 0531909'},error:null})};c.select.mockImplementation((projection:string)=>{expect(projection.split(",").sort()).toEqual(["id","latitude","location_accuracy_km","location_review_source","location_review_status","longitude","work_location","worksite_set"].sort());return c;});c.eq.mockReturnValue(c);
  const docs={select:vi.fn(),eq:vi.fn(),order:vi.fn(),limit:vi.fn().mockResolvedValue({data:[{id:'d',title:'SWZ',version:1,source_url:'https://example.test/swz',content_excerpt:'Termin składania ofert: 05.01.2027 09:00\nMontaż hydrantów naziemnych DN80.\nMiejsce robót: Łekno, gmina Wągrowiec'}],count:1,error:null})};docs.select.mockReturnValue(docs);docs.eq.mockReturnValue(docs);docs.order.mockReturnValue(docs);
  m.from.mockReturnValueOnce(c).mockReturnValueOnce(docs);return docs;
 }
