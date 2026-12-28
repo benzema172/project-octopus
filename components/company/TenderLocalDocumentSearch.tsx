@@ -8,10 +8,10 @@ import styles from "./TenderLoop.module.css";
 import TenderLocalCrossCheck from "./TenderLocalCrossCheck";
 
 type Status="idle"|"loading"|"ready"|"ranking";
-type Scan={selection:LocalDocumentSelection;query:string;offset:number;rows:SemanticRow[];scopeLabel:string};
-type Result=ReturnType<typeof rankLocalDocumentCitations>&{coverage:LocalDocumentSelection["coverage"];query:string;scopeLabel:string;selection:LocalDocumentSelection;rows:SemanticRow[]};
+type Scan={selection:LocalDocumentSelection;query:string;both:boolean;offset:number;rows:SemanticRow[];scopeLabel:string};
+type Result=ReturnType<typeof rankLocalDocumentCitations>&{coverage:LocalDocumentSelection["coverage"];query:string;scopeLabel:string;both:boolean;selection:LocalDocumentSelection;rows:SemanticRow[]};
 export default function TenderLocalDocumentSearch({documents,onDocument}:{documents:readonly ChatDocument[];onDocument:(id:string)=>void}){
- const [state,setState]=useState<Status>("idle"),[count,setCount]=useState(0),[question,setQuestion]=useState(""),[scope,setScope]=useState("all"),[progress,setProgress]=useState({done:0,total:0}),[result,setResult]=useState<Result|null>(null),[expanded,setExpanded]=useState(false),[error,setError]=useState("");
+ const [state,setState]=useState<Status>("idle"),[count,setCount]=useState(0),[question,setQuestion]=useState(""),[scope,setScope]=useState("all"),[progress,setProgress]=useState({done:0,total:0}),[result,setResult]=useState<Result|null>(null),[expanded,setExpanded]=useState(false),[error,setError]=useState(""),[both,setBoth]=useState(false);
  const alive=useRef(false),worker=useRef<Worker|null>(null),abort=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),scan=useRef<Scan|null>(null);
  function clearTimer(){if(timer.current!==null){clearTimeout(timer.current);timer.current=null;}}
  function release(){abort.current?.abort();abort.current=null;worker.current?.terminate();worker.current=null;scan.current=null;clearTimer();}
@@ -44,7 +44,7 @@ export default function TenderLocalDocumentSearch({documents,onDocument}:{docume
          setProgress({done:current.offset,total:current.selection.passages.length});
          if(current.offset<current.selection.passages.length)sendBatch(local,current);
          else {
-           setResult({...rankLocalDocumentCitations(current.selection,current.rows),coverage:current.selection.coverage,query:current.query,scopeLabel:current.scopeLabel,selection:current.selection,rows:current.rows.slice().sort((a,b)=>b.score-a.score||Number(a.id)-Number(b.id))});
+           setResult({...rankLocalDocumentCitations(current.selection,current.rows),coverage:current.selection.coverage,query:current.query,scopeLabel:current.scopeLabel,both:current.both,selection:current.selection,rows:current.rows.slice().sort((a,b)=>b.score-a.score||Number(a.id)-Number(b.id))});
            scan.current=null;clearTimer();setState("ready");
          }
        }catch{fail("Model zwrócił nieprawidłowe dane.");}
@@ -59,8 +59,8 @@ export default function TenderLocalDocumentSearch({documents,onDocument}:{docume
    const selected=scope==="all"?null:options.find(d=>d.id===scope);
    if(scope!=="all"&&!selected){setError("Dokument nie znajduje się w bieżącym zestawie.");return;}
    const selection=collectLocalDocumentPassages(selected?[selected]:documents),scopeLabel=selected?selected.title+(chatDocumentVersion(selected)===null?"":" · v"+chatDocumentVersion(selected)):"Wszystkie aktualne zapisane wyciągi";
-   if(!selection.passages.length){setResult({coverage:selection.coverage,query,scopeLabel,selection,rows:[],vectorCount:0,distinctCount:0,citations:[]});return;}
-   scan.current={selection,query,offset:0,rows:[],scopeLabel};setState("ranking");setProgress({done:0,total:selection.passages.length});
+   if(!selection.passages.length){setResult({coverage:selection.coverage,query,scopeLabel,both,selection,rows:[],vectorCount:0,distinctCount:0,citations:[]});return;}
+   scan.current={selection,query,both,offset:0,rows:[],scopeLabel};setState("ranking");setProgress({done:0,total:selection.passages.length});
    timer.current=setTimeout(()=>fail("Przekroczono czas lokalnego porównania."),60_000);
    sendBatch(local,scan.current);
  }
@@ -74,9 +74,9 @@ export default function TenderLocalDocumentSearch({documents,onDocument}:{docume
    {state==="loading"&&<p role="status">Przygotowanie: {Math.round(count/SEMANTIC_BYTES*100)}% <progress value={count} max={SEMANTIC_BYTES}/></p>}
    {state!=="idle"&&<button type="button" className={styles.button} onClick={()=>{release();setState("idle");setResult(null);setError("");setQuestion("");}}>Zwolnij model / anuluj</button>}
    {(state==="ready"||state==="ranking")&&<form className={styles.stack} onSubmit={search}>
-     <label className={styles.field}>Zakres wyszukiwania<select value={scope} disabled={state==="ranking"} onChange={e=>{setScope(e.target.value);setResult(null);}}><option value="all">Wszystkie aktualne zapisane wyciągi</option>{options.map(d=><option key={d.id} value={d.id} disabled={!d.content_excerpt?.trim()}>{d.title}{chatDocumentVersion(d)===null?" · wersja nieustalona":" · v"+chatDocumentVersion(d)}{!d.content_excerpt?.trim()?" · brak tekstu":""}</option>)}</select></label>
-     <label className={styles.field}>Pytanie do dokumentacji<textarea placeholder="np. Jakie doświadczenie i referencje musi mieć wykonawca?" value={question} maxLength={SEMANTIC_MAX_QUERY} disabled={state==="ranking"} onChange={e=>{setQuestion(e.target.value);setResult(null);}}/></label>
-     <button type="submit" className={styles.primary} disabled={state==="ranking"||question.trim().length<3}>{state==="ranking"?"Porównuję lokalnie…":"Znajdź powiązane fragmenty"}</button>
+     <label className={styles.field}>Zakres wyszukiwania<select value={scope} disabled={state==="ranking"} onChange={e=>{setScope(e.target.value);setResult(null);setBoth(false);}}><option value="all">Wszystkie aktualne zapisane wyciągi</option>{options.map(d=><option key={d.id} value={d.id} disabled={!d.content_excerpt?.trim()}>{d.title}{chatDocumentVersion(d)===null?" · wersja nieustalona":" · v"+chatDocumentVersion(d)}{!d.content_excerpt?.trim()?" · brak tekstu":""}</option>)}</select></label>
+     <label className={styles.field}>Pytanie do dokumentacji<textarea placeholder="np. Jakie doświadczenie i referencje musi mieć wykonawca?" value={question} maxLength={SEMANTIC_MAX_QUERY} disabled={state==="ranking"} onChange={e=>{setQuestion(e.target.value);setResult(null);setBoth(false);}}/></label>
+     <label className={styles.check}><input type="checkbox" checked={both} disabled={state==="ranking"} onChange={e=>setBoth(e.currentTarget.checked)}/> Porównaj automatycznie także modelem Shimmer (+34 MB)</label><button type="submit" className={styles.primary} disabled={state==="ranking"||question.trim().length<3}>{state==="ranking"?"Porównuję lokalnie…":"Znajdź powiązane fragmenty"}</button>
    </form>}
    {state==="ranking"&&<p role="status">Porównano: {progress.done} / {progress.total} <progress value={progress.done} max={Math.max(1,progress.total)}/></p>}
    </>}
@@ -98,7 +98,7 @@ export default function TenderLocalDocumentSearch({documents,onDocument}:{docume
        <div className={styles.actions}><button type="button" className={styles.button} onClick={()=>onDocument(c.documentId)}>Przejdź do zapisanego dokumentu</button>{c.sourceUrl&&<a className={styles.button} href={c.sourceUrl} target="_blank" rel="noopener noreferrer">Otwórz źródło ↗</a>}</div>
      </article>)}
      {result.citations.length>6&&<button type="button" className={styles.button} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Pokaż 6 najlepszych":"Pokaż wszystkie "+result.citations.length+" cytatów"}</button>}
-     <TenderLocalCrossCheck query={result.query} items={result.selection.passages.map(p=>({id:p.id,text:p.quote}))} dense={distinctLocalDocumentRows(result.selection,result.rows)} filterRows={rows=>distinctLocalDocumentRows(result.selection,rows)} onStart={()=>{release();setState("idle");}} limit={12} renderCandidate={id=>{const c=result.selection.passages.find(p=>p.id===id);return c?<><strong>{c.title}</strong><blockquote>{c.quote}</blockquote><small>{c.version===null?"Wersja nieustalona":"Wersja "+c.version} · {c.pageLabel===undefined?"Strona nieustalona":"Strona "+c.pageLabel+" wg zapisanego wyciągu"} · znak {c.offset+1}</small><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>onDocument(c.documentId)}>Przejdź do zapisanego dokumentu</button>{c.sourceUrl&&<a className={styles.button} href={c.sourceUrl} target="_blank" rel="noopener noreferrer">Otwórz źródło ↗</a>}</div></>:null;}}/>
+     <TenderLocalCrossCheck query={result.query} items={result.selection.passages.map(p=>({id:p.id,text:p.quote}))} dense={distinctLocalDocumentRows(result.selection,result.rows)} autoStart={result.both} filterRows={rows=>distinctLocalDocumentRows(result.selection,rows)} onStart={()=>{release();setState("idle");setBoth(false);}} limit={12} renderCandidate={id=>{const c=result.selection.passages.find(p=>p.id===id);return c?<><strong>{c.title}</strong><blockquote>{c.quote}</blockquote><small>{c.version===null?"Wersja nieustalona":"Wersja "+c.version} · {c.pageLabel===undefined?"Strona nieustalona":"Strona "+c.pageLabel+" wg zapisanego wyciągu"} · znak {c.offset+1}</small><div className={styles.actions}><button type="button" className={styles.button} onClick={()=>onDocument(c.documentId)}>Przejdź do zapisanego dokumentu</button>{c.sourceUrl&&<a className={styles.button} href={c.sourceUrl} target="_blank" rel="noopener noreferrer">Otwórz źródło ↗</a>}</div></>:null;}}/>
    </div>}
  </section>;
 }

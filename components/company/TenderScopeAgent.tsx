@@ -17,7 +17,7 @@ export default function TenderScopeAgent({result,visibleDocumentIds,onDocument}:
  const sparseController=useRef<AbortController|null>(null);
  const [sparse,setSparse]=useState<{progress?:LocalAgentProgress;result?:{scored:number;total:number;matches:{id:string;score:number}[]};error?:string}|null>(null);
  useEffect(()=>()=>{aiController.current?.abort();aiController.current=null;sparseController.current?.abort();sparseController.current=null;},[]);
- async function compareLocally(){
+ async function compareLocally(both=false){
    if(aiController.current||sparseController.current)return;
    setSparse(null);
    const ctrl=new AbortController();aiController.current=ctrl;
@@ -27,12 +27,13 @@ export default function TenderScopeAgent({result,visibleDocumentIds,onDocument}:
      if(aiController.current!==ctrl)return;
      // Keep exact wording and source identity from the rule evidence, never from model text.
      setAi({result:{scored:ranked.scored,total:ranked.total,matches:ranked.rows.slice(0,5).map(r=>({id:result.evidence[Number(r.id)].id,score:r.score}))}});
+     if(both){aiController.current=null;await secondModel(true);}
    }catch(e){if(aiController.current===ctrl)setAi({error:ctrl.signal.aborted?"Anulowano analizę lokalną.":e instanceof Error?e.message:"Model lokalny niedostępny."});}
    finally{if(aiController.current===ctrl)aiController.current=null;}
  }
  function cancel(){aiController.current?.abort();aiController.current=null;setAi({error:"Anulowano analizę lokalną."});}
- async function secondModel(){
-  if(!ai?.result||aiController.current||sparseController.current)return;
+ async function secondModel(fromFirst=false){
+  if((!ai?.result&&!fromFirst)||aiController.current||sparseController.current)return;
   const ctrl=new AbortController();sparseController.current=ctrl;
   try{
    const items=result.evidence.map((e,i)=>({id:String(i),text:e.quote}));
@@ -65,7 +66,7 @@ export default function TenderScopeAgent({result,visibleDocumentIds,onDocument}:
   </details>}
   {result.evidence.length>0&&<div className={base.scopeSemanticCheck}>
    <small>Opcjonalne porównanie bezpłatnym modelem semantycznym w urządzeniu (model ok. 15 MB, bez wysyłania treści i bez zmiany zakresu).</small>
-   {!ai?.progress&&<button type="button" className={base.button} disabled={!!sparse?.progress} onClick={()=>void compareLocally()}>{ai?.result?"Porównaj ponownie lokalnym AI":"Sprawdź zakres lokalnym AI"}</button>}
+   {!ai?.progress&&<div className={base.actions}><button type="button" className={base.button} disabled={!!sparse?.progress} onClick={()=>void compareLocally()}>{ai?.result?"Porównaj ponownie lokalnym AI":"Sprawdź zakres lokalnym AI"}</button><button type="button" className={base.button} disabled={!!sparse?.progress} onClick={()=>void compareLocally(true)}>Sprawdź zakres dwoma modelami (49 MB)</button></div>}
    {ai?.progress&&<div role="status" className={base.actions}><TenderActivityMark label={ai.progress.phase==="loading"?"Przygotowanie modelu lokalnego":"Porównanie cytatów"} detail={ai.progress.phase==="loading"?Math.floor(ai.progress.done*100/Math.max(1,ai.progress.total))+"% modelu":ai.progress.done+"/"+ai.progress.total+" cytatów"} remaining={ai.progress.phase==="ranking"?ai.progress.total-ai.progress.done:undefined}/><button type="button" className={base.button} onClick={cancel}>Anuluj</button></div>}
    {ai?.error&&<small role="status">{ai.error}</small>}
    {ai?.result&&<div aria-label="Lokalne porównanie AI zakresu" className={base.stack}><small>Oceniono {ai.result.scored}/{ai.result.total} cytatów{ai.result.scored<ai.result.total?" · odczyt częściowy":""}. Podobieństwo nie jest pewnością wykonania robót; ograniczenia pozostają ograniczeniami.</small>

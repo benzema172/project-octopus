@@ -45,14 +45,17 @@ async function verifyNoBilling(proof:Awaited<ReturnType<typeof verifyKey>>,fetch
  // Conservative: refuse even a closed billing account or an incomplete reply.
  if(billing.name!=="projects/"+proof.projectId+"/billingInfo"||billing.projectId!==proof.projectId||billing.billingEnabled!==false||(billing.billingAccountName!==""&&billing.billingAccountName!==undefined))throw new FreeAiError("Nie potwierdzono wyłączonych rozliczeń i braku konta płatniczego Google. Nie wysłano tekstu.",409);
 }
+async function currentModel(config:Config,id:string,fetcher:typeof fetch):Promise<FreeModel|null>{
+ if(!isGeminiFreeModel(id))return null;
+ const r=await fetcher(API+"/models/"+id,{method:"GET",headers:{"x-goog-api-key":config.key},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(6000)});
+ if(r.status===404){await r.body?.cancel();return null;}
+ const data=object(await boundedJson(r,65536));
+ if(data.name!=="models/"+id||!Array.isArray(data.supportedGenerationMethods)||!data.supportedGenerationMethods.includes("generateContent")||typeof data.inputTokenLimit!=="number"||!Number.isInteger(data.inputTokenLimit)||data.inputTokenLimit<8192||typeof data.outputTokenLimit!=="number"||!Number.isInteger(data.outputTokenLimit)||data.outputTokenLimit<650)return null;
+ return {id,name:typeof data.displayName==="string"?data.displayName.slice(0,160):id,context:data.inputTokenLimit,vision:false,openWeight:false};
+}
 async function currentModels(config:Config,fetcher:typeof fetch):Promise<FreeModel[]>{
  const found:FreeModel[]=[];
- for(const id of GEMINI_FREE_MODELS){
-  const r=await fetcher(API+"/models/"+id,{method:"GET",headers:{"x-goog-api-key":config.key},redirect:"error",cache:"no-store",signal:AbortSignal.timeout(6000)});
-  if(r.status===404){await r.body?.cancel();continue;}
-  const data=object(await boundedJson(r,65536));
-  if(data.name==="models/"+id&&Array.isArray(data.supportedGenerationMethods)&&data.supportedGenerationMethods.includes("generateContent")&&typeof data.inputTokenLimit==="number"&&Number.isInteger(data.inputTokenLimit)&&data.inputTokenLimit>=8192&&typeof data.outputTokenLimit==="number"&&data.outputTokenLimit>=650)found.push({id,name:typeof data.displayName==="string"?data.displayName.slice(0,160):id,context:data.inputTokenLimit,vision:false,openWeight:false});
- }
+ for(const id of GEMINI_FREE_MODELS){const model=await currentModel(config,id,fetcher);if(model)found.push(model);}
  return found;
 }
 export async function geminiFreeCatalog(config:Config,fetcher:typeof fetch=fetch){
@@ -61,8 +64,7 @@ export async function geminiFreeCatalog(config:Config,fetcher:typeof fetch=fetch
 export async function runGeminiFree(input:ReturnType<typeof parseFreeAiInput>,config:Config,fetcher:typeof fetch=fetch){
  if(!isGeminiFreeModel(input.model))throw new FreeAiError("Model nie jest dopuszczony do darmowej analizy.",400);
  const proof=await verifyKey(config,fetcher);await verifyNoBilling(proof,fetcher);
- const models=await currentModels(config,fetcher);
- const chosen=models.find(m=>m.id===input.model);
+ const chosen=await currentModel(config,input.model,fetcher);
  if(!chosen)throw new FreeAiError("Wybrany model nie jest dostępny.",409);
  // Recheck immediately before the single generation. No tools, grounding, cache,
  // upload, paid endpoint or retry. Billing account policy must remain unchanged.
