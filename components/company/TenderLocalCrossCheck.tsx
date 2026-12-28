@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {rankLocalSparseAgentEvidence,compareModelRanks} from "@/lib/tenders/local-agent-sparse";
 import type {LocalAgentItem,LocalAgentProgress} from "@/lib/tenders/local-agent-semantic";
 import type {SemanticRow} from "@/lib/tenders/local-semantic";
@@ -8,11 +8,11 @@ import styles from "./TenderLoop.module.css";
 
 /** A second independent ranking on the same captured evidence; unmount when the
  * original result is invalidated. No network inference, mutations or auto-run. */
-export default function TenderLocalCrossCheck({query,items,dense,limit,onStart,filterRows,renderCandidate}:{query:string;items:readonly LocalAgentItem[];dense:readonly SemanticRow[];limit:number;onStart?:()=>void;filterRows?:(rows:readonly SemanticRow[])=>SemanticRow[];renderCandidate:(id:string)=>ReactNode}){
- const ctrlRef=useRef<AbortController|null>(null);
+export default function TenderLocalCrossCheck({query,items,dense,limit,onStart,autoStart=false,filterRows,renderCandidate}:{query:string;items:readonly LocalAgentItem[];dense:readonly SemanticRow[];limit:number;onStart?:()=>void;autoStart?:boolean;filterRows?:(rows:readonly SemanticRow[])=>SemanticRow[];renderCandidate:(id:string)=>ReactNode}){
+ const ctrlRef=useRef<AbortController|null>(null),autoStarted=useRef(false);
  const [state,setState]=useState<{progress?:LocalAgentProgress;result?:{rows:SemanticRow[];scored:number;total:number};error?:string}>({});
  useEffect(()=>()=>{ctrlRef.current?.abort();ctrlRef.current=null;},[]);
- async function start(){
+ const start=useCallback(async()=>{
   if(ctrlRef.current)return;
   const ctrl=new AbortController();ctrlRef.current=ctrl;
   try{
@@ -21,7 +21,8 @@ export default function TenderLocalCrossCheck({query,items,dense,limit,onStart,f
    if(ctrlRef.current===ctrl)setState({result});
   }catch(e){if(ctrlRef.current===ctrl)setState({error:e instanceof Error?e.message:"Drugi model lokalny niedostępny."});}
   finally{if(ctrlRef.current===ctrl)ctrlRef.current=null;}
- }
+ },[items,onStart,query]);
+ useEffect(()=>{if(!autoStart||autoStarted.current||!items.length||!dense.length)return;const t=setTimeout(()=>{if(autoStarted.current)return;autoStarted.current=true;void start();},0);return()=>clearTimeout(t);},[autoStart,start,items.length,dense.length]);
  const cross=state.result?compareModelRanks(dense,filterRows?filterRows(state.result.rows):state.result.rows,limit):null;
  if(!items.length||!dense.length)return null;
  return <div className={styles.stack} aria-label="Niezależne porównanie Shimmer">

@@ -35,24 +35,30 @@ describe("Gemini dedicated no-billing gate",()=>{
   expect(denied).toHaveBeenCalledTimes(4);
  });
  it("cannot use stale proof if billing changes after model discovery",async()=>{
-  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response({},404)).mockResolvedValueOnce(response({...billing,billingEnabled:true}));
+  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response({...billing,billingEnabled:true}));
   await expect(runGeminiFree(input,config,mock)).rejects.toThrow();
-  expect(mock).toHaveBeenCalledTimes(7);
+  expect(mock).toHaveBeenCalledTimes(6);
   expect(mock.mock.calls.some(c=>String(c[0]).includes(":generateContent"))).toBe(false);
  });
  it("verified public-only inference once, using dedicated key in header, no tools/fallback",async()=>{
-  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response({},404)).mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response({modelVersion:model,candidates:[{finishReason:"STOP",content:{parts:[{thought:true,text:"internal"},{text:"FRAZA: remont drogi"}]}}]}));
+  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response({modelVersion:model,candidates:[{finishReason:"STOP",content:{parts:[{thought:true,text:"internal"},{text:"FRAZA: remont drogi"}]}}]}));
   const result=await runGeminiFree(input,config,mock);
   expect(result).toMatchObject({answer:"FRAZA: remont drogi",costUsd:0,costEvidence:"billing-disabled-project"});
-  expect(mock).toHaveBeenCalledTimes(8);
-  const [url,opts]=mock.mock.calls[7];expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent");
+  expect(mock).toHaveBeenCalledTimes(7);
+  const [url,opts]=mock.mock.calls[6];expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent");
   expect(opts.headers["x-goog-api-key"]).toBe(config.key);expect(opts.redirect).toBe("error");
   const body=JSON.parse(opts.body);
   expect(body.contents[0].parts[0].text).toBe(input.fragment);expect(body.tools).toBeUndefined();expect(body.generationConfig).toEqual({maxOutputTokens:650,candidateCount:1});
-  expect(mock.mock.calls.slice(0,7).some(c=>String(c[1].body).includes(input.fragment))).toBe(false);
+  expect(mock.mock.calls.slice(0,6).some(c=>String(c[1].body).includes(input.fragment))).toBe(false);
+ });
+ it("Hydrogen uses exactly the reviewed selected endpoint, not other model lookups",async()=>{
+  const hydrogen="gemini-4-hydrogen",chosen=parseFreeAiInput({model:hydrogen,task:"summary",publicOnly:true,fragment:"Publiczne ogłoszenie o budowie kanalizacji."},isGeminiFreeModel);
+  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(hydrogen))).mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response({modelVersion:hydrogen,candidates:[{finishReason:"STOP",content:{parts:[{text:"Budowa kanalizacji."}]}}]}));
+  expect(await runGeminiFree(chosen,config,mock)).toMatchObject({returnedModel:hydrogen,costUsd:0});expect(mock).toHaveBeenCalledTimes(7);
+  expect(mock.mock.calls.filter(c=>String(c[0]).includes("/models/")).map(c=>String(c[0]))).toEqual(["https://generativelanguage.googleapis.com/v1beta/models/"+hydrogen,"https://generativelanguage.googleapis.com/v1beta/models/"+hydrogen+":generateContent"]);
  });
  it("catalog no inference and no absent model",async()=>{
-  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response({},404));
-  expect(await geminiFreeCatalog(config,mock)).toMatchObject([{id:model}]);expect(mock).toHaveBeenCalledTimes(6);
+  const mock=fixtures().mockResolvedValueOnce(response(billing)).mockResolvedValueOnce(response(modelData(model))).mockResolvedValueOnce(response({},404)).mockResolvedValueOnce(response(modelData("gemini-4-hydrogen")));
+  expect(await geminiFreeCatalog(config,mock)).toMatchObject([{id:model},{id:"gemini-4-hydrogen"}]);expect(mock).toHaveBeenCalledTimes(7);
  });
 });

@@ -82,6 +82,6 @@ export const FREE_AI_PROVIDER_NOTES=[
   {name:"Modele otwartowagowe",text:"Własny serwer może uruchamiać modele lokalnie, np. rodzinę Qwen, Gemma, Mistral lub Llama; sprzęt i energia nie są darmowe. Brak podłączonego serwera.",url:"https://openrouter.ai/collections/free-models"},
 ] as const;
 
-// Exact, reviewed Standard text models with documented free input/output (2026-12-23).
-export const GEMINI_FREE_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash"] as const;
+// Exact, reviewed Standard text models with documented free input/output (2026-12-28).
+export const GEMINI_FREE_MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-4-hydrogen"] as const;
 export const isGeminiFreeModel=(id:unknown):id is string=>typeof id==="string"&&GEMINI_FREE_MODELS.some(m=>m===id);
