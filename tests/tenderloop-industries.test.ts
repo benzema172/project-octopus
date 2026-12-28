@@ -33,6 +33,13 @@ describe("TenderLoop editable sector filters", () => {
     ["Budowa światłowodu między budynkami", ["45232300-5"], ["small_road", "telecom"], true],
     ["Ekspertyza konstrukcji wiaduktu", ["71320000-7"], ["design"], false],
     ["Przebudowa ul. Szkolnej", [], ["general_road"], false],
+    ["Wykonanie naprawy okresowej na 4-tym poziomie utrzymania 30 lokomotyw elektrycznych serii EU160", ["50222000"], [], false],
+    ["Wykonanie naprawy okresowej na 4-tym poziomie utrzymania 30 lokomotyw elektrycznych serii EU160", [], [], false],
+    ["Naprawa instalacji elektrycznej w lokomotywowni", ["45310000-3"], ["electrical"], true],
+    ["Modernizacja infrastruktury elektroenergetycznej na linii kolejowej", ["45232200-4"], ["electrical"], true],
+    ["Remont instalacji elektrycznej w hali napraw lokomotyw", ["45310000-3"], ["electrical"], true],
+    ["Naprawa oświetlenia peronu przy stanowisku wagonów", [], ["electrical"], true],
+    ["Naprawa okresowa wagonów elektrycznych", [], [], false],
     ["Transport sanitarny szpiku", ["85143000-3"], [], false],
     ["Transport sanitarny pacjentów", [], [], false],
     ["Wykonanie usług transportu sanitarnego", ["85143000-3"], [], false],
@@ -40,6 +47,12 @@ describe("TenderLoop editable sector filters", () => {
   ] as const)("classifies %s", (title, cpv, expected, defaultMatch) => {
     expect(classifyTenderIndustries({ title, cpv })).toEqual(expected);
     expect(matchesTenderIndustry({ title, cpv })).toBe(defaultMatch);
+  });
+
+  it("does not re-admit official rolling-stock repair through a broad electrical keyword", () => {
+    const title = "Wykonanie naprawy okresowej na 4-tym poziomie utrzymania 30 lokomotyw elektrycznych serii EU160";
+    expect(isTenderRelevant({title,cpv:["50222000"]}, ["naprawy okresowej", "lokomotyw elektrycznych"], ["electrical"])).toBe(false);
+    expect(tenderKeywordMatches(title,["lokomotyw elektrycznych"])).toBe(false);
   });
 
   it("adds opt-in sectors without automatically keeping defaults", () => {
