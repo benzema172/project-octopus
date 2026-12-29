@@ -139,13 +139,45 @@ describe("TenderLoop scan entrypoint", () => {
       htmlBody:`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${title}. Zakres obejmuje remont budynku.</p><h3>4.2.6.) Główny kod CPV: 45210000-2</h3>`,publicationDate:"2026-12-28T10:00:00Z",submittingOffersDate:"2027-01-20T08:00:00Z",cpvCode:"45210000-2",organizationName:"GMINA CZERNIEJEWO",organizationCity:"Czerniejewo",organizationProvince:"PL30"
     }]:[])) as unknown as typeof fetch});
     const notice=feeds.notices[0];expect(notice).toMatchObject({work_location:"gmina Czerniejewo, woj. wielkopolskie",location_review_status:"area"});
-    const insert=query({id:"area-case"}),event=query(),calls=[query({id:"run"}),query([]),insert,event,query()];
+    const insert=query({id:"area-case"}),event=query(),calls=[query({id:"run"}),query([]),query([]),insert,event,query()];
     createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
     const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,radius_km:60},feeds});
     expect(result.summary).toMatchObject({created:1,unknown:1,confirmedInside:0});
     expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({work_location:notice.work_location,latitude:null,longitude:null,distance_km:null,location_review_status:"area",status:"new"}));
     expect(event.insert).toHaveBeenCalledWith(expect.objectContaining({detail:expect.objectContaining({location_state:"unknown",location_verified:false})}));
     expect(calls).toHaveLength(0);
+  });
+
+  it("admits official Poznań hospital HVAC city area without inventing a point",async()=>{
+    const now=new Date("2026-12-22T19:00:00Z"),title="Wykonanie przeglądów i napraw wraz z częściami zamiennymi klimatyzatorów w obiektach Szpitala Wojewódzkiego w Poznaniu";
+    const record={noticeType:"ContractNotice",noticeNumber:"2026/BZP 00613801/01",orderObject:title,
+      htmlBody:`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${title}</p><h3>4.2.6.) Główny kod CPV: 50730000-1</h3>`,publicationDate:"2026-12-22T13:05:50.038Z",submittingOffersDate:"2027-01-15T08:00:00Z",cpvCode:"50730000-1",organizationName:"Szpital Wojewódzki w Poznaniu",organizationCity:"Poznań",organizationProvince:"PL30"};
+    const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Services"?[record]:[])) as unknown as typeof fetch});
+    const notice=feeds.notices[0];expect(notice).toMatchObject({work_location:"Poznań – obszar robót",location_review_status:"area"});expect(notice.latitude).toBeUndefined();
+    const insert=query({id:"area-case"}),event=query(),calls=[query({id:"run"}),query([]),query([]),insert,event,query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,radius_km:60},feeds});
+    expect(result.summary).toMatchObject({created:1,unknown:1,confirmedInside:0});
+    expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({work_location:notice.work_location,latitude:null,longitude:null,distance_km:null,location_review_status:"area"}));expect(calls).toHaveLength(0);
+  });
+
+  it("enriches an existing ambiguous new Poznań case with official area, preserving stage and pointlessness",async()=>{
+    const now=new Date("2026-12-22T19:00:00Z"),title="Wykonanie przeglądów i napraw wraz z częściami zamiennymi klimatyzatorów w obiektach Szpitala Wojewódzkiego w Poznaniu";
+    const record={noticeType:"ContractNotice",noticeNumber:"2026/BZP 00613801/01",orderObject:title,
+      htmlBody:`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${title}</p><h3>4.2.6.) Główny kod CPV: 50730000-1</h3>`,publicationDate:"2026-12-22T13:05:50.038Z",submittingOffersDate:"2027-01-15T08:00:00Z",cpvCode:"50730000-1",organizationName:"Szpital Wojewódzki w Poznaniu",organizationCity:"Poznań",organizationProvince:"PL30"};
+    const feeds=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(url:URL)=>Response.json(url.searchParams.get("OrderType")==="Services"?[record]:[])) as unknown as typeof fetch});
+    const old={id:"old",external_id:record.noticeNumber,status:"new",updated_at:now.toISOString(),latitude:null,longitude:null,location_accuracy_km:null,work_location:"Poznań",location_review_status:"ambiguous",location_review_source:"tytuł ogłoszenia",worksite_set:null};
+    const change=query({id:"old"}),audit=query(),calls=[query({id:"run"}),query([old]),change,audit,query()];
+    createDb.mockReturnValue({from:vi.fn(()=>{const q=calls.shift();if(!q)throw new Error("unexpected query");return q;})});
+    const result=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,radius_km:60},feeds});
+    expect(result.summary).toMatchObject({created:0,geolocationUpdated:1,duplicate:1});
+    expect(change.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Poznań – obszar robót",latitude:null,longitude:null,distance_km:null,location_review_status:"area"}));expect(change.update).not.toHaveBeenCalledWith(expect.objectContaining({status:expect.anything()}));
+    expect(change.eq).toHaveBeenCalledWith("updated_at",now.toISOString());expect(change.eq).toHaveBeenCalledWith("status","new");expect(audit.insert).toHaveBeenCalledWith(expect.objectContaining({kind:"location_enriched"}));expect(calls).toHaveLength(0);
+    for(const retained of [{...old,status:"observed"},{...old,status:"formal"},{...old,location_review_source:"ręczna edycja użytkownika"},{...old,location_review_status:"area"},{...old,source_revision_published_at:"2026-12-22T14:00:00Z"},{...old,latitude:52.4,longitude:16.9,location_accuracy_km:10,location_review_status:"located"}]){
+      const remaining=[query({id:"run"}),query([retained]),query()];createDb.mockReturnValue({from:vi.fn(()=>{const q=remaining.shift();if(!q)throw new Error("unexpected case mutation");return q;})});
+      const unchanged=await runTenderScan({reprocessExisting:false,workspaceId:"workspace",now,mode:"manual",settings:{...defaults,radius_km:60},feeds});
+      expect(unchanged.summary).toMatchObject({created:0,geolocationUpdated:0,duplicate:1,failed:0});expect(remaining).toHaveLength(0);
+    }
   });
 
   it("keeps a single multi-site tender and excludes only a complete all-outside set",async()=>{
