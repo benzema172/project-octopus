@@ -56,7 +56,11 @@ export async function reviewPendingLocations(input:{db:Db;workspaceId:string;set
       Object.assign(evidence,{latitude:row.latitude,longitude:row.longitude,location_accuracy_km:row.location_accuracy_km,work_location:row.work_location??evidence.work_location,location_review_status:"located",location_review_source:row.location_review_source??evidence.location_review_source,location_review_reason:row.location_review_reason??evidence.location_review_reason});
     }
     if(!manual&&evidence.address_query&&evidence.latitude===undefined&&!evidence.address_attempted)evidence.location_review_status="pending";
-    if(manual){delete evidence.address_query;evidence.location_review_source="ręczna edycja użytkownika + "+(evidence.location_review_source??"weryfikacja miejscowości");}
+    if(manual){delete evidence.address_query;
+      // A manually entered county qualifier carries disambiguating evidence.
+      // Keep that exact user label when the approximate point is resolved.
+      if(evidence.location_review_status==="located"&&row.work_location&&/\b(?:powiat|pow\.)\s+/iu.test(row.work_location))evidence.work_location=row.work_location;
+      evidence.location_review_source="ręczna edycja użytkownika + "+(evidence.location_review_source??"weryfikacja miejscowości");}
     return {row,evidence};
   });
   const queue=work.filter(x=>(x.evidence.location_review_status==="pending"&&x.evidence.locality_query)||x.evidence.address_query&&!x.evidence.address_attempted).map(x=>x.evidence);

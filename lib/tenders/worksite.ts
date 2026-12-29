@@ -19,12 +19,12 @@ const generic=new Set(["ramach","zakresie","formule","budynku","budynkach","mies
 const qWord="[\\p{L}]+(?:[-–][\\p{L}]+)*(?: [\\p{L}]+(?:[-–][\\p{L}]+)*)?";
 function adminQualifiers(value:string):PlaceQualifiers {
  const q:PlaceQualifiers={};
- const county=new RegExp(`\\b(?:powiat(?:u|owi)?|powiecie)(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
+ const county=new RegExp(`\\b(?:powiat(?:u|owi)?|powiecie|pow\\.)(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
  const province=new RegExp(`\\bwoj(?:ew[oó]dztw(?:o|a|ie))?\\.?(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
  const commune=new RegExp(`\\b(?:gmin(?:a|y|ie)|gm\\.?)(?:\\s*[:.]\\s*|\\s+)(${qWord})`,"iu").exec(value)?.[1];
  if(county)q.county=county.split(/\s+(?:gmina|gm|woj|na|w|przy|oraz|i|z)\b/i)[0].split(/\s+(?:dla|pod)\b/i)[0].trim();
- if(province)q.province=province.split(/\s+(?:gmina|gm|powiat|na|w|przy|oraz|i|z)\b/i)[0].trim();
- if(commune)q.commune=commune.split(/\s+(?:powiat|woj|na|w|przy|oraz|i|z|dla)\b/i)[0].trim();
+ if(province)q.province=province.split(/\s+(?:gmina|gm|powiat|pow|na|w|przy|oraz|i|z)\b/i)[0].trim();
+ if(commune)q.commune=commune.split(/\s+(?:powiat|pow|woj|na|w|przy|oraz|i|z|dla)\b/i)[0].trim();
  // Most counties/provinces are one adjective; prevent consuming the next
  // unrelated scope token, while preserving hyphenated official names.
  if(q.county?.includes(" "))q.county=q.county.split(" ")[0];
@@ -45,10 +45,10 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
    return [{alias,label:alias,source,q:mergeQualifiers(nuts,{commune,county,province})}];
   }
  }
- if(/^\s*(?:na terenie\s+)?(?:powiat|gmin|woj(?:ewodztw[oaie])?\b|obszar|teren)/u.test(f))return null;
+ if(/^\s*(?:na terenie\s+)?(?:powiat|pow\.\s|gmin|woj(?:ewodztw[oaie])?\b|obszar|teren)/u.test(f))return null;
  // A comma or semicolon is a list delimiter unless it introduces an
  // administrative qualifier/address; do not make a single pin for a list.
- const parts=s.split(/[,;](?!\s*(?:powiat\b|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|na\s+działk|obręb\b|nr\b|al\.\s|pl\.\s|os\.\s|kod\b|\d))\s*/iu);
+ const parts=s.split(/[,;](?!\s*(?:powiat\b|pow\.\s|gmin[ayie]\b|gm\.?\s|woj\.?\s|województwo\b|ul\.\s|ulica\b|dz\.\s|działk|na\s+działk|obręb\b|nr\b|al\.\s|pl\.\s|os\.\s|kod\b|\d))\s*/iu);
  if(parts.length>1)return parts.flatMap(part=>explicitMention(part,source,nuts)??[]);
  // TED's explicit place field sometimes uses a full stop instead of a comma
  // between localities. Split only if *every* fragment is a known complete
@@ -60,7 +60,7 @@ function explicitMention(value:string,source:SourceKind,nuts:PlaceQualifiers={})
  const q=mergeQualifiers(nuts,adminQualifiers(s));
  const prefix=s.replace(/^\s*(?:miasto|miejscowość|miejscowości|wieś|m\.)\s*[:.]?\s*/iu,"");
  if(/^\s*miasto\b/iu.test(s))q.city=true;if(/^\s*wieś\b/iu.test(s))q.village=true;
- const name=clean(prefix.split(/[,;]|\b(?:powiat|gmina|gm\.|woj\.|województwo|ul\.|ulica|dz\.|działka)\s|\s\d{2}-\d{3}\b/iu)[0]);
+ const name=clean(prefix.split(/[,;]|\b(?:powiat|pow\.|gmina|gm\.|woj\.|województwo|ul\.|ulica|dz\.|działka)\s|\s\d{2}-\d{3}\b/iu)[0]);
  if(!name||generic.has(foldPlace(name)))return textMentions(s,source,q,true);
  // Explicit free-text field may start with a building/address rather than a locality.
  if(!registryHasAlias(name)&&/\b(?:w|we|przy|miejscowości|miasto)\s+/iu.test(name)){
