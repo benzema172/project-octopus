@@ -1,3 +1,4 @@
+import {officialBzpPlatformLink} from "./bzp-platform-procedure";
 import {readNoticeFormalEvidence} from "./notice-formal";
 import {readNoticePlanReference} from "./notice-plan-references";
 /** A deferred discovery is not a located tender. Only actual official worksite
@@ -101,7 +102,7 @@ export function deferredSnapshot(n:TenderFeedNotice,due:string|null,now:Date,set
   const formal=n.source==="bzp"&&!revision?readNoticeFormalEvidence(n.official_formal_evidence):null;
   const plan=n.source==="bzp"?readNoticePlanReference(n.official_plan_reference):null;
   const snapshot:TenderFeedNotice={source:n.source,external_id:n.external_id,source_url:n.source_url,reference:n.reference.slice(0,200),title:n.title.slice(0,350),buyer:n.buyer.slice(0,250),published_at:n.published_at,offer_deadline:due,...(n.historical_offer_deadline&&{historical_offer_deadline:n.historical_offer_deadline}),
-    cpv:n.cpv?.slice(0,40),procedure_url:n.procedure_url,work_location:n.work_location?.slice(0,250),locality_query:n.locality_query?.slice(0,220),address_query:validAddressQuery(n.address_query)?n.address_query:undefined,worksite_set:n.worksite_set,
+    cpv:n.cpv?.slice(0,40),procedure_url:n.procedure_url,...(!revision&&officialBzpPlatformLink(n)&&{official_platform_procedure_url:officialBzpPlatformLink(n)}),work_location:n.work_location?.slice(0,250),locality_query:n.locality_query?.slice(0,220),address_query:validAddressQuery(n.address_query)?n.address_query:undefined,worksite_set:n.worksite_set,
     location_review_status:n.location_review_status,location_review_source:n.location_review_source?.slice(0,350),location_review_reason:n.location_review_reason?.slice(0,600),location_review_candidates:n.location_review_candidates,official_value_pln:n.official_value_pln,official_bzp_value_field:n.official_bzp_value_field,...(formal&&{official_formal_evidence:formal}),...(plan&&{official_plan_reference:plan})};
   return {source:n.source,external_id:n.external_id,offer_deadline:due,notice:snapshot,revision_published_at:revision?new Date(revision.published).toISOString():null,revision_id:revision?.revision??null};
 }
