@@ -30,14 +30,14 @@ test("ignores hidden value sections across all official BZP extractors",()=>{
  expect(bzpProcedureEstimate({...example,htmlBody:"<!--"+example.htmlBody+"-->"+example.htmlBody})).toBe(example.expected);
 });
 test("fresh BZP source wired into scan, and source-keyed enrichment preserves explicit user clearing",async()=>{
- const raw={...example,orderObject:"Roboty budowlane",publicationDate:"2026-12-22T08:00:00Z",organizationName:"Zamawiający",cpvCode:"45000000-7"};
+ const raw={...example,htmlBody:example.htmlBody+"<h3>8.1.) Termin składania ofert: 2027-01-05 10:00</h3>",submittingOffersDate:"2027-01-05T09:00:00Z",orderObject:"Roboty budowlane",publicationDate:"2026-12-22T08:00:00Z",organizationName:"Zamawiający",cpvCode:"45000000-7"};
  const feed=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(u:URL)=>Response.json(u.searchParams.get("OrderType")==="Works"?[raw]:[])) as unknown as typeof fetch});
  expect(feed.notices[0]).toMatchObject({source:"bzp",external_id:example.noticeNumber,official_value_pln:example.expected});
  const conflictFeed=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(u:URL)=>Response.json(u.searchParams.get("OrderType")==="Works"?[raw,{...raw,htmlBody:raw.htmlBody.replace(/(Wartość zamówienia:[\s\S]*?<span[^>]*>)[\s\S]*?(PLN)/,"$1 99999,00 $2")}]:[])) as unknown as typeof fetch});
  expect(conflictFeed.notices).toHaveLength(1);expect(conflictFeed.notices[0].official_value_pln).toBeUndefined();
  const notice=feed.notices[0];expect(noticeValuePatch(notice,now)).toMatchObject({value_pln:example.expected,value_basis:"net"});
  type Db=Parameters<typeof enrichStoredTenderValues>[0];function query(data:unknown){const result={data,error:null};const q={select:vi.fn(),eq:vi.fn(),is:vi.fn(),in:vi.fn(),update:vi.fn(),insert:vi.fn(),maybeSingle:vi.fn().mockResolvedValue(result),then:vi.fn().mockImplementation(resolve=>resolve(result))};for(const f of [q.select,q.eq,q.is,q.in,q.update,q.insert])f.mockReturnValue(q);return q;}
- const lookup=query([{id:"edited",external_id:notice.external_id,updated_at:"stamp"},{id:"fresh",external_id:notice.external_id,updated_at:"stamp"},{id:"raced",external_id:notice.external_id,updated_at:"stamp"}]);
+ const lookup=query([{id:"edited",external_id:notice.external_id,updated_at:"stamp",source_url:notice.source_url,offer_deadline:notice.offer_deadline,source_revision_published_at:null},{id:"fresh",external_id:notice.external_id,updated_at:"stamp",source_url:notice.source_url,offer_deadline:notice.offer_deadline,source_revision_published_at:null},{id:"raced",external_id:notice.external_id,updated_at:"stamp",source_url:notice.source_url,offer_deadline:notice.offer_deadline,source_revision_published_at:null}]);
  const history=query([{tender_id:"edited"}]),update=query({id:"fresh"}),audit=query(null),raced=query(null);
  const from=vi.fn().mockReturnValueOnce(lookup).mockReturnValueOnce(history).mockReturnValueOnce(update).mockReturnValueOnce(audit).mockReturnValueOnce(raced);
  expect(await enrichStoredTenderValues({from} as unknown as Db,"workspace",[notice],now)).toBe(1);
@@ -84,4 +84,31 @@ test("scanner propagates 4.1.6 source evidence, rejects conflicting field proven
  const from=vi.fn();
  expect(await enrichStoredTenderValues({from} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n,{...n,official_bzp_value_field:"4.1.5"}],now)).toBe(0);
  expect(from).not.toHaveBeenCalled();
+});
+
+test("does not refill a current Szamotuły case from an older original with a different offer deadline",async()=>{
+ const originalDue="2026-12-23T09:00:00Z",currentDue="2026-12-29T09:00:00Z";
+ const n={source:"bzp",external_id:szamotuly.noticeNumber,source_url:url(szamotuly),official_value_pln:3949381.76,official_bzp_value_field:"4.1.6" as const,offer_deadline:originalDue,historical_offer_deadline:originalDue};
+ const row={id:"szamotuly",external_id:n.external_id,source_url:n.source_url,updated_at:"stamp",source_revision_published_at:null,offer_deadline:currentDue};
+ const q=(data:unknown)=>{const result={data,error:null};const chain={select:vi.fn(),eq:vi.fn(),is:vi.fn(),in:vi.fn(),update:vi.fn(),insert:vi.fn(),maybeSingle:vi.fn().mockResolvedValue(result),then:vi.fn().mockImplementation(resolve=>resolve(result))};for(const f of [chain.select,chain.eq,chain.is,chain.in,chain.update,chain.insert])f.mockReturnValue(chain);return chain;};
+ const lookup=q([row]),history=q([]),update=q({id:row.id}),audit=q(null);
+ const from=vi.fn().mockReturnValueOnce(lookup).mockReturnValueOnce(history).mockReturnValueOnce(update).mockReturnValueOnce(audit);
+ expect(await enrichStoredTenderValues({from} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n],now)).toBe(0);
+ expect(update.update).not.toHaveBeenCalled();expect(audit.insert).not.toHaveBeenCalled();
+ for(const retained of [{...row,offer_deadline:originalDue,source_revision_published_at:"2026-12-10T07:06:00Z"},{...row,offer_deadline:originalDue,source_url:url(example)}]){
+  const update=q({id:row.id});const from=vi.fn().mockReturnValueOnce(q([retained])).mockReturnValueOnce(q([])).mockReturnValueOnce(update);
+  expect(await enrichStoredTenderValues({from} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n],now)).toBe(0);
+  expect(update.update).not.toHaveBeenCalled();
+ }
+ for(const changed of [{...n,offer_deadline:currentDue},{...n,historical_offer_deadline:undefined}]){
+  const from=vi.fn().mockReturnValueOnce(q([{...row,offer_deadline:originalDue}])).mockReturnValueOnce(q([]));
+  expect(await enrichStoredTenderValues({from} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[changed],now)).toBe(0);
+ }
+ const fromRevision=vi.fn();
+ expect(await enrichStoredTenderValues({from:fromRevision} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n,{...n,external_id:"2026/BZP 00588560/01",is_update:true,prior_external_id:n.external_id}],now)).toBe(0);
+ expect(fromRevision).not.toHaveBeenCalled();
+ const accepted=q({id:row.id}),good=vi.fn().mockReturnValueOnce(q([{...row,offer_deadline:originalDue}])).mockReturnValueOnce(q([])).mockReturnValueOnce(accepted).mockReturnValueOnce(q(null));
+ expect(await enrichStoredTenderValues({from:good} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n],now)).toBe(1);
+ expect(accepted.is).toHaveBeenCalledWith("source_revision_published_at",null);
+ expect(accepted.eq).toHaveBeenCalledWith("source_url",n.source_url);
 });
