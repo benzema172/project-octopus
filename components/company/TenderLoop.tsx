@@ -41,7 +41,7 @@ import TenderSourceHistory from "./TenderSourceHistory";
 import TenderDailyBrief,{ScanBriefDetails} from "./TenderDailyBrief";
 import TenderNoticeFormalEvidence,{TenderNoticePlanEvidence} from "./TenderNoticeFormalEvidence";
 import TenderWadiumFilter,{TenderWadiumProof,type NoWadiumEvidence} from "./TenderWadiumFilter";
-import {industryHints,latestDailyRun} from "@/lib/tenders/daily-brief";
+import {latestDailyRun} from "@/lib/tenders/daily-brief";
 import {readQualificationMatrix} from "@/lib/tenders/qualification-matrix";
 import {positivePln,VALUE_KIND_LABELS,valueBasisLabel,valueThresholds} from "@/lib/tenders/value";
 import TenderFreeAi from "./TenderFreeAi";
@@ -114,7 +114,7 @@ import TenderBuyerHistory from "./TenderBuyerHistory";
 import TenderOrganizations from "./TenderOrganizations";
 import TenderAgendaExport from "./TenderAgendaExport";
 import TenderFitScore from "./TenderFitScore";
-import {tenderPreference} from "@/lib/tenders/preference-agent";
+import {quickIndustryHints,tenderPreference} from "@/lib/tenders/preference-agent";
 import {FIT_FIELDS,fitChoice,fitChecklistPatch,type FitField} from "@/lib/tenders/fit-score";
 import TenderClarificationImpact from "./TenderClarificationImpact";
 import TenderClarificationSourceImport from "./TenderClarificationSourceImport";
@@ -771,14 +771,14 @@ function GeoReviewHint({tender}:{tender:Tender}){
   return <p className={styles.muted}><strong>{geoReviewLabel(tender.location_review_status)}</strong>{tender.location_review_reason?` · ${tender.location_review_reason}`:""}</p>;
 }
 function TenderQuickFacts({tender}:{tender:Tender}){
-  const names=industryHints(tender.title),matrix=readQualificationMatrix(tender.formal_checklist);
+  const names=quickIndustryHints({title:tender.title,source:tender.source,sourceUrl:tender.source_url,sourceRevisionPublishedAt:tender.source_revision_published_at,originalCpvCodes:tender.original_cpv_codes}),matrix=readQualificationMatrix(tender.formal_checklist);
   const reference=matrix.rows.references,permissions=matrix.rows.permissions;
   const wadium=tender.wadium!==null&&tender.wadium!==undefined&&String(tender.wadium).trim()!==""&&Number.isFinite(Number(tender.wadium))&&Number(tender.wadium)>=0?Number(tender.wadium):null;
   const value=tender.value_tier?positivePln(tender.value_pln):null;
   const money=(n:number)=>n.toLocaleString("pl-PL",{style:"currency",currency:"PLN",maximumFractionDigits:2});
   const formal=(row:typeof reference)=>row.requirement&&row.source?row.requirement:"Nie ustalono";
   return <dl className={styles.quickFacts}>
-    <Fact title="Branża · wskazówka">{names.join(", ")||"Nie ustalono"}</Fact>
+    <Fact title="Branża · wskazówka">{names.length?names.map(n=>n.label+" ("+n.basis+")").join(", "):"Nie ustalono"}</Fact>
     <Fact title="Wadium · zapis w karcie">{wadium===null?"Nie ustalono":wadium===0?"0 zł · sprawdź podstawę":money(wadium)}</Fact>
     <Fact title="Wizja lokalna">{tender.site_visit_at?formatTenderDeadline(tender.site_visit_at):"Nie ustalono"}</Fact>
     <Fact title="Referencje">{formal(reference)}{reference.requirement&&reference.source&&<small>Źródło: {reference.source}</small>}</Fact>

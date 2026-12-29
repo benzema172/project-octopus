@@ -1,4 +1,4 @@
-import {classifyTenderIndustries,INDUSTRY_CATALOG,isIndustry,tenderKeywordMatches,type TenderIndustry} from "./industries";
+import {classifyTenderIndustries,INDUSTRY_CATALOG,TENDER_INDUSTRIES,isIndustry,tenderKeywordMatches,type TenderIndustry} from "./industries";
 import {verifiedProfileCodes} from "./cpv-profile-rules";
 import {chatDocumentLink} from "./document-chat";
 import type {ScopeAgentEvidence,ScopeAgentResult} from "./scope-agent-types";
@@ -6,10 +6,23 @@ export type PreferenceInput={title:string;industries:readonly string[];keywords:
 type Signal={industry:TenderIndustry;label:string;title:boolean;cpv:boolean;works:number;boq:number;context:number;sourceEvidence:ScopeAgentEvidence[]};
 const coarse=new Set(["45000000","45100000","45200000","45300000","45400000","71000000","71200000","71300000"]);
 const sourceKinds=(e:ScopeAgentEvidence)=>e.kind==="works"||e.kind==="boq";
-export function tenderPreference(input:PreferenceInput){
- const configured=[...new Set(input.industries.filter(isIndustry))],recognized=classifyTenderIndustries({title:input.title});
+type NoticeIndustryInput=Pick<PreferenceInput,"title"|"sourceUrl"|"source"|"sourceRevisionPublishedAt"|"originalCpvCodes">;
+function noticeIndustryEvidence(input:NoticeIndustryInput){
+ const recognized=classifyTenderIndustries({title:input.title});
  const verified=chatDocumentLink(input.sourceUrl)?verifiedProfileCodes(input.originalCpvCodes,input.source,input.sourceRevisionPublishedAt):null,specific=(verified??[]).filter(code=>!coarse.has(code));
- const codes=classifyTenderIndustries({cpv:specific}),scope=input.scope?.evidence??[];
+ return {recognized,verified,specific,codes:classifyTenderIndustries({cpv:specific})};
+}
+/** Original notice CPV can clarify an abbreviated title, but never proves eligibility. */
+export function quickIndustryHints(input:NoticeIndustryInput){
+ const {recognized,codes}=noticeIndustryEvidence(input);
+ return TENDER_INDUSTRIES.flatMap(industry=>{
+  const title=recognized.includes(industry),cpv=codes.includes(industry);
+  return title||cpv?[{label:INDUSTRY_CATALOG[industry],basis:title?(cpv?"tytuł / CPV":"tytuł"):"CPV"}]:[];
+ });
+}
+export function tenderPreference(input:PreferenceInput){
+ const configured=[...new Set(input.industries.filter(isIndustry))];
+ const {recognized,verified,specific,codes}=noticeIndustryEvidence(input),scope=input.scope?.evidence??[];
  // Do not turn broad CPV or unlinked excerpts into proof. A context or
  // exclusion signal is explicitly unresolved, not a negative eligibility verdict.
  const positive=scope.filter(e=>sourceKinds(e)&&e.sourceUrl&&chatDocumentLink(e.sourceUrl)),context=scope.filter(e=>e.kind==="restriction"&&e.sourceUrl&&chatDocumentLink(e.sourceUrl));
