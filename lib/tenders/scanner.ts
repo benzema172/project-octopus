@@ -8,7 +8,7 @@ import { enrichLocalities } from "./geocode";
 import { distanceKm } from "./policy";
 import type {LocalSourceScope} from "./wagrowiec-source-scope";
 import { tedProcedureEstimate } from "./ted-value";
-import { bzpProcedureEstimate } from "./bzp-value";
+import { bzpProcedureEstimateEvidence,type BzpEstimateField } from "./bzp-value";
 import {extractBzpBuyerIdentity,extractTedBuyerIdentity,type BuyerIdentity} from "./buyer-identity";
 import {visibleBzpHtml} from "./bzp-visible-html";
 import {extractBzpFormalEvidence,type NoticeFormalEvidence} from "./notice-formal";
@@ -46,6 +46,7 @@ export type TenderFeedNotice = {
   /** Buyer province may only prioritize review; never confirms worksite. */
   region_hint?: string;
   official_value_pln?:number;
+  official_bzp_value_field?:BzpEstimateField;
   official_formal_evidence?:NoticeFormalEvidence;
   official_buyer_identity?:BuyerIdentity;
   official_plan_reference?:NoticePlanReference;
@@ -206,7 +207,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   if (!BZP_NUMBER.test(external_id) || !title || !published_at || str(raw.noticeType) !== kind) return undefined;
   const cpv = cpvCodes(raw.cpvCode);
   const is_update = kind === "NoticeUpdateNotice" || !external_id.endsWith("/01");
-  const officialValue=is_update?null:bzpProcedureEstimate(raw);
+  const officialValue=is_update?null:bzpProcedureEstimateEvidence(raw);
   const text = noticeText(raw.htmlBody);
   const originalText=is_update?null:text;
   const formal=originalText?extractBzpFormalEvidence(originalText):null;
@@ -235,7 +236,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   return {
     source: "bzp",
     external_id,
-    ...(officialValue!==null&&{official_value_pln:officialValue}),
+    ...(officialValue!==null&&{official_value_pln:officialValue.amount,official_bzp_value_field:officialValue.field}),
     ...(formal&&{official_formal_evidence:formal}),
     ...(buyerIdentity&&{official_buyer_identity:buyerIdentity}),
     ...(plan&&{official_plan_reference:plan}),
@@ -482,12 +483,12 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     for(const row of state.notices){
       const prior=dedupe.get(row.external_id);
       if(prior&&core(prior)!==core(row))conflictingIdentity.add(row.external_id);
-      if(prior&&prior.official_value_pln!==row.official_value_pln)conflictingValues.add(row.external_id);
+      if(prior&&(prior.official_value_pln!==row.official_value_pln||prior.official_bzp_value_field!==row.official_bzp_value_field))conflictingValues.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_formal_evidence??null)!==JSON.stringify(row.official_formal_evidence??null))conflictingFormal.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_plan_reference??null)!==JSON.stringify(row.official_plan_reference??null))conflictingPlan.add(row.external_id);
       dedupe.set(row.external_id,row);
     }
-    for(const id of conflictingValues){const n=dedupe.get(id);if(n)delete n.official_value_pln;}
+    for(const id of conflictingValues){const n=dedupe.get(id);if(n){delete n.official_value_pln;delete n.official_bzp_value_field;}}
     for(const id of conflictingFormal){const n=dedupe.get(id);if(n)delete n.official_formal_evidence;}
     for(const id of conflictingPlan){const n=dedupe.get(id);if(n)delete n.official_plan_reference;}
     for(const id of conflictingIdentity)dedupe.delete(id);

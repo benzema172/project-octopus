@@ -47,3 +47,41 @@ test("fresh BZP source wired into scan, and source-keyed enrichment preserves ex
  expect(await enrichStoredTenderValues({from:conflict} as unknown as Db,"workspace",[notice,{...notice,official_value_pln:example.expected+1}],now)).toBe(0);
  expect(conflict).not.toHaveBeenCalled();
 });
+
+// Original official PDF 2026/BZP 00583920/01, p.3, section IV.
+// HTML-shaped fixture transcribes the published fields, not a live API response.
+const szamotuly={...example,noticeNumber:"2026/BZP 00583920/01",objectId:"08df551a-5940-07b1-70de-230001625f49",
+ htmlBody:'<h2>SEKCJA IV – PRZEDMIOT ZAMÓWIENIA</h2>'+
+ '<h3>4.1.4.) Zamawiający udziela zamówienia w częściach, z których każda stanowi przedmiot odrębnego postępowania: <span>Tak</span></h3>'+
+ '<h3>4.1.5.) Łączna wartość poszczególnych części zamówienia: <span>4505747,98 PLN</span></h3>'+
+ '<h3>4.1.6.) Wartość zamówienia stanowiącego przedmiot tego postępowania (bez VAT): <span>3949381,76 PLN</span></h3>'+
+ '<h3>4.1.8.) Możliwe jest składanie ofert częściowych: <span>Nie</span></h3>'+
+ '<h3>4.2. Informacje szczegółowe odnoszące się do przedmiotu zamówienia:</h3>'};
+test("Szamotuły original 4.1.6 is the current procedure net value, not its aggregate",()=>{
+ expect(bzpProcedureEstimate(szamotuly)).toBe(3949381.76);
+});
+test("separate BZP procedures reject aggregate-only, partial lots, duplicate or contradictory values",()=>{
+ const h=szamotuly.htmlBody,field=h.match(/<h3>4\.1\.6\.\)[\s\S]*?<\/h3>/)![0];
+ for(const invalid of [
+  h.replace(field,""),h.replace(field,field+field),h.replace("3949381,76 PLN","3949381,76 EUR"),
+  h.replace("3949381,76 PLN","4505748,00 PLN"),h.replace("3949381,76 PLN","3949381,76 PLN brutto"),
+  h.replace("odrębnego postępowania: <span>Tak","odrębnego postępowania: <span>Nie"),
+  h.replace("ofert częściowych: <span>Nie","ofert częściowych: <span>Tak"),
+  h.replace(field,"")+"<h3>4.1.6.) Wartość zamówienia stanowiącego przedmiot tego postępowania (bez VAT): 3949381,76 PLN</h3>",
+  h.replace(field,"<!--"+field+"-->")
+ ])expect(bzpProcedureEstimate({...szamotuly,htmlBody:invalid})).toBeNull();
+});
+test("scanner propagates 4.1.6 source evidence, rejects conflicting field provenance",async()=>{
+ const raw={...szamotuly,orderObject:"Poprawa dostępu do małej infrastruktury publicznej",publicationDate:"2026-12-22T08:00:00Z",organizationName:"Gmina Szamotuły",cpvCode:"45000000-7"};
+ const feed=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(u:URL)=>Response.json(u.searchParams.get("OrderType")==="Works"?[raw]:[])) as unknown as typeof fetch});
+ const n=feed.notices[0];
+ expect(n).toMatchObject({official_value_pln:3949381.76,official_bzp_value_field:"4.1.6"});
+ expect(noticeValuePatch(n,now)).toMatchObject({value_pln:3949381.76,value_basis:"net",value_kind:"official_estimate",value_evidence:expect.stringContaining("4.1.6 Wartość zamówienia stanowiącego przedmiot tego postępowania (bez VAT)")});
+ const ordinary={...raw,htmlBody:example.htmlBody.replace("3323098,22","3949381,76")};
+ const conflict=await fetchTenderFeeds({now,sources:["bzp"],fetchImpl:(async(u:URL)=>Response.json(u.searchParams.get("OrderType")==="Works"?[raw,ordinary]:[])) as unknown as typeof fetch});
+ expect(conflict.notices[0].official_value_pln).toBeUndefined();
+ expect(conflict.notices[0].official_bzp_value_field).toBeUndefined();
+ const from=vi.fn();
+ expect(await enrichStoredTenderValues({from} as unknown as Parameters<typeof enrichStoredTenderValues>[0],"workspace",[n,{...n,official_bzp_value_field:"4.1.5"}],now)).toBe(0);
+ expect(from).not.toHaveBeenCalled();
+});

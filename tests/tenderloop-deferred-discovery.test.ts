@@ -20,6 +20,10 @@ describe("plausible deferred worksites",()=>{
   const snap=deferredSnapshot({...notice(),region_hint:"PL30",latitude:52.8,longitude:17.2},future,now,profile)!;
   expect(snap.notice).not.toHaveProperty("region_hint");expect(snap.notice).not.toHaveProperty("latitude");
  });
+ test("preserves current-procedure value provenance in deferred replay",()=>{
+  const snap=deferredSnapshot({...notice(),official_value_pln:3949381.76,official_bzp_value_field:"4.1.6"},future,now,profile)!;
+  expect(JSON.parse(JSON.stringify(snap.notice))).toMatchObject({official_value_pln:3949381.76,official_bzp_value_field:"4.1.6"});
+ });
  test("admits the verified Bydgoszcz city area only when the actual PRG boundary may overlap, never a fake point",()=>{
   const title="Naprawa i konserwacja małej architektury i infrastruktury na terenach zieleni miejskiej w Bydgoszczy";
   const html=["Pakiet I – naprawa i konserwacja małej architektury na terenach zieleni miejskiej w Bydgoszczy.","Pakiet II – naprawa i konserwacja infrastruktury na terenach zieleni miejskiej w Bydgoszczy."].map(s=>`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${s}</p><h3>4.2.6.) Główny kod CPV: 50800000-3</h3>`).join("");

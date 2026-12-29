@@ -61,7 +61,7 @@ export async function POST(request:Request){try{
  let factEvidenceStatus="saved";
  if(review.facts?.officialValue!==null&&review.facts?.officialValue!==undefined||review.facts?.plan){
   try{
-   if(review.facts.officialValue!==null){await enrichStoredTenderValues(db,workspaceId,[{source:"bzp",external_id:review.original.id,source_url:review.original.sourceUrl,official_value_pln:Number(review.facts.officialValue)}],now);}
+   if(review.facts.officialValue!==null){await enrichStoredTenderValues(db,workspaceId,[{source:"bzp",external_id:review.original.id,source_url:review.original.sourceUrl,official_value_pln:Number(review.facts.officialValue),official_bzp_value_field:review.facts.officialBzpValueField}],now);}
    const event=await db.from("tender_events").insert({workspace_id:workspaceId,tender_id:rpc.data.id,kind:"required_fact_source_checked",detail:{state:"matched",source_url:review.original.sourceUrl,notice_external_id:review.original.id,notice_title:review.original.title,notice_buyer_name:review.original.buyer,notice_published_at:review.original.publishedAt,source_sha256:review.original.sha256,official_amount_found:review.facts.officialValue!==null,...(review.facts.plan&&{original_plan_reference:review.facts.plan})}});
    if(event.error)throw event.error;
   }catch{factEvidenceStatus="partial";}

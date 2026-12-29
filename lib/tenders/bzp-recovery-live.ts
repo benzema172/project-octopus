@@ -107,7 +107,7 @@ export function prepareExactBzpDraft(original:BzpRecoveryInput,changes:readonly 
  if(!address||lat===undefined||lon===undefined||accuracy===undefined||!registry||!Number.isFinite(lat)||!Number.isFinite(lon)||!Number.isFinite(accuracy))reject("Brak potwierdzonego miejsca robót.");
  const distance=distanceKm(profile.center_lat,profile.center_lon,lat!,lon!);
  if(tenderScanDistance(distance,profile.radius_km,accuracy!)!=="inside")reject("Miejsce robót nie jest pewnie w zapisanym promieniu.");
- const facts={officialValue:bzpValuePatch(notice.official_value_pln,notice.external_id,notice.source_url,now)?.value_pln??null,plan:readNoticePlanReference(notice.official_plan_reference)};
+ const facts={officialValue:bzpValuePatch(notice.official_value_pln,notice.external_id,notice.source_url,now,notice.official_bzp_value_field)?.value_pln??null,officialBzpValueField:notice.official_bzp_value_field,plan:readNoticePlanReference(notice.official_plan_reference)};
  const draft={mode:"exact_provider_preview",original:review.original,revisions:review.revisions,effectiveDeadline:review.effectiveDeadline,facts,
   worksite:address,latitude:lat,longitude:lon,accuracyKm:accuracy,distanceKm:distance,registry,industries:classifyTenderIndustries(notice),
   parcel:parcel?{id:parcel.point.id,sha256:parcel.sha256,sourceUrl:parcel.sourceUrl}:null,

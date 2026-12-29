@@ -1,12 +1,12 @@
 import "server-only";
 import type { createServiceSupabaseClient } from "@/lib/supabase/service";
-import { bzpValuePatch } from "./bzp-value";
+import { bzpValuePatch,type BzpEstimateField } from "./bzp-value";
 import { tedValuePatch } from "./ted-value";
 import type { TenderValue } from "./value";
-export type TedValuedNotice={source:string;external_id:string;source_url:string;is_update?:boolean;official_value_pln?:number};
+export type TedValuedNotice={source:string;external_id:string;source_url:string;is_update?:boolean;official_value_pln?:number;official_bzp_value_field?:BzpEstimateField};
 export function noticeValuePatch(n:TedValuedNotice,now:Date):TenderValue|null {
   if(n.is_update)return null;
-  return n.source==="ted"?tedValuePatch(n.official_value_pln,n.source_url,now):n.source==="bzp"?bzpValuePatch(n.official_value_pln,n.external_id,n.source_url,now):null;
+  return n.source==="ted"?tedValuePatch(n.official_value_pln,n.source_url,now):n.source==="bzp"?bzpValuePatch(n.official_value_pln,n.external_id,n.source_url,now,n.official_bzp_value_field):null;
 }
 type Db=ReturnType<typeof createServiceSupabaseClient>;
 /** Enrich exact stored originals only if no verified amount and no user's edit/clear.
@@ -16,7 +16,7 @@ export async function enrichStoredTenderValues(db:Db,workspaceId:string,notices:
   for(const n of notices){const patch=noticeValuePatch(n,now);if(!patch)continue;
     let group=patches.get(n.source);if(!group){group=new Map();patches.set(n.source,group);}
     const prior=group.get(n.external_id);
-    if(prior===null||prior&&prior.value_pln!==patch.value_pln)group.set(n.external_id,null);else group.set(n.external_id,patch);
+    if(prior===null||prior&&(prior.value_pln!==patch.value_pln||prior.value_evidence!==patch.value_evidence))group.set(n.external_id,null);else group.set(n.external_id,patch);
   }
   let valueUpdated=0;
   for(const [source,group] of patches){
