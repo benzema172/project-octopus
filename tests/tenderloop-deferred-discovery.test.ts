@@ -2,7 +2,7 @@ import {readFile} from "node:fs/promises";
 import {PGlite} from "@electric-sql/pglite";
 import {expect,test,describe} from "vitest";
 import {deferredSnapshot,plausibleDeferredWorksite,deferredAmendments} from "../lib/tenders/deferred-review";
-import type {TenderFeedNotice} from "../lib/tenders/scanner";
+import {extractBzpWorksite,type TenderFeedNotice} from "../lib/tenders/scanner";
 const a="10000000-0000-4000-8000-000000000001",b="10000000-0000-4000-8000-000000000002";
 const profile={center_lat:52.808,center_lon:17.199,radius_km:40};
 const now=new Date("2026-12-22T22:00:00Z");
@@ -20,6 +20,17 @@ describe("plausible deferred worksites",()=>{
   const snap=deferredSnapshot({...notice(),region_hint:"PL30",latitude:52.8,longitude:17.2},future,now,profile)!;
   expect(snap.notice).not.toHaveProperty("region_hint");expect(snap.notice).not.toHaveProperty("latitude");
  });
+ test("admits the verified Bydgoszcz city area only when the actual PRG boundary may overlap, never a fake point",()=>{
+  const title="Naprawa i konserwacja małej architektury i infrastruktury na terenach zieleni miejskiej w Bydgoszczy";
+  const html=["Pakiet I – naprawa i konserwacja małej architektury na terenach zieleni miejskiej w Bydgoszczy.","Pakiet II – naprawa i konserwacja infrastruktury na terenach zieleni miejskiej w Bydgoszczy."].map(s=>`<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>${s}</p><h3>4.2.6.) Główny kod CPV: 50800000-3</h3>`).join("");
+  const evidence=extractBzpWorksite(title,html,undefined,{name:"Miasto Bydgoszcz",city:"Bydgoszcz",province:"PL04"});
+  expect(evidence).toMatchObject({work_location:"Bydgoszcz – 2 części",location_review_status:"area",location_review_source:"opis przedmiotu zamówienia + GUGiK PRNG, SIMC 0928363"});
+  const n={...notice(613457),locality_query:undefined,title,...evidence};const local={...profile,radius_km:60};
+  expect(plausibleDeferredWorksite(n,local)).toBe(true);expect(plausibleDeferredWorksite(n,{...profile,radius_km:58})).toBe(false);
+  expect(deferredSnapshot(n,future,now,local)?.notice).toMatchObject({work_location:"Bydgoszcz – 2 części",location_review_status:"area"});expect(deferredSnapshot(n,future,now,local)?.notice).not.toHaveProperty("latitude");
+  for(const falseArea of [{...n,location_review_source:"opis przedmiotu zamówienia + GUGiK PRNG, SIMC 0969400"},{...n,work_location:"Poznań – obszar robót"},{...n,location_review_source:"tytuł ogłoszenia"},{...n,source_url:"https://example.test/a"},{...n,is_update:true},{...n,latitude:53.12417}])expect(plausibleDeferredWorksite(falseArea,local)).toBe(false);
+ });
+
 });
 test("private durable queue caps admissions, claims ten once, retains latest deadline, cleans only its workspace",async()=>{
  const db=new PGlite();

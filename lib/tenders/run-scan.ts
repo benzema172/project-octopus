@@ -22,7 +22,7 @@ import { isBzpProvince,isRegionalWindow,DEFAULT_REGIONAL_WINDOW,regionalRunKey,r
 import { regionalDeadlineEvidence,regionalRevisionMatches,conflictingRevisionInstants,deadlineInstant,bzpTransitionConflict } from "./regional-deadlines";
 import { enrichStoredSourceLinks } from "./source-link-enrichment";
 import { enrichStoredTenderValues,noticeValuePatch } from "./tender-value-enrichment";
-import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,plausibleMunicipalWorksite,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
+import { deferredKey,deferredSnapshot,deferredAmendments,plausibleDeferredWorksite,plausibleMunicipalWorksite,corroboratedBzpArea,DEFERRED_ADMISSION_LIMIT,DEFERRED_REPLAY_LIMIT,type DeferredEntry,type DeferredClaim,type DeferredKnown } from "./deferred-review";
 import { reviewPatch,reviewPendingLocations,reviewTerminalTitleLocations,EMPTY_LOCATION_REVIEW,type LocationReviewSummary } from "./location-review";
 
 type Feeds = Awaited<ReturnType<typeof fetchTenderFeeds>>;
@@ -165,10 +165,10 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
     }
     // Existing unlocated NEW cases can be promoted when a later official feed
     // resolves their worksite. Query only exact source IDs with coordinates.
-    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null;location_accuracy_km?:number|null;work_location?:string|null;location_review_address?:unknown;location_review_reason?:string|null;location_review_next_at?:string|null;worksite_set?:unknown}>();
-    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.source))]){
-      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined)).map(n=>n.external_id.trim().slice(0,200)))];
-      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_accuracy_km,work_location,location_review_attempts,location_review_source,location_review_address,location_review_reason,location_review_next_at,worksite_set").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
+    const existingGeo=new Map<string,{id:string;latitude:number|null;longitude:number|null;status:string;updated_at?:string;location_review_attempts?:number;location_review_source?:string|null;location_accuracy_km?:number|null;work_location?:string|null;location_review_address?:unknown;location_review_reason?:string|null;location_review_next_at?:string|null;location_review_status?:string|null;source_revision_published_at?:string|null;worksite_set?:unknown}>();
+    for(const source of [...new Set(sorted.filter(n=>!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined||corroboratedBzpArea(n))).map(n=>n.source))]){
+      const ids=[...new Set(sorted.filter(n=>n.source===source&&!n.is_update&&(n.worksite_set||n.address_query||n.latitude!==undefined&&n.longitude!==undefined||corroboratedBzpArea(n))).map(n=>n.external_id.trim().slice(0,200)))];
+      for(let i=0;i<ids.length;i+=40){const result=await db.from("tender_cases").select("id,external_id,status,updated_at,latitude,longitude,location_accuracy_km,work_location,location_review_attempts,location_review_source,location_review_address,location_review_reason,location_review_next_at,location_review_status,source_revision_published_at,worksite_set").eq("workspace_id",workspaceId).eq("source",source).in("external_id",ids.slice(i,i+40));if(result.error)throw result.error;for(const row of result.data??[])existingGeo.set(`${source}:${row.external_id}`,row);}
     }
     // Resolve address candidates after checking persisted exact points and
     // cooldowns. Shared public feeds remain unmodified between workspaces.
@@ -309,6 +309,15 @@ export async function runTenderScan(input:{workspaceId:string;settings:ScanSetti
           // Do not degrade a previously verified set to one apparent locality
           // when a later incomplete source repeats only a portion of the scope.
           if(parseWorksiteSet(old.worksite_set)){duplicate++;continue;}
+          if(old.status==="new"&&old.updated_at&&!manual&&!previousPoint&&!hasMulti&&!old.source_revision_published_at&&!n.deadline_basis_published_at&&old.location_review_status&&["ambiguous","missing","pending","provider_error"].includes(old.location_review_status)&&corroboratedBzpArea(n)){
+            // A newly corroborated city/commune is useful even without an
+            // address. Update only the unresolved unamended exact case, never
+            // replace coordinates, an existing area/set or a user's decision.
+            const change=await db.from("tender_cases").update({work_location:n.work_location!.slice(0,250),latitude:null,longitude:null,location_accuracy_km:null,distance_km:null,...reviewPatch(n,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at).eq("location_review_status",old.location_review_status).is("latitude",null).is("longitude",null).is("worksite_set",null).is("source_revision_published_at",null).select("id").maybeSingle();
+            if(change.error)throw change.error;
+            if(change.data){await event(db,workspaceId,old.id,"location_enriched",{source_url:sourceUrl,origin:"corroborated_official_area",work_location:n.work_location,location_state:"unknown",location_verified:false});geolocationUpdated++;}
+            duplicate++;continue;
+          }
           if(old.status==="new"&&old.updated_at&&!manual&&complete&&accuracy!==null&&(!previousPoint||upgraded)){
             const update=db.from("tender_cases").update({work_location:n.work_location?.trim().slice(0,250)||null,latitude,longitude,location_accuracy_km:accuracy,distance_km:acceptedDistance,...reviewPatch(n,now,old.location_review_attempts??0)}).eq("workspace_id",workspaceId).eq("id",old.id).eq("status","new").eq("updated_at",old.updated_at);
             const change=await (previousPoint?update.eq("latitude",old.latitude).eq("longitude",old.longitude):update.is("latitude",null).is("longitude",null)).select("id").maybeSingle();

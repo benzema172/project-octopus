@@ -7,7 +7,8 @@ import {distanceKm} from "./policy";
 import {lookupRegistry,administrativeAreaMayOverlap,type PlaceQualifiers} from "./prng-registry";
 import {validAddressQuery} from "./geocode";
 import {BZP_MUNICIPAL_AREA_SOURCE} from "./bzp-worksite-context";
-import {uniqueCommuneQualifiers,foldPlace} from "./prng-registry";
+import {uniqueCommuneQualifiers,foldPlace,type RegistryPlace} from "./prng-registry";
+import {isWagrowiecCenter,WAGROWIEC_COUNTIES} from "./wagrowiec-source-scope";
 import {worksiteRanges} from "./worksite-set";
 import type {SearchCenter} from "./scanner";
 
@@ -38,13 +39,38 @@ function parseQuery(value:string):{name:string;q:PlaceQualifiers}|null{
   }
   return {name,q};
 }
+/** Areas corroborated by the original BZP title, scope and an administrative
+ * identity. Never interpret a free-text area, buyer HQ or city centre as a
+ * worksite. A persisted partial set has its own existing evidence rules. */
+export function corroboratedBzpArea(n:TenderFeedNotice):{kind:"commune";admin:PlaceQualifiers}|{kind:"city";city:RegistryPlace}|null{
+  if(n.source!=="bzp"||n.is_update||!officialDeferredId(n)||n.location_review_status!=="area"||n.latitude!==undefined||n.longitude!==undefined||n.locality_query||n.address_query||n.worksite_set)return null;
+  if(n.location_review_source===BZP_MUNICIPAL_AREA_SOURCE){
+    const label=/^gmina ([\p{L}][\p{L} .–-]{1,100}), woj\. ([\p{L}][\p{L} .–-]{1,60})$/u.exec(n.work_location??"");
+    const admin=label&&uniqueCommuneQualifiers(label[1]);
+    return admin&&label&&foldPlace(admin.province!)===foldPlace(label[2])?{kind:"commune",admin}:null;
+  }
+  // The exact SIMC and canonical area label are emitted only after all
+  // original scope sections independently corroborate the named city.
+  const simc=/^opis przedmiotu zamówienia \+ GUGiK PRNG, SIMC (\d{7})$/u.exec(n.location_review_source??"");
+  const name=/^([\p{L}][\p{L} .–-]{1,100}) – (?:obszar robót|(?:[2-9]|[1-9]\d) części)$/u.exec(n.work_location??"");
+  if(!simc||!name)return null;
+  const matches=lookupRegistry(name[1],{city:true}).matching;
+  return matches.length===1&&matches[0][0]===name[1]&&matches[0][1]===simc[1]?{kind:"city",city:matches[0]}:null;
+}
 /** An exact named administrative area may overlap the search radius. It does
  * not establish an individual address, distance, or in-radius classification. */
 export function plausibleMunicipalWorksite(n:TenderFeedNotice,settings:SearchCenter){
-  if(n.source!=="bzp"||n.is_update||!officialDeferredId(n)||n.location_review_status!=="area"||n.location_review_source!==BZP_MUNICIPAL_AREA_SOURCE||n.latitude!==undefined||n.longitude!==undefined||n.locality_query||n.address_query)return false;
-  const label=/^gmina ([\p{L}][\p{L} .–-]{1,100}), woj\. ([\p{L}][\p{L} .–-]{1,60})$/u.exec(n.work_location??"");
-  const admin=label&&uniqueCommuneQualifiers(label[1]);
-  return Boolean(admin&&label&&foldPlace(admin.province!)===foldPlace(label[2])&&administrativeAreaMayOverlap(admin,r=>nearby(r,settings)));
+  const area=corroboratedBzpArea(n);if(!area)return false;
+  if(area.kind==="commune")return administrativeAreaMayOverlap(area.admin,r=>nearby(r,settings));
+  const city=area.city;
+  // For a city with county rights around Wągrowiec, use the actual pinned
+  // PRG county boundary overlap (not the city representative point). The
+  // slight allowed centre variance is a review-only uncertainty, never a pin.
+  if(isWagrowiecCenter(settings)&&foldPlace(city[4])===foldPlace(city[0])){
+    const county=WAGROWIEC_COUNTIES.find(row=>foldPlace(row[1])===foldPlace(city[0]));
+    return Boolean(county&&county[2]<=Math.min(60,settings.radius_km)+distanceKm(52.808,17.199,settings.center_lat,settings.center_lon));
+  }
+  return nearby(city,settings);
 }
 export function plausibleDeferredWorksite(n:TenderFeedNotice,settings:SearchCenter){
   if(plausibleMunicipalWorksite(n,settings))return true;
