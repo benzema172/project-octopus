@@ -101,3 +101,21 @@ test("Ryczywół historical year navigation and exact mirrored year links are qu
  expect(parseLocalBipIndex(hist,source,scope,now).excludedArchived).toBe(0);
  expect(parseLocalBipIndex(main,{...source,procurementUrl:"https://bip.example.org/przetargi.html"},scope,now).excludedArchived).toBe(0);
 });
+
+test("Ryczywół administrative decision card slugs must match the complete title reference, not a quoted procurement reference",()=>{
+ const source={id:"138911",name:"Urząd Gminy Ryczywół",procurementUrl:"https://bip.ryczywol.pl/przetargi.html"},now=new Date("2026-12-29T19:00Z");
+ const entries=[
+ ["os622052020-rozbudowa-drogi-powiatowej-2019p-gorzewo-ryczywol.html","OŚ.6220.5.2020 Rozbudowa drogi powiatowej 2019P Gorzewo-Ryczywół"],
+ ["os622032020-budowa-elektrowni-fotowoltaicznej-w-lipie.html","OŚ.6220.3.2020 - budowa elektrowni fotowoltaicznej w Lipie"],
+ ["rir6733112020-budowa-sieci-kanalizacji-sanitarnej-ze-zbiornikiem-bezodplywowym-w-m-tlukawy.html","RIR.6733.11.2020 Budowa sieci kanalizacji sanitarnej ze zbiornikiem bezodpływowym w m. Tłukawy"],
+ ["os622062019-rozbudowa-budynki-inwentarskiego-na-dz-nr-19711972359-i-360-w-tlukawach.html","OŚ.6220.6.2019 Rozbudowa budynku inwentarskiego na dz. nr 197/1,197/2,359 i 360 w Tłukawach"],
+ ["os622052021-rozbudowa-drogi.html","OŚ.6220.5.2020 Rozbudowa drogi powiatowej w Ryczywole"],
+ ["rir6733112020-budowa-sieci.html","RIR.271.11.2020 Budowa kanalizacji sanitarnej w Tłukawach"],
+ ["przetarg-1","Budowa kanalizacji w Tłukawach według decyzji RIR.6733.11.2020"],
+ ["os6220520207-rozbudowa-drogi.html","OŚ.6220.5.2020 Rozbudowa drogi powiatowej w Ryczywole"],
+ ];
+ const markup=entries.map(([url,label])=>`<a href="/${url}">${label}</a>`).join("");
+ const out=parseLocalBipIndex(markup,source,scope,now);
+ expect(out.excludedNonProcurement).toBe(4);
+ expect(out.leads.map(x=>x.url.split("/").at(-1)).sort()).toEqual(entries.slice(4).map(x=>x[0]).sort());
+});

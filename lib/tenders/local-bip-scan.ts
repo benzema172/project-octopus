@@ -22,8 +22,16 @@ const nonProcurement=/^(?:rejestr (?:pozwoleń na budowę|zgłoszeń budowy)|(?:
 function clearlyAdministrativeCard(title:string,url:URL,base:string){
  if(url.hostname!==new URL(base).hostname)return false;
  const path=url.pathname;
- return /^interpelacja\s+(?:nr\s*)?\d{1,3}\s*\/\s*20\d{2}\s*[-–:]\s*/iu.test(title)&&/^\/interpelacja-\d/iu.test(path)
-  || /^OŚ\.\s*6220\.\s*\d{1,4}\.\s*20\d{2}\s*[-–:]?\s*/iu.test(title)&&/^\/os6220\d+\.html$/iu.test(path);
+ if(/^interpelacja\s+(?:nr\s*)?\d{1,3}\s*\/\s*20\d{2}\s*[-–:]\s*/iu.test(title)&&/^\/interpelacja-\d/iu.test(path))return true;
+ const environmental=/^OŚ\.\s*6220\.\s*(\d{1,4})\.\s*(20\d{2})(?=\s|[-–:]|$)/iu.exec(title);
+ const spatial=url.hostname==="bip.ryczywol.pl"?/^RIR\.\s*6733\.\s*(\d{1,4})\.\s*(20\d{2})(?=\s|[-–:]|$)/iu.exec(title):null;
+ // Official Ryczywół decision cards also carry a descriptive slug after the exact
+ // concatenated reference; another number, year, or procurement reference is not proof.
+ const ref=environmental??spatial;
+ if(!ref)return false;
+ const prefix=environmental?"os6220":"rir6733";
+ const exact="/"+prefix+ref[1]+ref[2];
+ return path.toLowerCase()===exact+".html"||url.hostname==="bip.ryczywol.pl"&&path.toLowerCase().startsWith(exact+"-")&&/^[a-z0-9][a-z0-9-]*\.html$/i.test(path.slice(exact.length+1));
 }
 const closedLabel=/^(?:informacja z (?:otwarcia|wyboru)|informacja o (?:wyborze|unieważnieniu)|wynik(?:i)? postępowania|ogłoszenie o (?:wyniku|udzieleniu zamówienia|zamiarze zawarcia umowy)|(?:zakończone|unieważnione|archiwalne) postępowanie)\b/iu;
 function localDay(now:Date){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);}
