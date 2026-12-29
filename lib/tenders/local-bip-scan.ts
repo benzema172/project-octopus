@@ -78,6 +78,31 @@ function archiveGroups(markup:string,today:string):IndexGroup[]{
  }
  return result.sort((a,b)=>a.start-b.start||b.end-a.end);
 }
+// Ryczywół publishes historical procurement cards in duplicated nested navigation lists.
+// A bare year label alone is insufficient: require its exact same-host category link
+// beneath a procurement-labelled parent, then accept the same year-link in mirrored lists.
+function ryczywolArchiveNavigation(markup:string,base:string,today:string):IndexGroup[]{
+ if(new URL(base).hostname!=="bip.ryczywol.pl")return [];
+ const year=Number(today.slice(0,4)),stack:{tag:string;start:number;bodyStart:number;attrs:string}[]=[],candidates:{key:string;group:IndexGroup;proven:boolean}[]=[];
+ const tags=/<(\/?)(li|ul|ol)\b((?:"[^"]*"|'[^']*'|[^'">]){0,1600})>/giu;
+ const leadingAnchor=/^\s*<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]{1,600}?)<\/a>\s*<(?:ul|ol)\b/iu;
+ for(const tag of markup.matchAll(tags)){
+  const name=tag[2].toLowerCase(),at=tag.index!;
+  if(!tag[1]){if(stack.length>=80){stack.length=0;continue;}stack.push({tag:name,start:at,bodyStart:at+tag[0].length,attrs:tag[3]});continue;}
+  const entry=stack.pop();if(!entry||entry.tag!==name){stack.length=0;continue;}
+  if(name!=="li"||at-entry.bodyStart>24000||hiddenMarkup.test(entry.attrs)||stack.some(x=>hiddenMarkup.test(x.attrs)))continue;
+  const body=markup.slice(entry.bodyStart,at),head=body.match(leadingAnchor);if(!head||hiddenMarkup.test(body))continue;
+  const label=clean(head[3]),m=/^(20\d{2})\s+rok$/iu.exec(label);if(!m||Number(m[1])>year-2)continue;
+  const url=target(head[1]??head[2],base);if(!url||url.hostname!==new URL(base).hostname||!new RegExp(`^/(?:\\d+-)?${m[1]}-?rok\\.html$`,"i").test(url.pathname))continue;
+  if([...body.matchAll(anchorPattern)].length>80)continue;
+  const orphan=clean(body.replace(anchorPattern," "));if(/(?:termin\s+(?:składania|złożenia)\s+(?:ofert|propozycji|wniosków)|oferty\s+do)/iu.test(orphan))continue;
+  const parent=stack.at(-2),list=stack.at(-1),parentHead=parent?.tag==="li"&&(list?.tag==="ul"||list?.tag==="ol")?markup.slice(parent.bodyStart,entry.start).match(leadingAnchor):null;
+  let parentUrl:URL|null=null;try{if(parentHead)parentUrl=new URL((parentHead[1]??parentHead[2]).replace(/&amp;/g,"&"),base);}catch{/* Malformed parent link is not evidence. */}
+  const proven=parentHead&&parentUrl?.protocol==="https:"&&!parentUrl.username&&!parentUrl.password&&!parentUrl.port&&!parentUrl.hash&&parentUrl.hostname===url.hostname&&(/^(?:przetargi|zamówienia publiczne poniżej 170 000 zł)$/iu.test(clean(parentHead[3])))&&["/przetargi.html","/zamowienia-publiczne-ponizej-30-tys-euro.html"].includes(parentUrl.pathname);
+  candidates.push({key:url.href,group:{start:entry.bodyStart+head[0].length,end:at,evidence:"Menu zamówień Ryczywołu: "+label},proven:Boolean(proven)});
+ }
+ const confirmed=new Set(candidates.filter(c=>c.proven).map(c=>c.key));return candidates.filter(c=>confirmed.has(c.key)).map(c=>c.group);
+}
 type IndexRowEvidence={start:number;end:number;closed:boolean;archive:string|null;deadline:{date:string;evidence:string}|null;ambiguous:boolean};
 // Same bounded, single-link table row only. Never transfer an adjacent row's date or status.
 // Rows with multiple links, hidden markup or ambiguous dates cannot exclude a candidate.
@@ -99,7 +124,7 @@ export function parseLocalBipIndex(html:string,source:{id:string;name:string;pro
  // Only visible anchor labels. No script, contact, attachment content or external card fetch.
  const markup=html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,"");
  const links=new Set<string>(),leads=new Map<string,BipIndexLead>(),archived=new Map<string,BipArchiveEvidence>();let hasPlatformLink=false,limited=false,excludedNonProcurement=0,excludedClosed=0;
- const today=localDay(now),rows=rowEvidence(markup,today),groups=archiveGroups(markup,today);let rowIndex=0,groupIndex=0;let activeGroups:IndexGroup[]=[];
+ const today=localDay(now),rows=rowEvidence(markup,today),groups=[...archiveGroups(markup,today),...ryczywolArchiveNavigation(markup,source.procurementUrl,today)].sort((a,b)=>a.start-b.start||b.end-a.end);let rowIndex=0,groupIndex=0;let activeGroups:IndexGroup[]=[];
  for(const a of markup.matchAll(anchorPattern)){
   while(rowIndex<rows.length&&rows[rowIndex].end<=a.index!)rowIndex++;
   const row=rows[rowIndex]?.start<=a.index!&&a.index!<rows[rowIndex].end?rows[rowIndex]:undefined;
