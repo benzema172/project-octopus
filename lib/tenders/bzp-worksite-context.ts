@@ -1,6 +1,6 @@
 import {BZP_PROVINCES,isBzpProvince} from './bzp-regions';
 import {foldPlace,lookupRegistry,uniqueCommuneQualifiers,PRNG_METADATA} from './prng-registry';
-import {makeWorksiteSet} from './worksite-set';
+import {makeWorksiteSet,type WorksitePoint} from './worksite-set';
 import {extractWorksite,type WorksiteEvidence} from './worksite';
 import {parseWorksiteStatements} from './worksite-statements';
 
@@ -78,6 +78,59 @@ export function refineBzpNamedWorksite(title:string,scopeSections:readonly strin
   if(hit.matching.length<=1&&normalizedName)return {...base,work_location:name,locality_query:[name,'gmina '+commune,'woj. '+province].join(', '),location_review_status:'pending',location_review_reason:'Nazwana miejscowość robót i kontekst gminy; potrzebny dokładny odczyt urzędowego rejestru miejscowości, nie adres siedziby.',location_review_source:'opis przedmiotu zamówienia – kwalifikator gminy'};
  }
  return base;
+}
+/** In a municipal building tender, each independently labelled parcel
+ * can identify a discrete location, even when the heading says "on the
+ * territory of the municipality". Names from original scope remain evidence
+ * without a point if the bounded PRNG index cannot verify them. Never use
+ * this for linear works, a missing lot, mixed municipalities or a bare HQ. */
+const sameStreetLocality=(a:string,b:string)=>{
+ if(sameAlias(a,b))return true;
+ if(lookupRegistry(b).all.length)return false;
+ // The nominative and cadastral locality agree. A suffix such as
+ // "w Podolu Małym" need not be indexed as a complete inflected alias.
+ // Accept only exact wordwise Polish e→u/ym forms, not fuzzy names.
+ const left=normalize(a).split(" "),right=normalize(b).split(" ");
+ return left.length===right.length&&left.every((word,i)=>word===right[i]||word.length>=4&&word.endsWith("e")&&["u","ym"].some(ending=>word.slice(0,-1)+ending===right[i]));
+};
+export function explicitMunicipalParcelLots(title:string,sections:readonly string[],declaredCount:number):WorksiteEvidence|null{
+ if(sections.length<2||sections.length>16||declaredCount!==sections.length||
+  !/\b(?:termomoderniz|remon|moderniz|przebudow|budow)[a-z]*\b/u.test(foldPlace(title))||
+  !/\b(?:budyn|obiekt|swietlic|szkol|przedszkol)[a-z]*\b/u.test(foldPlace(title))||
+  /\b(?:drog|odcink|sieci|kanalizacj|rurociag|chodnik|liniow)[a-z]*\b/u.test(foldPlace(title)))return null;
+ const name="[\\p{Lu}][\\p{L}–-]*(?: [\\p{Lu}][\\p{L}–-]*){0,3}";
+ const label=new RegExp("^Lokalizacja:\\s*miejscowość\\s+("+name+"),\\s*działka\\s+nr\\s+(\\d{1,6}(?:/\\d{1,6})?)\\s+obręb\\s+("+name+"),\\s*gmina\\s+("+name+")(?=,|\\.|$)","u");
+ const lots:{locality:string;commune:string;parcel:string}[]=[];
+ for(const raw of sections){
+  const statements=raw.split(/\r?\n/u).map(x=>x.trim()).filter(x=>/^Lokalizacja\s*:/iu.test(x));
+  if(statements.length!==1||statements[0].length>350)return null;
+  const m=label.exec(statements[0]);
+  if(!m||normalize(m[1])!==normalize(m[3]))return null;
+  const suffix=statements[0].slice(m[0].length).trim();
+  // Only an optional single street address may follow the commune.
+  // Never drop an additional locality, parcel or multiple addresses.
+  const street=/^,\s*ul\.\s+[\p{Lu}][\p{L}–-]*(?: [\p{Lu}][\p{L}–-]*){0,3}\s+\d{1,5}[A-Za-z]?(?:\/\d{1,4})?(?:\s+w\s+([\p{Lu}][\p{L}–-]*(?: [\p{Lu}][\p{L}–-]*){0,3}))?\.?$/u.exec(suffix);
+  if(suffix&&suffix!=="."&&(!street||street[1]&&!sameStreetLocality(m[1],street[1])))return null;
+  // A second explicit location label or another broad/linear statement
+  // is not proof of exactly one parcel locality per lot.
+  if(parseWorksiteStatements(raw).rows.some(row=>row.kind==="explicit"||row.kind==="area"))return null;
+  lots.push({locality:m[1],parcel:m[2],commune:m[4]});
+ }
+ const admin=uniqueCommuneQualifiers(lots[0].commune);
+ if(!admin||!admin.commune||!namesMunicipality(title,admin.commune)||
+  lots.some(lot=>normalize(lot.commune)!==normalize(admin.commune!))||
+  new Set(lots.map(lot=>normalize(lot.locality))).size!==lots.length)return null;
+ const points:WorksitePoint[]=[],unresolved:string[]=[];
+ for(const [index,lot] of lots.entries()){
+  const exact=lookupRegistry(lot.locality,admin);
+  const point=exact.matching.length===1&&!exact.outsideCollision?exact.matching[0]:null;
+  if(point&&point[6]!==null&&point[7]!==null)points.push({label:point[0]+", pow. "+point[4],latitude:point[6],longitude:point[7],accuracy_km:point[2]==="miasto"?10:5,simc:point[1],registry:"GUGiK PRNG "+PRNG_METADATA.exportDate+"; SIMC "+point[1],source:"Część "+(index+1)+" – jawna lokalizacja działki "+lot.parcel+" w opisie BZP"});
+  else unresolved.push(lot.locality+", gm. "+admin.commune);
+ }
+ if(new Set(points.map(p=>p.simc)).size!==points.length)return null;
+ const set=makeWorksiteSet(points,unresolved,true);
+ if(!set)return null;
+ return {work_location:(lots.map(lot=>lot.locality).join(", ")+" (gm. "+admin.commune+")").slice(0,250),location_review_status:"multi_site",location_review_reason:"Wszystkie opisy części wskazują odrębne miejscowości i działki. Punkty rejestru (jeśli dostępne) są przybliżone; brak punktu nie oznacza braku nazwy miejsca robót.",location_review_source:"opisy poszczególnych części BZP",worksite_set:set};
 }
 /** If some original lots have their site named and others do not, fail
  * closed as an incomplete set rather than pin the first known lot. */

@@ -62,3 +62,55 @@ describe("verified multiple actual worksites",()=>{
   expect(worksiteSetImproves(partial,makeWorksiteSet([far],["B"],true))).toBe(false);
  });
 });
+
+// Source: BZP 2026/BZP 00612273/01 (22.12.2026), official lots 1–5.
+// HTML-shaped fixture transcribes the actual labelled locations from the PDF.
+const municipalTitle="Kompleksowa termomodernizacja obiektów użyteczności publicznej oraz wymiana źródeł ciepła na OZE na terenie gminy Dębnica Kaszubska";
+const municipalLots=[
+ ["Motarzyno","1/1",", ul. Kasztanowa 10 w Motarzynie","budynku Środowiskowego Domu Samopomocy w Motarzynie"],
+ ["Podole Małe","65",", ul. Długa 1 w Podolu Małym","świetlicy w m. Podole Małe"],
+ ["Mielno","58","","remizoświetlicy w m. Mielno"],
+ ["Starnice","1/48","","obiektu w m. Starnice"],
+ ["Gogolewo","5/34",", ul. Strażacka 10 w Gogolewie","obiektu w m. Gogolewo"],
+] as const;
+const labelledLot=(locality:string,parcel:string,address:string,description:string,commune="Dębnica Kaszubska",district=locality)=>
+ `<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>Termomodernizacja ${description}</p><p>Lokalizacja: miejscowość ${locality}, działka nr ${parcel} obręb ${district}, gmina ${commune}${address}.</p><p>Szczegółowy opis zadania zawiera załącznik do SWZ.</p><h3>4.2.6.) Główny kod CPV: 45453000-7</h3>`;
+it("keeps all five actual parcel-locality statements rather than the whole municipal title",()=>{
+ const html="<h3>4.1.8.) Możliwe jest składanie ofert częściowych: Tak</h3><h3>4.1.9.) Liczba części: 5</h3>"+municipalLots.map(x=>labelledLot(...x)).join("");
+ const r=extractBzpWorksite(municipalTitle,html);
+ expect(r.location_review_status).toBe("multi_site");
+ for(const [name] of municipalLots)expect(r.work_location).toContain(name);
+ expect(r.work_location).not.toContain("Kompleksowa termomodernizacja");
+ expect(r.latitude).toBeUndefined();expect(r.longitude).toBeUndefined();
+ expect(r.worksite_set).toMatchObject({completeness:"complete",expected_count:5,unresolved:[],points:expect.arrayContaining(municipalLots.map(([name])=>expect.objectContaining({label:expect.stringContaining(name),accuracy_km:5,source:expect.stringContaining("jawna lokalizacja działki")})))});
+ expect(worksiteRanges(r.worksite_set,{...defaults,radius_km:60}).worksite_range).toBe("all_outside");
+});
+it("does not collapse a genuine area or approve incomplete/contradictory lot geometry",()=>{
+ const counts="<h3>4.1.8.) Możliwe jest składanie ofert częściowych: Tak</h3><h3>4.1.9.) Liczba części: 5</h3>";
+ const body=municipalLots.map(x=>labelledLot(...x)).join("");
+ for(const invalid of [
+  counts.replace("części: 5","części: 6")+body,
+  counts+body.replace("obręb Motarzyno","obręb Mielno"),
+  counts+body.replace("gmina Dębnica Kaszubska, ul. Kasztanowa","gmina Wągrowiec, ul. Kasztanowa"),
+  counts+body.replace("10 w Motarzynie.","10 w Motarzynie, dodatkowo Mielno."),
+  counts+body.replace("10 w Motarzynie.","10 w Warszawie."),
+  counts+body.replace("Lokalizacja: miejscowość Gogolewo","Adres zamawiającego: miejscowość Gogolewo"),
+  counts+body.replace("Lokalizacja: miejscowość Mielno","<!-- Lokalizacja: miejscowość Mielno -->"),
+  counts+body.replace("Szczegółowy opis zadania zawiera załącznik do SWZ.","Lokalizacja: miejscowość Inna, działka nr 1 obręb Inna, gmina Dębnica Kaszubska."),
+ ])expect(extractBzpWorksite(municipalTitle,invalid).location_review_status).toBe("area");
+ expect(extractBzpWorksite("Budowa sieci i remont obiektów na terenie gminy Dębnica Kaszubska",counts+body).location_review_status).toBe("area");
+});
+it("local explicitly qualified parcels give separate approximate points; unknown names never get a guessed point",()=>{
+ const title="Remont budynków użyteczności publicznej na terenie gminy Wągrowiec";
+ const count="<h3>4.1.9.) Liczba części: 2</h3>";
+ const local=labelledLot("Łekno","1","","obiektu w Łeknie","Wągrowiec");
+ const other=labelledLot("Rąbczyn","2","","budynku w Rąbczynie","Wągrowiec");
+ const exact=extractBzpWorksite(title,count+local+other);
+ expect(exact).toMatchObject({location_review_status:"multi_site",worksite_set:{completeness:"complete",expected_count:2}});
+ expect(exact.latitude).toBeUndefined();
+ expect(worksiteRanges(exact.worksite_set,{...defaults,radius_km:60}).worksite_range).toBe("all_inside");
+ const unknown=extractBzpWorksite(title,count+local+labelledLot("Nieustalona Osada","2","","budynku","Wągrowiec"));
+ expect(unknown).toMatchObject({location_review_status:"multi_site",worksite_set:{completeness:"partial",expected_count:2,unresolved:["Nieustalona Osada, gm. Wągrowiec"]}});
+ expect(unknown.worksite_set?.points).toHaveLength(1);
+ expect(worksiteRanges(unknown.worksite_set,defaults).worksite_range).toBe("unknown");
+});
