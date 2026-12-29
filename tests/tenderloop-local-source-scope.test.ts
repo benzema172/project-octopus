@@ -85,3 +85,19 @@ test("numbered council interpellations and environmental decision cards from act
  expect(s.excludedNonProcurement).toBe(1);
  expect(s.leads.map(x=>x.url).sort()).toEqual(["https://bip.ryczywol.pl/zamowienie-13","https://bip.ryczywol.pl/zamowienie-14"]);
 });
+
+test("Ryczywół historical year navigation and exact mirrored year links are quarantined without hiding current leads",()=>{
+ const source={id:"138911",name:"Urząd Gminy Ryczywół",procurementUrl:"https://bip.ryczywol.pl/przetargi.html"},now=new Date("2026-12-29T19:00Z");
+ const old='<li class="level3"><a href="/poprawa-infrastruktury-drogowej-poprzez-przebudowe-chodnika-na-ul-marcinkowskiego-w-ryczywole-etap-i.html" aria-label="Przebudowa chodnika"><span>Poprawa infrastruktury drogowej poprzez przebudowę chodnika na ul. Marcinkowskiego w Ryczywole – etap II</span></a></li>';
+ const lipa='<li class="level3"><a href="/zagospodarowanie-terenu-wokol-sali-wiejskiej-realizacja-projektu-sala-pod-lipa.html"><span>Zagospodarowanie terenu wokół Sali wiejskiej – realizacja projektu Sala pod Lipą</span></a></li>';
+ const card=(url:string,title="Remont budynku w Łeknie")=>`<li><a href="/${url}">${title}</a></li>`;
+ const yr=(y:string,href:string,content:string)=>`<li class="level2 expand"><a href="/${href}" aria-label="${y} rok"><span>${y} rok</span></a><ul class="-hide level3">${content}</ul></li>`;
+ const hist=yr("2020","2020rok.html",old+lipa+card("duplicate")+card("future","Budowa budynku w Łeknie termin składania ofert: 05.01.2027"));
+ const main=`<ul><li class="level1 expand"><a href="/zamowienia-publiczne-ponizej-30-tys-euro.html"><span>Zamówienia Publiczne poniżej 170 000 zł</span></a><ul>${hist}${yr("2026","2026rok.html",card("current"))}</ul></li></ul>`;
+ const html=main+`<div><ul>${hist}${yr("2020","999-2020rok.html",card("unproven"))}</ul></div><ul>${card("duplicate")}</ul>`;
+ const out=parseLocalBipIndex(html,source,scope,now);
+ expect(out.excludedArchived).toBe(2);expect(out.archiveEvidence.every(e=>e.evidence==="Menu zamówień Ryczywołu: 2020 rok")).toBe(true);
+ expect(out.leads.map(e=>e.url.split('/').at(-1)).sort()).toEqual(["current","duplicate","future","unproven"]);
+ expect(parseLocalBipIndex(hist,source,scope,now).excludedArchived).toBe(0);
+ expect(parseLocalBipIndex(main,{...source,procurementUrl:"https://bip.example.org/przetargi.html"},scope,now).excludedArchived).toBe(0);
+});
