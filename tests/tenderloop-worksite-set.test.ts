@@ -76,7 +76,7 @@ const municipalLots=[
 const labelledLot=(locality:string,parcel:string,address:string,description:string,commune="Dębnica Kaszubska",district=locality)=>
  `<h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>Termomodernizacja ${description}</p><p>Lokalizacja: miejscowość ${locality}, działka nr ${parcel} obręb ${district}, gmina ${commune}${address}.</p><p>Szczegółowy opis zadania zawiera załącznik do SWZ.</p><h3>4.2.6.) Główny kod CPV: 45453000-7</h3>`;
 it("keeps all five actual parcel-locality statements rather than the whole municipal title",()=>{
- const html="<h3>4.1.8.) Możliwe jest składanie ofert częściowych: Tak</h3><h3>4.1.9.) Liczba części: 5</h3>"+municipalLots.map(x=>labelledLot(...x)).join("");
+ const html="<h3>4.1.8.) Możliwe jest składanie ofert częściowych: Tak</h3><h3>4.1.9.) Liczba części: 5</h3>"+municipalLots.map(x=>labelledLot(x[0],x[1],x[2],x[3])).join("");
  const r=extractBzpWorksite(municipalTitle,html);
  expect(r.location_review_status).toBe("multi_site");
  for(const [name] of municipalLots)expect(r.work_location).toContain(name);
@@ -87,7 +87,7 @@ it("keeps all five actual parcel-locality statements rather than the whole munic
 });
 it("does not collapse a genuine area or approve incomplete/contradictory lot geometry",()=>{
  const counts="<h3>4.1.8.) Możliwe jest składanie ofert częściowych: Tak</h3><h3>4.1.9.) Liczba części: 5</h3>";
- const body=municipalLots.map(x=>labelledLot(...x)).join("");
+ const body=municipalLots.map(x=>labelledLot(x[0],x[1],x[2],x[3])).join("");
  for(const invalid of [
   counts.replace("części: 5","części: 6")+body,
   counts+body.replace("obręb Motarzyno","obręb Mielno"),
