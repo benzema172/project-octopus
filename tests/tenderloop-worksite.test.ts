@@ -65,3 +65,24 @@ describe("full national names and linear works",()=>{
   expect(result.location_review_status).toBe("area");expect(result.latitude).toBeUndefined();
  });
 });
+
+// BZP 2026/BZP 00612741/01 identifies the Piotrowska road in Mirosław.
+// Actual saved user-qualified worksite label: "Mirosław, pow. płocki".
+describe("abbreviated county qualification",()=>{
+ it("treats the county as a qualifier, not a second worksite",()=>{
+  const result=extractWorksite({title:"",officialPlaces:["Mirosław, pow. płocki"]});
+  expect(result).toMatchObject({work_location:"Mirosław",location_review_status:"located",location_registry:expect.stringContaining("SIMC 0575781")});
+  expect(result.worksite_set).toBeUndefined();
+  expect(extractWorksite({title:"Budowa kanalizacji w miejscowości Mirosław, pow. płocki"})).toMatchObject({location_review_status:"located",location_registry:expect.stringContaining("0575781")});
+  expect(extractBzpWorksite("Budowa kanalizacji","<p>Miejsce realizacji zamówienia: Mirosław, pow. Płocki.</p>")).toMatchObject({location_review_status:"located",location_registry:expect.stringContaining("0575781")});
+ });
+ it("keeps a county-only area unpinned and a true two-county list separate",()=>{
+  const county=extractWorksite({title:"Roboty budowlane",officialPlaces:["pow. płocki"]});
+  expect(county.location_review_status).toBe("area");expect(county.latitude).toBeUndefined();
+  const list=extractWorksite({title:"Roboty budowlane",officialPlaces:["Mirosław, pow. płocki; Łekno, pow. wągrowiecki"]});
+  expect(list.worksite_set).toMatchObject({completeness:"complete",expected_count:2,points:expect.arrayContaining([expect.objectContaining({simc:"0575781"}),expect.objectContaining({label:expect.stringContaining("Łekno")})])});
+  expect(list.latitude).toBeUndefined();
+  const bad=extractWorksite({title:"",officialPlaces:["Mirosław, pow. zupełnie nieznany"]});
+  expect(bad.latitude).toBeUndefined();
+ });
+});

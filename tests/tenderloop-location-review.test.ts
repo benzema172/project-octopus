@@ -39,6 +39,16 @@ describe("durable worksite review",()=>{
   expect(net).not.toHaveBeenCalled();expect(read.eq).toHaveBeenCalledWith("workspace_id","tenant");expect(write.eq).toHaveBeenCalledWith("workspace_id","tenant");expect(write.eq).toHaveBeenCalledWith("updated_at",now.toISOString());
   expect(write.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Gołańcz",location_review_status:"located",location_review_source:expect.stringMatching(/^ręczna /)}));expect(result).toMatchObject({checked:1,located:1,inside:1});
  });
+ it("resolves the actual manually county-qualified Mirosław case without dropping the user's qualifier",async()=>{
+  const read:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","in","or","order","limit","select"])read[k]=vi.fn(()=>read);
+  read.returns=vi.fn(async()=>({data:[{id:"case",source:"bzp",external_id:"2026/BZP 00612741/01",title:"Budowa kanalizacji sanitarnej w ul. Piotrowskiej w m. Mirosław wraz z remontem drogi.",work_location:"Mirosław, pow. płocki",location_review_source:"ręczna edycja użytkownika",updated_at:now.toISOString(),location_review_attempts:0}],error:null}));
+  const write:Record<string,ReturnType<typeof vi.fn>>={};for(const k of ["eq","is","update","select"])write[k]=vi.fn(()=>write);write.maybeSingle=vi.fn(async()=>({data:{id:"case"},error:null}));
+  const net=vi.fn(),event={insert:vi.fn(async()=>({error:null}))},db={from:vi.fn().mockReturnValueOnce(read).mockReturnValueOnce(write).mockReturnValueOnce(event)};
+  const result=await reviewPendingLocations({db:db as unknown as Parameters<typeof reviewPendingLocations>[0]["db"],workspaceId:"tenant",settings:{...defaults,radius_km:60},now,notices:[],geocodeFetch:net as unknown as typeof fetch});
+  expect(net).not.toHaveBeenCalled();expect(result).toMatchObject({checked:1,located:1,outside:1,failed:0});
+  expect(write.update).toHaveBeenCalledWith(expect.objectContaining({work_location:"Mirosław, pow. płocki",location_review_status:"located",worksite_set:null,distance_km:null,location_review_source:expect.stringMatching(/^ręczna /)}));
+  expect(write.eq).toHaveBeenCalledWith("updated_at",now.toISOString());
+ });
  it("persists scope-only address and upgrades an existing approximate point atomically",async()=>{
   const address={city:"Poznań",street:"Zamenhofa",number:"142",simcs:["0969400"],source:"opis przedmiotu zamówienia" as const};
   const base={location_review_status:"located" as const,address_query:address,latitude:52.4,longitude:16.9,location_accuracy_km:10};
