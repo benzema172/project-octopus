@@ -55,6 +55,14 @@ const isRollingStockService = (title: string) => rollingStockService.test(title)
 const supervisionLead = /^(?:(?:swiadczen|wykonan)[a-z]* (?:uslug[a-z]* )?)?(?:(?:sprawowan|pelnien)[a-z]* )?(?:(?:wielobranzow[a-z]*|kompleksow[a-z]*|funkcj[a-z]*|uslug[a-z]*) ){0,3}(?:nadzor[a-z]* (?:inwestorsk|autorsk|budowlan)|inwestor[a-z]* zastepcz)/u;
 // BZP 00614099: recurrent removal of sludge, not installation works.
 const sludgeCollection = /^(?:(?:swiadczen|wykonan)[a-z]* (?:uslug[a-z]* )?)?(?:wywoz|odbior|transport|usuwan|zagospodarowan)[a-z]*(?: (?:i|oraz) (?:wywoz|odbior|transport|usuwan|zagospodarowan)[a-z]*)? (?:(?:ustabilizowan[a-z]*|komunaln[a-z]*|odwodnion[a-z]*|nadmiern[a-z]*) ){0,4}osad[a-z]* sciekow[a-z]*\b/u;
+// BZP 00616109: security and alarm supervision of pump-station
+// buildings, not maintenance of their water installations. Keep mixed
+// technical contracts and explicit pump/equipment maintenance eligible.
+const securityServiceLead = /^(?:(?:swiadczen|wykonan)[a-z]* (?:uslug[a-z]* )?)?(?:uslug[a-z]* )?ochron[a-z]* (?:osob|mien|budyn|obiekt|fizyczn)/u;
+const securityActivity = /\b(?:monitoring|monitorowan)[a-z]* (?:system[a-z]* alarm|sygnal[a-z]* alarm|budyn|obiekt)|\bpatrol[a-z]*\b/u;
+const directEquipmentMaintenance = /\bkonserwacj[a-z]* (?:pomp|instalacj|urzadzen|sieci|rozdzieln|wodociag)/u;
+const isSecurityOnly = (title:string,codes:string[]) => securityServiceLead.test(title)&&securityActivity.test(title)&&
+  !technicalWorks.test(title)&&!directEquipmentMaintenance.test(title)&&codes.every(code=>/^7971/.test(code));
 // TED 885706: modernization of a register of buildings, not the buildings.
 const cadastralRecords = /^(?:(?:wykonan|przeprowadzen)[a-z]* )?(?:modernizacj|aktualizacj|cyfryzacj|digitalizacj)[a-z]* (?:kompleksow[a-z]* )?ewidencj[a-z]* grunt[a-z]* i budyn[a-z]*\b/u;
 const sanitary = /\b(?:sanitarn|wodociag|kanaliz|przepompown|pompown|oczyszczal|hydrant|wod kan|instalacj[a-z]* (?:wodn|gazow)|uzdatnian[a-z]* wod|stacj[a-z]* uzdatnian|sieci[a-z]* gazow|odwodnien)/u;
@@ -69,7 +77,7 @@ export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry
   const title = words(notice.title ?? "");
   const codes = (notice.cpv ?? []).flatMap((cpv) => typeof cpv === "string" && /^\d{8}(?:-\d)?$/.test(cpv.trim()) ? [cpv.trim().slice(0, 8)] : []);
   const workCode = includesCode(codes, /^45/);
-  if (((isMedicalService(title) || isRollingStockService(title) || (sludgeCollection.test(title) && !technicalWorks.test(title))) && !workCode) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
+  if (isSecurityOnly(title,codes) || ((isMedicalService(title) || isRollingStockService(title) || (sludgeCollection.test(title) && !technicalWorks.test(title))) && !workCode) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
   const found = new Set<TenderIndustry>();
   const supervisionCode = includesCode(codes, /^715[24]/);
   const designCode = supervisionCode || includesCode(codes, /^(?:712[245]|713[125])/);
