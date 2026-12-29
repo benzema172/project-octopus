@@ -50,6 +50,13 @@ const isMedicalService=(title:string)=>medicalTransport.test(title)&&!technicalW
 const rollingStockService = /^(?:(?:wykonan|swiadczen)[a-z]* (?:uslug[a-z]* )?)?(?:napraw|konserwacj|serwis|utrzyman|przeglad)[a-z]* (?:(?:okresow[a-z]*|rewizyjn[a-z]*|glown[a-z]*|planow[a-z]*|technicz[a-z]*|[0-9]+|p[1-5]|tym|na|poziom[a-z]*|utrzyman[a-z]*|i|oraz|konserwacj[a-z]*|napraw[a-z]*) ){0,12}(?:lokomotyw(?:a|y|e|ami|ach)?|wagon(?:u|y|ow|ami|ach)?|tabor[a-z]* kolejow[a-z]*|pojazd[a-z]* szynow[a-z]*)\b/u;
 const fixedRailInfrastructure = /\b(?:instalacj|infrastruktur|torowisk|trakcji|sieci trakcyjn|lokomotywown|hala|hali|depo|rozdzieln|podstacj|budyn)[a-z]*\b/u;
 const isRollingStockService = (title: string) => rollingStockService.test(title) && !fixedRailInfrastructure.test(title);
+// Distinguish the action commissioned from the referenced construction asset.
+// BZP 00613746: supervising a school build, not performing it.
+const supervisionLead = /^(?:(?:swiadczen|wykonan)[a-z]* (?:uslug[a-z]* )?)?(?:(?:sprawowan|pelnien)[a-z]* )?(?:(?:wielobranzow[a-z]*|kompleksow[a-z]*|funkcj[a-z]*|uslug[a-z]*) ){0,3}(?:nadzor[a-z]* (?:inwestorsk|autorsk|budowlan)|inwestor[a-z]* zastepcz)/u;
+// BZP 00614099: recurrent removal of sludge, not installation works.
+const sludgeCollection = /^(?:(?:swiadczen|wykonan)[a-z]* (?:uslug[a-z]* )?)?(?:wywoz|odbior|transport|usuwan|zagospodarowan)[a-z]*(?: (?:i|oraz) (?:wywoz|odbior|transport|usuwan|zagospodarowan)[a-z]*)? (?:(?:ustabilizowan[a-z]*|komunaln[a-z]*|odwodnion[a-z]*|nadmiern[a-z]*) ){0,4}osad[a-z]* sciekow[a-z]*\b/u;
+// TED 885706: modernization of a register of buildings, not the buildings.
+const cadastralRecords = /^(?:(?:wykonan|przeprowadzen)[a-z]* )?(?:modernizacj|aktualizacj|cyfryzacj|digitalizacj)[a-z]* (?:kompleksow[a-z]* )?ewidencj[a-z]* grunt[a-z]* i budyn[a-z]*\b/u;
 const sanitary = /\b(?:sanitarn|wodociag|kanaliz|przepompown|pompown|oczyszczal|hydrant|wod kan|instalacj[a-z]* (?:wodn|gazow)|uzdatnian[a-z]* wod|stacj[a-z]* uzdatnian|sieci[a-z]* gazow|odwodnien)/u;
 const electrical = /\b(?:elektrycz|elektroenerget|oswietleni|rozdzieln|fotowolta|stacj[a-z]* transformator|zasilani[a-z]* elektrycz)/u;
 const hvac = /\b(?:wentylacj|klimatyzacj|hvac\b|kotlown|pompa ciepla|pompy ciepla|pomp ciepla|sie(?:c|ci)[a-z]* ciepl|ogrzewan|wezl[a-z]* ciepl|centraln[a-z]* ogrzew)/u;
@@ -61,14 +68,16 @@ const hardWideRoad = /\b(?:autostrad|obwodnic|wez(?:el|l)[a-z]* (?:przesiadk|dro
 export function classifyTenderIndustries(notice: IndustryNotice): TenderIndustry[] {
   const title = words(notice.title ?? "");
   const codes = (notice.cpv ?? []).flatMap((cpv) => typeof cpv === "string" && /^\d{8}(?:-\d)?$/.test(cpv.trim()) ? [cpv.trim().slice(0, 8)] : []);
-  if (((isMedicalService(title) || isRollingStockService(title)) && !includesCode(codes, /^45/)) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
+  const workCode = includesCode(codes, /^45/);
+  if (((isMedicalService(title) || isRollingStockService(title) || (sludgeCollection.test(title) && !technicalWorks.test(title))) && !workCode) || commodity.test(title) || (supplyStart.test(title) && !supplyInstallation.test(title))) return [];
   const found = new Set<TenderIndustry>();
-  const designCode = includesCode(codes, /^(?:712[245]|713[125])/);
-  const designEvidence = designTitle.test(title) || designCode;
+  const supervisionCode = includesCode(codes, /^715[24]/);
+  const designCode = supervisionCode || includesCode(codes, /^(?:712[245]|713[125])/);
+  const designEvidence = designTitle.test(title) || supervisionLead.test(title) || designCode;
   const combined = designBuild.test(title);
   if (designEvidence) found.add("design");
-  const workCode = includesCode(codes, /^45/);
-  if (!combined && (designOnly.test(title) || (designCode && !workCode && !works.test(title)))) return [...found];
+  if (!workCode && cadastralRecords.test(title)) return designCode ? ["design"] : [];
+  if (!combined && (designOnly.test(title) || (!workCode && (supervisionLead.test(title) || supervisionCode || (designCode && !works.test(title)))))) return [...found];
 
   const tel = telecom.test(title) || includesCode(codes, /^(?:45231[6-7]|452323|45314)/);
   const hv = hvac.test(title) || includesCode(codes, /^(?:4523214|45331|50720000|50730000)/);
