@@ -16,6 +16,15 @@ function target(url:string,base:string){try{const u=new URL(url.replace(/&amp;/g
 // Only clear administrative-navigation or completed-procedure labels are excluded.
 // Do not infer closing date from publication year, a plan period or a bare date elsewhere.
 const nonProcurement=/^(?:rejestr (?:pozwoleń na budowę|zgłoszeń budowy)|(?:procedura|karta (?:usługi|sprawy)) (?:wydania pozwolenia na budowę|zgłoszenia budowy)|informacj[ae] o (?:dokonanych zgłoszeniach|zgłoszeniu budowy)|decyzj[ae] o ustaleniu warunków zabudowy|(?:wniosek|formularz|zaświadczenie|zgłoszenie) (?:o |budow|przedsięwzięcia)|(?:gminny |projekt |projekt dokumentu )?program rewitalizacji|projekt dokumentu gminnego programu rewitalizacji|(?:obszar|komitet) rewitalizacji|rewitalizacja$|(?:deklaracja przystąpienia|konsultacje|ponowne konsultacje|uchwała|nabór przedsięwzięć) (?:do |społeczne|w sprawie|rewitalizacyjnych)|dotacja celowa|powiatowy inspektorat nadzoru budowlanego|warunki zabudowy i zagospodarowania terenu|zmiana sposobu użytkowania obiektu budowlanego|obwieszczenie (?:burmistrza|wójta|starosty) o (?:braku potrzeby|wydaniu decyzji))/iu;
+// A numbered council inquiry or an environmental-decision card is not a call for offers.
+// Require the document label and matching local card path, rather than a construction keyword
+// or an old year alone. A genuine tender can cite either document in its title.
+function clearlyAdministrativeCard(title:string,url:URL,base:string){
+ if(url.hostname!==new URL(base).hostname)return false;
+ const path=url.pathname;
+ return /^interpelacja\s+(?:nr\s*)?\d{1,3}\s*\/\s*20\d{2}\s*[-–:]\s*/iu.test(title)&&/^\/interpelacja-\d/iu.test(path)
+  || /^OŚ\.\s*6220\.\s*\d{1,4}\.\s*20\d{2}\s*[-–:]?\s*/iu.test(title)&&/^\/os6220\d+\.html$/iu.test(path);
+}
 const closedLabel=/^(?:informacja z (?:otwarcia|wyboru)|informacja o (?:wyborze|unieważnieniu)|wynik(?:i)? postępowania|ogłoszenie o (?:wyniku|udzieleniu zamówienia|zamiarze zawarcia umowy)|(?:zakończone|unieważnione|archiwalne) postępowanie)\b/iu;
 function localDay(now:Date){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Warsaw",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);}
 function labelDeadline(title:string):{date:string;evidence:string}|null{
@@ -96,7 +105,7 @@ export function parseLocalBipIndex(html:string,source:{id:string;name:string;pro
   const row=rows[rowIndex]?.start<=a.index!&&a.index!<rows[rowIndex].end?rows[rowIndex]:undefined;
   const u=target(a[1]??a[2],source.procurementUrl);if(!u)continue;
   if(platformHost(u.hostname))hasPlatformLink=true;
-  const title=clean(a[3]);if(nonProcurement.test(title)){excludedNonProcurement++;continue;}
+  const title=clean(a[3]);if(nonProcurement.test(title)||clearlyAdministrativeCard(title,u,source.procurementUrl)){excludedNonProcurement++;continue;}
   while(groupIndex<groups.length&&groups[groupIndex].start<=a.index!)activeGroups.push(groups[groupIndex++]);
   activeGroups=activeGroups.filter(g=>g.end>a.index!);
   const titleDeadline=labelDeadline(title),rowDeadline=row?.deadline;

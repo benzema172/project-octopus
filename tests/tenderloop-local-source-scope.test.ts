@@ -73,3 +73,15 @@ test("BIP uncertain archive context does not hide live or ambiguous work",()=>{
  expect(out.excludedArchived).toBe(0);
  expect(out.leads).toHaveLength(8);
 });
+
+test("numbered council interpellations and environmental decision cards from actual BIP indexes are not procurement leads",()=>{
+ const now=new Date("2026-12-29T19:00Z");
+ const rogozno={id:"111150",name:"Urząd Miejski w Rogoźnie",procurementUrl:"https://bip.rogozno.pl/zamowienia-publiczne.html"};
+ const ryczywol={id:"138911",name:"Urząd Gminy Ryczywół",procurementUrl:"https://bip.ryczywol.pl/przetargi.html"};
+ const r=parseLocalBipIndex('<a href="/interpelacja-82019-budowa-oswietlenia-w-miejscowosci-boguniewo.html">Interpelacja 8/2019 - Budowa oświetlenia w miejscowości Boguniewo</a><a href="/remont">Remont oświetlenia w Boguniewie</a><a href="/zamowienie-12">Budowa oświetlenia w Boguniewie – w nawiązaniu do interpelacji 8/2019</a>',rogozno,scope,now);
+ expect(r.excludedNonProcurement).toBe(1);
+ expect(r.leads.map(x=>x.url).sort()).toEqual(["https://bip.rogozno.pl/remont","https://bip.rogozno.pl/zamowienie-12"]);
+ const s=parseLocalBipIndex('<a href="/os622012020.html">OŚ.6220.1.2020- budowa 2 budynków inwentarskich na dz.100/3 i 100/1 w Tłukawach</a><a href="/zamowienie-13">OŚ.271.1.2026 – Budowa kanalizacji sanitarnej w Tłukawach</a><a href="/zamowienie-14">Budowa budynku w Tłukawach (decyzja OŚ.6220.1.2020)</a>',ryczywol,scope,now);
+ expect(s.excludedNonProcurement).toBe(1);
+ expect(s.leads.map(x=>x.url).sort()).toEqual(["https://bip.ryczywol.pl/zamowienie-13","https://bip.ryczywol.pl/zamowienie-14"]);
+});
