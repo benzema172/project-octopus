@@ -17,7 +17,7 @@ import { worksiteRanges,makeWorksiteSet } from "./worksite-set";
 import { extractWorksite,combineWorksiteLots,type LocationReviewStatus } from "./worksite";
 import { lookupRegistry } from "./prng-registry";
 import {parcelHint} from "./worksite-parcel-hint";
-import {refineBzpNamedWorksite,incompleteBzpLots,explicitMunicipalParcelLots} from "./bzp-worksite-context";
+import {refineBzpNamedWorksite,incompleteBzpLots,explicitMunicipalParcelLots,explicitMunicipalRoadLots} from "./bzp-worksite-context";
 import { isBzpProvince,isRegionalWindow,regionalWindowRange,DEFAULT_REGIONAL_WINDOW,type BzpProvince,type RegionalWindow } from "./bzp-regions";
 export type TenderFeedNotice = {
   source: string;
@@ -188,12 +188,13 @@ export function extractBzpWorksite(title:string,htmlBody:unknown,storedLocation?
     const structured=[...noticeText(htmlBody,true).replace(/\r?\n(?:[ \t]*\r?\n)+/gu,"\n").matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
     base=refineBzpNamedWorksite(title,scopeSections,explicit,base,buyer,structured.length===scopeSections.length?structured:scopeSections);
   }
-  if(scopeSections.length>1&&!explicit.length&&base.location_review_status==="area"){
+  if(scopeSections.length>1&&!explicit.length){
     const lotCount=[...text.matchAll(/4\.1\.9\.\)?\s*Liczba części:\s*(\d{1,2})(?=\s|$)/giu)];
     if(lotCount.length===1){
       const structured=[...noticeText(htmlBody,true).replace(/\r?\n(?:[ \t]*\r?\n)+/gu,"\n").matchAll(/(?:4\.2\.2\.\)?\s*)?Krótki opis przedmiotu zamówienia:?\s*([\s\S]{1,14000}?)(?=4\.2\.[3-9]\.|4\.3\.|SEKCJA V|$)/gi)].map(m=>m[1]);
       if(structured.length===scopeSections.length){
-        const discrete=explicitMunicipalParcelLots(title,structured,Number(lotCount[0][1]));if(discrete)return discrete;
+        if(buyer){const roads=explicitMunicipalRoadLots(title,structured,Number(lotCount[0][1]),buyer);if(roads)return roads;}
+        if(base.location_review_status==="area"){const discrete=explicitMunicipalParcelLots(title,structured,Number(lotCount[0][1]));if(discrete)return discrete;}
       }
     }
   }

@@ -85,6 +85,12 @@ function textMentions(text:string,source:SourceKind,nuts:PlaceQualifiers={},forc
    if(generic.has(foldPlace(words[0]))||(!strong&&!/^\p{Lu}/u.test(words[0])))continue;
    // An organization's destination/title is not a statement of the worksite.
    const before=foldPlace(text.slice(Math.max(0,(m.index??0)-110),m.index));
+   // A contact/appointment clause may name the municipal office, not the
+   // location of works. Restrict this exclusion to an office immediately
+   // following an explicit meeting/contact context; actual work at an office
+   // (including "remont Urzędu Miejskiego w ...") stays eligible.
+   const meetingContext=foldPlace(text.slice(Math.max(0,(m.index??0)-300),m.index));
+   if(/\b(?:urzedu|urzedzie) (?:miejskiego|miejskim|gminy|miasta)\s*$/u.test(meetingContext)&&/\b(?:umowieniu wizyty|umowic wizyte|umowienia wizyty|kontaktu z|kontakt z|przedstawicielem)\b[^;.!?]{0,200}$/u.test(meetingContext))continue;
    if(/\b(?:dla|na rzecz|na potrzeby|siedziba zamawiajacego|zasobu geodezyjnego|zgloszeniem do|zgloszenie do|urzedzie|starostwie|kontakt z|uzgodnien z)\b[^;.:]{0,65}$/u.test(before)&&!/(?:ul\.|ulic|zlokalizowan|polozon|adres|lokalizacj)/u.test(before))continue;
    let hit="";for(let i=words.length;i>=1;i--){const phrase=words.slice(0,i).join(" ");if((strong?registryHasNationalAlias(phrase):registryHasAlias(phrase))){hit=phrase;break;}}
    // An explicit locality phrase continued by a proper name must not be

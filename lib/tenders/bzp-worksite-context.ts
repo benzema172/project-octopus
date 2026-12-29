@@ -132,6 +132,35 @@ export function explicitMunicipalParcelLots(title:string,sections:readonly strin
  if(!set)return null;
  return {work_location:(lots.map(lot=>lot.locality).join(", ")+" (gm. "+admin.commune+")").slice(0,250),location_review_status:"multi_site",location_review_reason:"Wszystkie opisy części wskazują odrębne miejscowości i działki. Punkty rejestru (jeśli dostępne) są przybliżone; brak punktu nie oznacza braku nazwy miejsca robót.",location_review_source:"opisy poszczególnych części BZP",worksite_set:set};
 }
+/** Numbered municipal road lot headings are direct locality evidence,
+ * unlike the office named in the later site-visit appointment instructions.
+ * Keep geometry partial: even a resolved village is not a road alignment.
+ * For a named locality not exactly indexed, preserve the original wording
+ * and municipality context instead of guessing its inflection or coordinates. */
+export function explicitMunicipalRoadLots(title:string,sections:readonly string[],declaredCount:number,buyer:BuyerContext):WorksiteEvidence|null{
+ const commune=authorityName(buyer.name),province=isBzpProvince(buyer.province)?BZP_PROVINCES[buyer.province]:null;
+ const admin=commune?uniqueCommuneQualifiers(commune):null;
+ if(sections.length<2||sections.length>15||declaredCount!==sections.length||
+  !/\b(?:budow|przebudow|remon)[a-z]*\s+drog[a-z]*\b/u.test(foldPlace(title))||
+  !admin||!admin.commune||!province||normalize(admin.province!)!==normalize(province)||normalize(buyer.city)!==normalize(commune))return null;
+ const heading=/^(?:\d{1,2}\)\s*)?Część\s+(\d{1,2})\s*[–—-]\s*(?:Budowa|Przebudowa|Remont)\s+drogi\s+(?:gminnej\s+)?nr\s+(\d{6}[A-Z](?:\s+i\s+\d{6}[A-Z])?)\s+w\s+([\p{Lu}][\p{L}–-]*(?: [\p{Lu}][\p{L}–-]*){0,3})\.?$/u;
+ const names:string[]=[],points:WorksitePoint[]=[],unresolved:string[]=[];
+ for(const [index,raw] of sections.entries()){
+  const lines=raw.split(/\r?\n/u).map(x=>x.trim()).filter(Boolean);
+  const match=heading.exec(lines[0]??"");
+  if(!match||Number(match[1])!==index+1||parseWorksiteStatements(raw).rows.some(row=>row.kind==="explicit"||row.kind==="area"))return null;
+  const locality=match[3],source="Część "+(index+1)+" – wskazana miejscowość drogi nr "+match[2];
+  const hit=lookupRegistry(locality,admin),r=hit.matching.length===1&&!hit.outsideCollision?hit.matching[0]:null;
+  if(r&&r[6]!==null&&r[7]!==null){
+   names.push(r[0]);
+   points.push({label:r[0]+", pow. "+r[4],latitude:r[6],longitude:r[7],accuracy_km:r[2]==="miasto"?10:5,simc:r[1],registry:"GUGiK PRNG "+PRNG_METADATA.exportDate+"; SIMC "+r[1],source});
+  }else{names.push(locality);unresolved.push(locality+", gm. "+admin.commune+" – "+source);}
+ }
+ if(new Set(names.map(normalize)).size!==names.length)return null;
+ const set=makeWorksiteSet(points,[...unresolved,"Geometria odcinków dróg wymaga sprawdzenia w projekcie"],false);
+ if(!set)return null;
+ return {work_location:names.join(", ").slice(0,250),location_review_status:"multi_site",location_review_reason:"Miejsca wskazane w nagłówkach poszczególnych części robót drogowych. Punkty miejscowości są przybliżone; przebieg odcinków wymaga potwierdzenia.",location_review_source:"nagłówki części robót drogowych BZP",worksite_set:set};
+}
 /** If some original lots have their site named and others do not, fail
  * closed as an incomplete set rather than pin the first known lot. */
 export function incompleteBzpLots(scopes:readonly WorksiteEvidence[]):WorksiteEvidence|null{
