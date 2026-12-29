@@ -1,3 +1,4 @@
+import {bzpPlatformProcedure} from "./bzp-platform-procedure";
 /**
  * Official read-only procurement feeds. No marketplace crawling or buyer-city
  * geocoding. Provider docs:
@@ -27,6 +28,7 @@ export type TenderFeedNotice = {
   buyer: string;
   source_url: string;
   procedure_url?: string;
+  official_platform_procedure_url?: string;
   work_location?: string;
   latitude?: number;
   longitude?: number;
@@ -220,6 +222,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
   const officialValue=is_update?null:bzpProcedureEstimateEvidence(raw);
   const text = noticeText(raw.htmlBody);
   const originalText=is_update?null:text;
+  const platformProcedure=originalText?bzpPlatformProcedure(originalText):null;
   const formal=originalText?extractBzpFormalEvidence(originalText):null;
   const buyerIdentity=originalText?extractBzpBuyerIdentity(originalText,str(raw.organizationName)):null;
   const plan=originalText?extractNoticePlanReference(originalText):null;
@@ -254,6 +257,7 @@ export function bzpRecord(raw: JsonRecord, kind: BzpType): TenderFeedNotice | nu
     title,
     buyer: str(raw.organizationName),
     source_url: UUID.test(str(raw.objectId)) ? `https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/id/${str(raw.objectId)}` : `https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/${encodeURIComponent(external_id)}`,
+    ...(platformProcedure&&{official_platform_procedure_url:platformProcedure}),
     ...(OCID.test(tenderId) && { procedure_url: `https://ezamowienia.gov.pl/mp-client/search/list/${tenderId}` }),
     ...(prior_external_id && { prior_external_id }),
     ...(is_update && { is_update, revision_key: external_id }),
@@ -485,7 +489,7 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
     if (source !== "bzp" && source !== "ted") return { rows: [], status: { source, status: "error", count: 0, message: "brak obsługi tego źródła" } };
     const state = await (source === "bzp" ? readBzp(from, to, fetchImpl,regional,regional?undefined:options.localScope) : readTed(from, now, fetchImpl,options.localScope));
     const dedupe = new Map<string,TenderFeedNotice>();
-    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>(),conflictingIdentity=new Set<string>();
+    const conflictingValues=new Set<string>(),conflictingFormal=new Set<string>(),conflictingPlan=new Set<string>(),conflictingProcedure=new Set<string>(),conflictingIdentity=new Set<string>();
     // Exact repeated snapshots are normal across an overlapping source slice.
     // Divergent core data with the same official ID is not a newer revision.
     // Never choose whichever copy arrived last for dates, procedure or worksite.
@@ -496,13 +500,16 @@ export async function fetchTenderFeeds(options: FeedOptions = {}): Promise<FeedR
       if(prior&&(prior.official_value_pln!==row.official_value_pln||prior.official_bzp_value_field!==row.official_bzp_value_field))conflictingValues.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_formal_evidence??null)!==JSON.stringify(row.official_formal_evidence??null))conflictingFormal.add(row.external_id);
       if(prior&&JSON.stringify(prior.official_plan_reference??null)!==JSON.stringify(row.official_plan_reference??null))conflictingPlan.add(row.external_id);
+      if(prior&&prior.official_platform_procedure_url!==row.official_platform_procedure_url)conflictingProcedure.add(row.external_id);
       dedupe.set(row.external_id,row);
     }
     for(const id of conflictingValues){const n=dedupe.get(id);if(n){delete n.official_value_pln;delete n.official_bzp_value_field;}}
     for(const id of conflictingFormal){const n=dedupe.get(id);if(n)delete n.official_formal_evidence;}
     for(const id of conflictingPlan){const n=dedupe.get(id);if(n)delete n.official_plan_reference;}
+    for(const id of conflictingProcedure){const n=dedupe.get(id);if(n)delete n.official_platform_procedure_url;}
     for(const id of conflictingIdentity)dedupe.delete(id);
     if(conflictingIdentity.size)state.failures.push(`sprzeczne kopie ogłoszeń (${conflictingIdentity.size}); pominięto niepewne dane`);
+    if(conflictingProcedure.size)state.failures.push("sprzeczne adresy platformy; zachowano odnośnik do rejestru BZP");
     if(conflictingValues.size||conflictingFormal.size||conflictingPlan.size)state.failures.push("sprzeczne dane wartości, warunków lub planu; pominięto niepewne pola");
     const rows = [...dedupe.values()];
     return {
