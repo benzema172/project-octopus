@@ -119,3 +119,39 @@ test("Ryczywół administrative decision card slugs must match the complete titl
  expect(out.excludedNonProcurement).toBe(4);
  expect(out.leads.map(x=>x.url.split("/").at(-1)).sort()).toEqual(entries.slice(4).map(x=>x[0]).sort());
 });
+
+test("Ryczywół bare 2020rok content duplicates require exact same-year procurement menu card proof",()=>{
+ const source={id:"138911",name:"Urząd Gminy Ryczywół",procurementUrl:"https://bip.ryczywol.pl/przetargi.html"},now=new Date("2026-12-29T19:00Z");
+ const lipie="przebudowa-i-rozbudowa-budynku-swietlicy-wiejskiej-w-lipie-etap-iii-budowa-szatni-kontenerowej.html";
+ const title="Przebudowa i rozbudowa budynku świetlicy wiejskiej w Lipie - etap III - budowa szatni kontenerowej";
+ const row=(url:string,label=title)=>`<li><a href="/${url}">${label}</a></li>`;
+ const year=(label:string,rows:string)=>`<li><a href="/${label}rok.html"><span>${label} rok</span></a><ul>${rows}</ul></li>`;
+ const menu=(rows:string,parent="/przetargi.html",label="Przetargi")=>`<ul><li><a href="${parent}"><span>${label}</span></a><ul>${rows}</ul></li></ul>`;
+ const historical=menu(year("2020",row(lipie,title+".")));
+ // Exact visible structure and document identity from official index SHA-256 e288b28f6b0e671080c6f1ffd84a5c9b7339703ae3f87c73b6acabd36fcab9f2.
+ const content=(rows:string,label="2020rok:")=>`<div class="site wysiwyg -clearafter"><h6>${label}</h6><ul>${rows}</ul></div>`;
+ const out=parseLocalBipIndex(historical+content(row(lipie)+row("new","Budowa kanalizacji w Łeknie")),source,scope,now);
+ expect(out.leads.map(x=>x.url.split("/").at(-1))).toEqual(["new"]);
+ expect(out.excludedArchived).toBe(1);expect(out.archiveEvidence[0]).toMatchObject({url:"https://bip.ryczywol.pl/"+lipie,evidence:"Treść indeksu Ryczywołu: 2020 rok (zgodna karta w menu zamówień)"});
+ const preserve=[
+  historical+content(row(lipie))+`<section><h2>Aktualne</h2>${row(lipie)}</section>`,
+  historical+content(row(lipie,"Remont świetlicy w Lipie – nowe postępowanie")),
+  historical+content(row(lipie),"2021rok:"),
+  historical+content(row(lipie),"2025rok:"),
+  historical+content(row(lipie),"2027rok:"),
+  historical+content(row(lipie,title+" termin składania ofert: 05.01.2027")),
+  historical+content(row(lipie,title+" termin składania ofert: 31.02.2027")),
+  menu(year("2020",row(lipie,title+" termin składania ofert: 05.01.2027")))+content(row(lipie,title+" termin składania ofert: 05.01.2027")),
+  menu(year("2020",row(lipie,title+" termin składania ofert: 31.02.2027")))+content(row(lipie,title+" termin składania ofert: 31.02.2027")),
+  menu(year("2020",`<li><a href="/section">Inne</a><ul>${row(lipie,title+".")}</ul></li>`))+content(row(lipie)),
+  historical+content(`<li><a href="/${lipie}">${title}</a> <a href="/new">Budowa kanalizacji w Łeknie</a></li>`),
+  historical+content(row(lipie))+`<section><h2>Aktualne</h2>${row(lipie,title+" termin składania ofert: 05.01.2027")}</section>`,
+  menu(year("2020",row(lipie,title+".")),"/zamowienia-publiczne-ponizej-30-tys-euro.html","Zamówienia Publiczne poniżej 170 000 zł")+content(row(lipie)),
+  year("2020",row(lipie,title+"."))+content(row(lipie)),
+  historical+`<div class="content"><h6>2020rok:</h6><ul>${row(lipie)}</ul></div>`,
+  historical+`<div class="site wysiwyg -clearafter"><h6>2020rok:</h6><ul>${row(lipie)}</ul><h6>Aktualne</h6></div>`,
+  historical+`<div class="site wysiwyg -clearafter"><h6>2020rok:</h6><p>Termin składania ofert: 05.01.2027</p><ul>${row(lipie)}</ul></div>`,
+ ];
+ for(const markup of preserve)expect(parseLocalBipIndex(markup,source,scope,now).leads.some(x=>x.url.endsWith(lipie)),markup.slice(-400)).toBe(true);
+ expect(parseLocalBipIndex(historical+content(row(lipie)),{...source,procurementUrl:"https://bip.example.org/przetargi.html"},scope,now).leads.some(x=>x.url.endsWith(lipie))).toBe(true);
+});

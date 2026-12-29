@@ -56,9 +56,37 @@ function pastDatedOutcome(value:string,today:string){
 }
 const hiddenMarkup=/\b(?:hidden|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden)\b/iu;
 type IndexGroup={start:number;end:number;evidence:string};
+// A bare year in the Ryczywół content is useful only when the exact same card
+// is independently present in that year's proven procurement menu.
+const historicalCardKey=(year:string,url:URL,title:string)=>JSON.stringify([year,url.href,title.replace(/\.$/u,"").trim()]);
+// One anchor in each direct list item; no nested lists, extra controls or text.
+function flatCardAnchors(inner:string):RegExpMatchArray[]|null{
+ const rowPattern=/<li\b[^>]{0,1000}>([\s\S]{0,2100}?)<\/li\s*>/giu;
+ const rows=[...inner.matchAll(rowPattern)],anchors=[...inner.matchAll(anchorPattern)];
+ if(!rows.length||rows.length>80||rows.length!==anchors.length||inner.replace(rowPattern,"").trim())return null;
+ if(rows.some(row=>[...row[1].matchAll(anchorPattern)].length!==1||row[1].replace(anchorPattern,"").trim()))return null;
+ return anchors;
+}
+function ryczywolHistoricalContent(entry:{tag:string;bodyStart:number;attrs:string},body:string,heading:RegExpMatchArray|undefined|null,label:string,base:string,today:string,proof:Set<string>):IndexGroup[]{
+ if(!proof.size||entry.tag!=="div"||heading?.[1].toLowerCase()!=="h6")return [];
+ const cls=entry.attrs.match(/(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)')/iu);
+ const classes=(cls?.[1]??cls?.[2]??"").trim().split(/\s+/u);
+ if(classes.length!==3||!["site","wysiwyg","-clearafter"].every(c=>classes.includes(c)))return [];
+ const year=/^(20\d{2})\s*rok\s*:\s*$/iu.exec(label)?.[1];
+ if(!year||Number(year)>Number(today.slice(0,4))-2)return [];
+ // Exact visible site content: one flat list of individually identifiable links.
+ // Mixed content, adjacent deadline text and multi-link list items remain uncertain.
+ const list=body.slice(heading[0].length).match(/^\s*<ul\b[^>]{0,1000}>([\s\S]{0,22000}?)<\/ul\s*>\s*$/iu);
+ if(!list)return [];
+ if(!flatCardAnchors(list[1]))return [];
+ return [...body.matchAll(anchorPattern)].flatMap(a=>{
+  const url=target(a[1]??a[2],base),title=clean(a[3]);if(!url||url.hostname!==new URL(base).hostname||!proof.has(historicalCardKey(year,url,title)))return [];
+  return [{start:entry.bodyStart+a.index!,end:entry.bodyStart+a.index!+a[0].length,evidence:"Treść indeksu Ryczywołu: "+year+" rok (zgodna karta w menu zamówień)"}];
+ });
+}
 // Exact, balanced bounded group, not a document-global year or adjacent heading.
 // A nested heading makes the outer label ambiguous: leave its entries reviewable.
-function archiveGroups(markup:string,today:string):IndexGroup[]{
+function archiveGroups(markup:string,today:string,base:string,proof:Set<string>):IndexGroup[]{
  const result:IndexGroup[]=[],stack:{tag:string;start:number;bodyStart:number;attrs:string}[]=[];
  const year=Number(today.slice(0,4));
  const tags=/<(\/?)(section|nav|article|div|ul|ol|li|table)\b((?:"[^"]*"|'[^']*'|[^'">]){0,1600})>/giu;
@@ -74,6 +102,7 @@ function archiveGroups(markup:string,today:string):IndexGroup[]{
   const aria=entry.attrs.match(/(?:^|\s)aria-label\s*=\s*(?:"([^"]{1,160})"|'([^']{1,160})')/iu);
   const label=heading?clean(heading[2]):aria?clean(aria[1]??aria[2]):"";
   if(!label||/<(?:h[1-6]|legend|caption)\b|\baria-label\s*=/iu.test(body.slice(heading?.[0].length??0)))continue;
+  result.push(...ryczywolHistoricalContent(entry,body,heading,label,base,today,proof));
   const archive=/^(?:archiwum(?:\s+(?:zamówień publicznych|przetargów|postępowań))?|(?:zamówienia publiczne|przetargi|postępowania)\s*[-–:]?\s*archiwum)(?:\s*[-–:]?\s*(?:rok\s+)?(20\d{2}))?$/iu.exec(label);
   const oldSection=/^(?:zamówienia publiczne|przetargi|postępowania)\s*[-–:]?\s*(?:rok\s+)?(20\d{2})$/iu.exec(label);
   // A dated procurement section is quarantined only if clearly historical (not last year).
@@ -89,8 +118,9 @@ function archiveGroups(markup:string,today:string):IndexGroup[]{
 // Ryczywół publishes historical procurement cards in duplicated nested navigation lists.
 // A bare year label alone is insufficient: require its exact same-host category link
 // beneath a procurement-labelled parent, then accept the same year-link in mirrored lists.
-function ryczywolArchiveNavigation(markup:string,base:string,today:string):IndexGroup[]{
- if(new URL(base).hostname!=="bip.ryczywol.pl")return [];
+function ryczywolArchiveNavigation(markup:string,base:string,today:string):{groups:IndexGroup[];proof:Set<string>}{
+ const index=new URL(base),proof=new Set<string>();
+ if(index.hostname!=="bip.ryczywol.pl")return {groups:[],proof};
  const year=Number(today.slice(0,4)),stack:{tag:string;start:number;bodyStart:number;attrs:string}[]=[],candidates:{key:string;group:IndexGroup;proven:boolean}[]=[];
  const tags=/<(\/?)(li|ul|ol)\b((?:"[^"]*"|'[^']*'|[^'">]){0,1600})>/giu;
  const leadingAnchor=/^\s*<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]{1,600}?)<\/a>\s*<(?:ul|ol)\b/iu;
@@ -108,8 +138,16 @@ function ryczywolArchiveNavigation(markup:string,base:string,today:string):Index
   let parentUrl:URL|null=null;try{if(parentHead)parentUrl=new URL((parentHead[1]??parentHead[2]).replace(/&amp;/g,"&"),base);}catch{/* Malformed parent link is not evidence. */}
   const proven=parentHead&&parentUrl?.protocol==="https:"&&!parentUrl.username&&!parentUrl.password&&!parentUrl.port&&!parentUrl.hash&&parentUrl.hostname===url.hostname&&(/^(?:przetargi|zamówienia publiczne poniżej 170 000 zł)$/iu.test(clean(parentHead[3])))&&["/przetargi.html","/zamowienia-publiczne-ponizej-30-tys-euro.html"].includes(parentUrl.pathname);
   candidates.push({key:url.href,group:{start:entry.bodyStart+head[0].length,end:at,evidence:"Menu zamówień Ryczywołu: "+label},proven:Boolean(proven)});
+  // Only cards under the same exact Przetargi index constitute content proof.
+  // Mirrored menus or the distinct low-value procurement menu cannot prove it.
+  if(proven&&index.pathname==="/przetargi.html"&&parentUrl?.href===index.href){
+   const flat=body.slice(head[0].length).match(/^[^>]{0,1000}>([\s\S]{0,22000}?)<\/(ul|ol)\s*>\s*$/iu);
+   if(flat&&head[0].toLowerCase().endsWith("<"+flat[2].toLowerCase()))for(const a of flatCardAnchors(flat[1])??[]){
+    const card=target(a[1]??a[2],base);if(card&&card.hostname===index.hostname)proof.add(historicalCardKey(m[1],card,clean(a[3])));
+   }
+  }
  }
- const confirmed=new Set(candidates.filter(c=>c.proven).map(c=>c.key));return candidates.filter(c=>confirmed.has(c.key)).map(c=>c.group);
+ const confirmed=new Set(candidates.filter(c=>c.proven).map(c=>c.key));return {groups:candidates.filter(c=>confirmed.has(c.key)).map(c=>c.group),proof};
 }
 type IndexRowEvidence={start:number;end:number;closed:boolean;archive:string|null;deadline:{date:string;evidence:string}|null;ambiguous:boolean};
 // Same bounded, single-link table row only. Never transfer an adjacent row's date or status.
@@ -132,7 +170,7 @@ export function parseLocalBipIndex(html:string,source:{id:string;name:string;pro
  // Only visible anchor labels. No script, contact, attachment content or external card fetch.
  const markup=html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,"");
  const links=new Set<string>(),leads=new Map<string,BipIndexLead>(),archived=new Map<string,BipArchiveEvidence>();let hasPlatformLink=false,limited=false,excludedNonProcurement=0,excludedClosed=0;
- const today=localDay(now),rows=rowEvidence(markup,today),groups=[...archiveGroups(markup,today),...ryczywolArchiveNavigation(markup,source.procurementUrl,today)].sort((a,b)=>a.start-b.start||b.end-a.end);let rowIndex=0,groupIndex=0;let activeGroups:IndexGroup[]=[];
+ const today=localDay(now),rows=rowEvidence(markup,today),navigation=ryczywolArchiveNavigation(markup,source.procurementUrl,today),groups=[...archiveGroups(markup,today,source.procurementUrl,navigation.proof),...navigation.groups].sort((a,b)=>a.start-b.start||b.end-a.end);let rowIndex=0,groupIndex=0;let activeGroups:IndexGroup[]=[];
  for(const a of markup.matchAll(anchorPattern)){
   while(rowIndex<rows.length&&rows[rowIndex].end<=a.index!)rowIndex++;
   const row=rows[rowIndex]?.start<=a.index!&&a.index!<rows[rowIndex].end?rows[rowIndex]:undefined;
