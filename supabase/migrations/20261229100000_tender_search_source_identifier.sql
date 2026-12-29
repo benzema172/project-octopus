@@ -1,0 +1,49 @@
+-- Exact BZP/TED publication number search across existing list/map/agenda filters.
+create or replace function public.tender_intent_reason(p_workspace uuid,p_case uuid,p_as_of timestamptz,p_query text,p_title text,p_reference text,p_buyer text,p_location text)
+returns text language plpgsql stable security invoker set search_path=pg_catalog as $$
+declare q text:=public.tender_intent_normalize(p_query); pattern text; doc record; normalized text;
+begin
+ if p_query='' then return ''; end if;
+ -- Publication numbers are source identifiers, not procedure references.
+ -- Match the complete identifier only, with the same case/workspace/snapshot
+ -- constraints as the caller. Normal text search pays no extra table lookup.
+ if (upper(p_query) ~ '^[0-9]{4}/BZP [0-9]{8}/[0-9]{2}$' or p_query ~ '^[0-9]{1,8}-[0-9]{4}$')
+    and exists(select 1 from public.tender_cases c
+     where c.id=p_case and c.workspace_id=p_workspace and c.created_at<=p_as_of
+       and c.source=case when upper(p_query) ~ '^[0-9]{4}/BZP ' then 'bzp' else 'ted' end
+       and c.external_id=upper(p_query))
+ then return 'Dokładny numer ogłoszenia źródłowego'; end if;
+
+ if strpos(lower(concat_ws(' ',p_title,p_reference,p_buyer,p_location)),lower(p_query))>0 then return 'Dopasowanie dosłowne w danych ogłoszenia'; end if;
+ if length(q)<3 or length(p_query)>100 then return null; end if;
+ -- Preserve punctuation-sensitive identifiers: normalized search only for words.
+ if p_query ~ '[^A-Za-z0-9ĄĆĘŁŃÓŚŹŻąćęłńóśźż ]' then return null; end if;
+ if strpos(' '||public.tender_intent_normalize(concat_ws(' ',p_title,p_reference,p_buyer,p_location))||' ',' '||q||' ')>0 then return 'Dopasowanie bez polskich znaków w danych ogłoszenia'; end if;
+ -- Explicit closed vocabulary. A compound query is never relaxed into OR.
+ pattern:=case
+ when q in ('wodociag','wodociagi','siec wodociagowa','przylacza wodne') then '(wodociag[a-z]*|siec[a-z]* wodn[a-z]*|przylacz[a-z]* wod[a-z]*)'
+ when q in ('kanalizacja','kanalizacja sanitarna','siec kanalizacyjna','sanitarna') then '(kanalizacj[a-z]* (sanitar[a-z]*|sciek[a-z]*)|siec[a-z]* kanalizac[a-z]*|kolektor[a-z]* sanitarn[a-z]*|odprowadz[a-z]* sciek[a-z]*)'
+ when q in ('wentylacja','hvac','klimatyzacja') then '(wentylacj[a-z]*|klimatyzacj[a-z]*|rekuperacj[a-z]*|centr[a-z]* wentylac[a-z]*)'
+ when q in ('elektryka','instalacje elektryczne','elektroenergetyka') then '(instalacj[a-z]* elektryczn[a-z]*|elektroenergetyczn[a-z]*|rozdzielni[a-z]* elektryczn[a-z]*)'
+ when q in ('roboty ziemne','wykopy','wykop','odwodnienie wykopow') then '(robot[a-z]* ziemn[a-z]*|wykop[a-z]*|odwodni[a-z]* wykop[a-z]*|iglofiltr[a-z]*)'
+ when q in ('cieplownictwo','ogrzewanie','instalacje grzewcze') then '(ogrzew[a-z]*|cieplown[a-z]*|instalacj[a-z]* grzewcz[a-z]*|wezel[a-z]* ciepln[a-z]*|pompa[a-z]* ciepl[a-z]*|pomp[a-z]* ciepl[a-z]*)'
+ when q in ('swiatlowod','swiatlowody','telekomunikacja') then '(swiatlowod[a-z]*|telekomunikacyjn[a-z]*|kanalizacj[a-z]* kablow[a-z]*)'
+ when q in ('roboty drogowe','bruk','brukarstwo','kostka brukowa') then '(robot[a-z]* drogow[a-z]*|nawierzchni[a-z]* jezdn[a-z]*|kostk[a-z]* brukow[a-z]*|brukarsk[a-z]*)'
+ else null end;
+ if pattern is not null and public.tender_intent_normalize(p_title) ~ ('(^| )'||pattern||'( |$)') then return 'Powiązane słownictwo branżowe w tytule'; end if;
+ -- Only saved excerpts in the authenticated case/workspace; latest version by
+ -- exact title at snapshot, no tender notes, no assumption of actual scope.
+ for doc in select d.title,d.content_excerpt from public.tender_documents d
+  where d.workspace_id=p_workspace and d.tender_id=p_case and d.created_at<=p_as_of and d.content_excerpt is not null
+   and not exists(select 1 from public.tender_documents newer where newer.workspace_id=p_workspace and newer.tender_id=p_case and newer.title=d.title and newer.created_at<=p_as_of and (newer.version,newer.created_at,newer.id)>(d.version,d.created_at,d.id))
+  order by d.created_at desc,d.id desc limit 40
+ loop
+  normalized:=public.tender_intent_normalize(left(doc.content_excerpt,20000));
+  if strpos(' '||normalized||' ',' '||q||' ')>0 then return 'Fraza w zapisanym wyciągu: '||left(doc.title,120); end if;
+  if pattern is not null and normalized ~ ('(^| )'||pattern||'( |$)') then return 'Powiązane słownictwo w zapisanym wyciągu: '||left(doc.title,120); end if;
+ end loop;
+ return null;
+end;
+$$;
+revoke all on function public.tender_intent_reason(uuid,uuid,timestamptz,text,text,text,text,text) from public,anon,authenticated;
+grant execute on function public.tender_intent_reason(uuid,uuid,timestamptz,text,text,text,text,text) to service_role;
