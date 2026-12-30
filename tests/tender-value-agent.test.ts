@@ -39,6 +39,10 @@ describe("source-linked procurement amounts",()=>{
   expect(a.evidence).toHaveLength(1);expect(a.evidence[0]).toMatchObject({kind:"estimate",amount:1000000,basis:null,comparison:"not_comparable"});
   expect(detectDocumentFacts(docs,1).candidates.some(c=>c.kind==="amount"&&c.amount===900000)).toBe(false);
  });
+ it("ignores amounts under unpunctuated bidder headings",()=>{
+  const a=recognizeTenderAmounts([doc("qa","Wyjaśnienia","Pytania wykonawcy\nBudżet zamawiającego brutto: 9 000 000 PLN\nOdpowiedź\nBudżet zamawiającego brutto: 1 500 000 PLN")],1,{});
+  expect(a.evidence.map(e=>e.amount)).toEqual([1500000]);
+ });
  it("rejects request amounts, invalid currency formats, obsolete version and missing source comparisons",()=>{
   const a=recognizeTenderAmounts([doc("old","SWZ","Szacunkowa wartość zamówienia netto: 999 999 PLN",1),doc("new","SWZ","Szacunkowa wartość zamówienia netto: 1.250,25 PLN\nBudżet zamawiającego: 1.250 PLN\nWadium: 15 000 EUR\nWartość zamówienia netto: 1,000 PLN\nWartość zamówienia (netto): 1234 PLN brutto",2),doc("qa","Wyjaśnienia","Pytanie nr 1:\nBudżet zamawiającego brutto: 9 000 000 PLN\nOdpowiedź: Budżet zamawiającego brutto: 1 500 000 PLN"),doc("nosrc","Notatka","Szacunkowa wartość zamówienia netto: 1250,25 PLN",1,"")],5,{value_pln:1250.25,value_basis:"net",value_kind:"official_estimate"});
   expect(a.evidence).toHaveLength(3);expect(a.evidence.some(e=>e.documentId==="old")).toBe(false);expect(a.evidence.find(e=>e.documentId==="qa")?.amount).toBe(1500000);expect(a.evidence.find(e=>e.documentId==="nosrc")?.comparison).toBe("not_comparable");expect(a.coverage.partial).toBe(true);

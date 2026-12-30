@@ -43,6 +43,12 @@ describe("source-bound deadline analysis",()=>{
   expect(a.evidence.find(e=>e.kind==="offer")?.quote).toContain("Odpowiedź nr 1:");
   expect(detectDocumentFacts(docs,1).candidates.some(c=>c.kind==="date")).toBe(false);
  });
+ it("keeps standalone bidder and buyer headings separate",()=>{
+  const text="Pytanie\nTermin składania ofert: 05.01.2027 09:00\nOdpowiedź\nTermin składania ofert: 12.01.2027 09:00\nPytania wykonawcy\nTermin otwarcia ofert: 05.01.2027 09:15\nOdpowiedzi zamawiającego\nTermin otwarcia ofert: 12.01.2027 09:15";
+  const a=recognizeTenderDates([doc("d","Wyjaśnienia SWZ",text)],1,{});
+  expect(a.evidence).toHaveLength(2);expect(a.evidence.every(e=>e.value.day==="2027-01-12")).toBe(true);
+  for(const e of a.evidence)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+ });
  it("rejects invalid date, ambiguous DST, fake requested change, and incomplete coverage",()=>{
   const a=recognizeTenderDates([doc("d","SWZ","Termin składania ofert: 31.02.2027 09:00\nTermin otwarcia ofert: 28.03.2027 02:30\nTermin wizji lokalnej: 31.10.2027 02:30\nTermin zadawania pytań: 05.01.2027?\nTermin związania ofertą: 25.01.2027"),doc("empty","Projekt","")],3,{});
   expect(a.evidence).toHaveLength(1);expect(a.evidence[0].kind).toBe("binding");expect(a.coverage.partial).toBe(true);
