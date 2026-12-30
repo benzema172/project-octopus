@@ -32,26 +32,32 @@ const action=/\b(?:nalezy|wymaga\w*|musi|musza|powin\w*|wykon\w*|przeprowadz\w*|
 const conditional=/\b(?:jezeli|jesli|w razie|w przypadku|w miare potrzeb|ewentualn\w*|w zaleznosci|o ile|moze|dopuszcza\w*|opcjonaln\w*|lub|albo)\b/u;
 const negative=/\b(?:nie wymaga\w*|nie (?:jest|sa) wymagane|nie (?:jest|sa) konieczn\w*|nie nalezy|nie wykon\w*|nie przewiduje\w*|nie obejmuje|bez koniecznosci|poza zakresem|nie dotyczy)\b/u;
 const exclude=/\b(?:referencj\w*|wykaz robot|warunki udzialu|przyklad\w*|przed zmiana|dotychczas\w*|historyczn\w*)\b/u;
-export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;strength:"explicit"|"price_scope"|"conditional"|"negative"|"mention"};
+export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;priceScopeHeader?:{offset:number;quote:string;page:number};strength:"explicit"|"price_scope"|"conditional"|"negative"|"mention"};
 export type TechRowClue={id:string;label:string;state:"priced"|"pending"|"zero"|"component_missing";source:EstimateRow["source"];lineCost:number|null;quantity:number;unit:string};
 export type TechReview={key:TechKey;label:string;guidance:string;evidence:TechEvidence[];evidenceCount:number;rows:TechRowClue[];rowCount:number;state:"candidate"|"pending"|"no_match"|"context_only"|"no_estimate"};
 export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:readonly EstimateRow[],priced:readonly EstimateLine[],history?:{total:number|null;partial:boolean}){
  const inv=documentInventory(documents,history),selected=inv.packages.flatMap(p=>p.latest&&p.type&&["project","st","opz","clarifications"].includes(p.type)?[{...p.latest,version:p.max!,kind:p.type}]:[]),pass=collectLocalDocumentPassages(selected);
  const found=new Map<TechKey,TechEvidence[]>(rules.map(([k])=>[k,[]])),seen=new Set<string>();let clipped=false;
  for(const d of selected.slice(0,75)){if(!d.content_excerpt?.trim())continue;const raw=d.content_excerpt.slice(0,CHAT_MAX_DOCUMENT_CHARS);
-  let priceHeader:number|null=null,priceLines=0;
+  let priceHeader:number|null=null,priceHeaderQuote="",priceLines=0;
   for(const l of amountContextLines(raw)){if(!l.amountEligible||(d.kind==="clarifications"&&!l.answerBlock)||l.quote.length>500||l.quote.length<10||l.text.includes("?")){if(l.quote.length>500)clipped=true;priceHeader=null;priceLines=0;continue;}const n=norm(l.text);if(exclude.test(n)){priceHeader=null;priceLines=0;continue;}
    // Explicit specification price-scope lists can require a cost allowance even
    // when the bullet lacks a verb. Do not equate allowance with unconditional work.
-   if(d.kind==="st"&&/^cena (?:ryczaltowa |jednostkowa )?(?:wykonania|robot) [^:]{1,140} obejmuje(?: miedzy innymi| m\.in\.| w szczegolnosci)?\s*:\s*$/u.test(n)&&!negative.test(n)&&!conditional.test(n)){priceHeader=l.offset;priceLines=0;continue;}
+   if(d.kind==="st"&&/^cena (?:ryczaltowa |jednostkowa )?(?:wykonania|robot) [^:]{1,140} obejmuje(?: miedzy innymi| m\.in\.| w szczegolnosci)?\s*:\s*$/u.test(n)&&!negative.test(n)&&!conditional.test(n)){priceHeader=l.offset;priceHeaderQuote=l.quote;priceLines=0;continue;}
    const bullet=/^[•–—-]\s+\S/u.test(l.quote);
    if(!bullet){priceHeader=null;priceLines=0;}else priceLines++;
    const range=priceHeader!==null&&priceLines<=12?raw.slice(priceHeader,l.offset+l.quote.length):null;
-   const priceScope=range!==null&&range.length<=500&&!negative.test(n)&&!range.includes("\n[Strona")&&!range.includes("\nPDF strona");
-   if(range!==null&&range.length>500)clipped=true;
+   const sameList=range!==null&&!negative.test(n)&&!range.includes("\n[Strona")&&!range.includes("\nPDF strona");
+   const contiguous=sameList&&range!.length<=500;
+   // Long, bounded lists retain two exact citations rather than truncating or
+   // joining non-contiguous text. Require verified same-page native provenance.
+   const headerPage=priceHeader!==null&&range!==null&&range.length>500&&range.length<=1800?localDocumentPageAt(d,priceHeader,priceHeaderQuote):null;
+   const split=sameList&&range!.length>500&&headerPage!==null&&localDocumentPageAt(d,l.offset,l.quote)===headerPage;
+   const priceScope=contiguous||split;
+   if(range!==null&&range.length>500&&!split)clipped=true;
    for(const [key,,pattern] of rules){if(!pattern.test(n))continue;const old=found.get(key)!;if(old.length>=36){clipped=true;continue;}const k=d.id+":"+key+":"+l.quote;if(seen.has(k))continue;seen.add(k);
-    const quote=priceScope?range!:l.quote,offset=priceScope?priceHeader!:l.offset;
-    old.push({id:d.id+":"+l.offset+":"+key,documentId:d.id,title:d.title,version:d.version,page:localDocumentPageAt(d,offset,quote),offset,quote,sourceUrl:chatDocumentLink(d.source_url),strength:negative.test(n)?"negative":priceScope?"price_scope":conditional.test(n)?"conditional":action.test(n)?"explicit":"mention"});
+    const quote=contiguous?range!:l.quote,offset=contiguous?priceHeader!:l.offset;
+    old.push({id:d.id+":"+l.offset+":"+key,documentId:d.id,title:d.title,version:d.version,page:localDocumentPageAt(d,offset,quote),offset,quote,sourceUrl:chatDocumentLink(d.source_url),...(split?{priceScopeHeader:{offset:priceHeader!,quote:priceHeaderQuote,page:headerPage!}}:{}),strength:negative.test(n)?"negative":priceScope?"price_scope":conditional.test(n)?"conditional":action.test(n)?"explicit":"mention"});
    }
   }
  }

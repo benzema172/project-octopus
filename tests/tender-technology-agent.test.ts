@@ -76,3 +76,19 @@ it("checks source-bound spoil haulage and disposal separately, including bundled
  const negative=reviewTechnologicalWorks([doc("x","Projekt","Nie przewiduje się transportu urobku.\nJeśli konieczne, wykonać utylizację gruntu.\nNależy zapewnić transport materiałów.")],[],[]);
  expect(negative.items.length).toBe(2); expect(negative.items.every(x=>x.state==="context_only")).toBe(true);
 });
+it("keeps long price scope lists as two exact same-page citations, not a joined quote",()=>{
+ const head="Cena ryczałtowa wykonania kanalizacji obejmuje między innymi:";
+ const fillers=Array.from({length:7},(_,i)=>"• pozycja "+i+" wraz ze wszystkimi materiałami pomocniczymi i wykonaniem robót zgodnych z dokumentacją,").join("\n");
+ const bullet="• zagęszczanie gruntu w wykopach,";
+ const raw="[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; wybrane zapisy ze stron 14 i 15.]\nPDF strona 14, pkt 9 – Rozliczenie\n"+head+"\n"+fillers+"\n"+bullet;
+ const check=(s:string)=>reviewTechnologicalWorks([doc("x","STWiORB.pdf",s)],[],[]).items.find(x=>x.key==="compaction")!;
+ const e=check(raw).evidence[0];
+ expect(e).toMatchObject({strength:"price_scope",page:14,quote:bullet,priceScopeHeader:{page:14,quote:head}});
+ expect(raw.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+ expect(raw.slice(e.priceScopeHeader!.offset,e.priceScopeHeader!.offset+e.priceScopeHeader!.quote.length)).toBe(head);
+ expect(check(raw.replace(bullet,"PDF strona 15 – Następny rozdział\n"+bullet)).state).toBe("context_only");
+ expect(check(raw.replace(bullet,"Nowy rozdział\n"+bullet)).state).toBe("context_only");
+ expect(check(raw.replace(bullet,"• nie przewiduje się zagęszczania gruntu w wykopach,")).evidence[0].strength).toBe("negative");
+ expect(check(raw.replace(fillers,Array.from({length:13},()=> "• pozycja dodatkowa przy robotach,").join("\n"))).state).toBe("context_only");
+ expect(check(raw.replace(fillers,Array.from({length:9},()=> "• "+ "x".repeat(210)+",").join("\n"))).state).toBe("context_only");
+});
