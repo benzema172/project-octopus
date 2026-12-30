@@ -42,3 +42,9 @@ describe("technical parameter dictionary",()=>{
   expect(analyzeTechnicalParameters([long])).toMatchObject({rows:[],truncated:1});
  });
 });
+
+it("uses the same selected physical page and exact row offset as document search",()=>{
+ const a=doc("a","Projekt.pdf","[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; test]\nPDF strona 24 – Rura A1 – DN 110\nPDF strona 30 – Rura A2 – PN 16");
+ const r=analyzeTechnicalParameters([a]);expect(r.extracted).toBe(2);
+ for(const row of r.rows)for(const e of row.evidence){expect(e.page).toBe(e.subject==="Rura A1"?24:30);expect(a.content_excerpt.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);}
+});

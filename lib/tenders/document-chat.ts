@@ -1,3 +1,4 @@
+import {documentContentSections} from "./document-page-evidence";
 /** Extractive document question answering: never generate unsupported claims or page numbers. */
 export type ChatDocument = {id:string;title:string;version?:number|string|null;source_url?:string|null;content_excerpt?:string|null};
 export type DocumentCitation={id:number;documentId:string;title:string;version:number|null;sourceUrl:string|null;quote:string;offset:number;score:number;pageLabel?:number};
@@ -22,24 +23,18 @@ export function searchDocumentExcerpts(question:string,docs:readonly ChatDocumen
   let readable=0,truncated=0;
   for(const d of current){const raw=d.content_excerpt;if(typeof raw!=="string"||!raw.trim())continue;readable++;if(raw.length>MAX_DOCUMENT_CHARS)truncated++;
     const excerpt=raw.slice(0,MAX_DOCUMENT_CHARS);
-    // Only the stored extraction's explicit page markers; never infer a page from the offset.
-    const nativePdf=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/.test(excerpt)&&/\.pdf$/i.test(d.title);
-    const ocrHeader=excerpt.match(/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/);
-    const localPdfOcr=excerpt.match(/^\[Wyciąg OCR: strona ([1-9]\d{0,2})\/([1-9]\d{0,2}) \(z PDF\); SHA-256 PDF: [a-f0-9]{64}; PDFium i Tesseract lokalnie \(pol\+eng\);/);
-    const ocr=ocrHeader??localPdfOcr;
-    let pageLabel=ocr&&Number(ocr[1])<=Number(ocr[2])&&Number(ocr[2])<=200?Number(ocr[1]):undefined;
-    if(nativePdf)pageLabel=undefined;
-    // Split paragraphs into exact, contiguous chunks, retaining original character offsets.
-    for(const match of excerpt.matchAll(/[^\r\n]+/gu)){
-      const line=match[0];const marker=nativePdf?line.match(/^\[Strona ([1-9]|1\d|20)\]$/):null;
-      if(marker){const next=Number(marker[1]);pageLabel=pageLabel===undefined||next>pageLabel?next:undefined;continue;}
-      if(match.index===0&&(nativePdf||ocr))continue;
+    // Use the same exact, bounded physical-page evidence as the semantic reader.
+    for(const section of documentContentSections(d,excerpt)){
+      const pageLabel=section.pageLabel;
+      for(const match of excerpt.slice(section.start,section.end).matchAll(/[^\r\n]+/gu)){
+        const line=match[0];
       for(let p=0;p<line.length;){
         let end=Math.min(p+MAX_QUOTE,line.length);if(end<line.length){const boundary=line.lastIndexOf(" ",end);if(boundary>p+MAX_QUOTE/2)end=boundary;}
-        const chunk=line.slice(p,end),quote=chunk.trim(),offset=(match.index??0)+p+chunk.indexOf(quote);
+        const chunk=line.slice(p,end),quote=chunk.trim(),offset=section.start+(match.index??0)+p+chunk.indexOf(quote);
         p=end;while(p<line.length&&/\s/u.test(line[p]))p++;
         if(quote.length<5)continue;const hay=terms(quote);const hits=wanted.filter(t=>hay.includes(t)).length;
         if(!hits)continue;findings.push({documentId:d.id,title:d.title,version:chatDocumentVersion(d),sourceUrl:chatDocumentLink(d.source_url),quote,offset,score:hits,...(pageLabel!==undefined?{pageLabel}:{})});
+      }
       }
     }
   }

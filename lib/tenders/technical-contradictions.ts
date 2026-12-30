@@ -1,3 +1,4 @@
+import {documentContentSections} from "./document-page-evidence";
 import {chatDocumentVersion,chatDocumentLink,type ChatDocument} from "./document-chat";
 
 export const TECHNICAL_DOCUMENT_LIMIT=60;
@@ -10,24 +11,17 @@ const normalize=(s:string)=>s.normalize("NFC").toLocaleLowerCase("pl-PL").replac
 const rowPattern=/^(.{3,140}?)\s*(?:\||[–—]|\s-\s|:)\s*(DN|PN|długość|szerokość|wysokość|grubość|ilość|powierzchnia|objętość)\s*[:=]?\s*(\d{1,8}(?:[,.]\d{1,4})?)\s*(mm|cm|m²|m2|m³|m3|m|szt\.?|bar)?\s*$/iu;
 export type TechnicalEvidence={documentId:string;title:string;version:number;sourceUrl:string|null;page?:number;line:number;offset:number;quote:string;subject:string;parameter:Parameter;value:string;unit:string;canonical:number};
 export type TechnicalRow={key:string;subject:string;parameter:string;state:"difference"|"agreement"|"ambiguous";evidence:TechnicalEvidence[];evidenceCount:number};
-const nativeHeader=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/;
-const ocrHeader=/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/;
-const localOcr=/^\[Wyciąg OCR: strona ([1-9]\d{0,2})\/([1-9]\d{0,2}) \(z PDF\); SHA-256 PDF: [a-f0-9]{64}; PDFium i Tesseract lokalnie \(pol\+eng\);/;
 function extract(d:ChatDocument,version:number){
- const raw=d.content_excerpt??"",native=nativeHeader.test(raw)&&/\.pdf$/i.test(d.title);
- const header=ocrHeader.exec(raw)??localOcr.exec(raw);
- const marker=/^\[Strona ([1-9]|1\d|20)\][\t ]*\r?$/gm;
- const pages=native?[...raw.matchAll(marker)]:[];
- const ordered=pages.every((m,i)=>i===0||Number(m[1])>Number(pages[i-1][1]));
- let page=header&&Number(header[1])<=Number(header[2])&&Number(header[2])<=200?Number(header[1]):undefined;
+ const raw=d.content_excerpt??"",sections=documentContentSections(d,raw.slice(0,TECHNICAL_CHAR_LIMIT));
  const evidence:TechnicalEvidence[]=[];let line=0,offset=0;
  for(const part of raw.split("\n")){
   line++;const start=offset;offset+=part.length+1;
   if(start>=TECHNICAL_CHAR_LIMIT)break;
   // Do not compare a partially cut line or long wrapped paragraph.
   if(start+part.length>TECHNICAL_CHAR_LIMIT||part.length>240||(raw.length>=TECHNICAL_CHAR_LIMIT&&start+part.length>=TECHNICAL_CHAR_LIMIT))continue;
-  const quote=part.trim(),mPage=native?quote.match(/^\[Strona ([1-9]|1\d|20)\]$/):null;
-  if(mPage){page=ordered?Number(mPage[1]):undefined;continue;}
+  const section=sections.find(x=>x.start<start+part.length&&x.end>=start+part.length);
+  if(!section)continue;
+  const quote=part.slice(Math.max(section.start-start,0)).trim(),page=section.pageLabel;
   const m=rowPattern.exec(quote);if(!m)continue;
   const subject=m[1].trim(),kind=parameter[normalize(m[2])],unit=normalize(m[4]??""),value=m[3],number=Number(value.replace(",","."));
   // Generic labels and dimensions of different objects are not matched. A stable,

@@ -35,3 +35,10 @@ describe("technical discrepancy matrix",()=>{
   expect(analyzeTechnicalContradictions(list)).toMatchObject({capped:true,missing:TECHNICAL_DOCUMENT_LIMIT});
  });
 });
+
+it("keeps selected native PDF pages and accurate quote offsets",()=>{
+ const a=doc("a","Projekt.pdf","[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; test]\nPDF strona 24 – Rura A1 – DN 110");
+ const b=doc("b","Przedmiar.pdf","[Wyciąg z lokalnego pliku; SHA-256: "+"b".repeat(64)+"; test]\nPDF strona 30 – Rura A1 – DN 100");
+ const r=analyzeTechnicalContradictions([a,b]);expect(r.differences).toBe(1);expect(r.rows[0].evidence.map(x=>x.page)).toEqual([24,30]);
+ for(const e of r.rows[0].evidence)expect((e.documentId==="a"?a:b).content_excerpt.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+});
