@@ -46,3 +46,12 @@ it("only certifies a unique complete literal 6.4 negative without contradictory 
  expect(readNoticeFormalEvidence({...result,wadiumAmount:123})?.wadiumNoQuote).toBeUndefined();
  expect(readNoticeFormalEvidence({...result,wadiumNoQuote:"Nie"})?.wadiumNoQuote).toBeUndefined();
 });
+
+it("does not mistake suffixes of buyer address fields for numbered qualification fields",()=>{
+ const buyer="1.5.3.) Kod pocztowy: 64-920 1.5.4.) Województwo: wielkopolskie 1.6.4.) Adres strony internetowej: https://example.test ";
+ const actual=buyer+" SEKCJA IV 4.1.8.) Możliwe jest składanie ofert częściowych: Nie SEKCJA V 5.1.) Zamawiający przewiduje fakultatywne podstawy wykluczenia: Nie 5.3.) Warunki udziału w postępowaniu: Nie 5.5.) Zamawiający wymaga złożenia oświadczenia: Tak SEKCJA VI 6.4.) Zamawiający wymaga wadium: Nie 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Nie";
+ expect(extract(actual)).toMatchObject({participation:"no",wadium:"no",security:"no",lots:"no"});
+ expect(extract(buyer+prefix+suffix)).toMatchObject({participation:"yes",wadium:"yes",wadiumAmount:12500,security:"yes",lots:"no"});
+ expect(extract(actual+" 5.3.) Warunki udziału w postępowaniu: Tak")?.participation).toBe("unknown");
+ expect(extract(buyer+"6.4.) Zamawiający wymaga wadium: Nie")?.participation).toBe("unknown");
+});
