@@ -55,3 +55,19 @@ it("does not mistake suffixes of buyer address fields for numbered qualification
  expect(extract(actual+" 5.3.) Warunki udziału w postępowaniu: Tak")?.participation).toBe("unknown");
  expect(extract(buyer+"6.4.) Zamawiający wymaga wadium: Nie")?.participation).toBe("unknown");
 });
+it("prefers decisive source clauses over generic negative conditions and never supplies a computed threshold",()=>{
+ const text="1.5.3.) Kod pocztowy: 00-001 SEKCJA V 5.3.) Warunki udziału w postępowaniu: Tak 5.4.) Nazwa i opis warunków udziału w postępowaniu. Zamawiający nie stawia warunku uprawnień do prowadzenia działalności gospodarczej. "+("Treść dodatkowa w rozdziale. ".repeat(18))+" Warunki dotyczące zdolności technicznej lub zawodowej. Wykonawca wykonał co najmniej jedną robotę budowlaną obejmującą przebudowę toalet i ich dostosowanie do osób z niepełnosprawnościami, o łącznej wartości minimum 100 000,00 PLN brutto. Zamawiający nie dopuszcza możliwości sumowania wartości robót budowlanych wykonanych w ramach więcej niż jednej umowy. "+("Treść dodatkowa. ".repeat(38))+" Kierownik budowy: osoba posiadająca uprawnienia budowlane do kierowania robotami budowlanymi w specjalności konstrukcyjno-budowlanej i przy obiekcie wpisanym do rejestru zabytków. 6.4.) Zamawiający wymaga wadium: Nie";
+ const r=extract(text)!;
+ expect(r.qualifications[0].text).toContain("przebudowę toalet");expect(r.qualifications[0].text).toContain("100 000,00 PLN brutto");
+ expect(r.qualifications[1].text).toContain("Kierownik budowy");expect(r.qualifications[1].text).toContain("rejestru zabytków");
+ expect(r.qualifications[2].text).toContain("nie dopuszcza możliwości sumowania");
+ expect(r.qualifications.every(q=>q.field==="5.4"&&q.fragment&&q.text.length<=360&&text.replace(/\s+/gu," ").includes(q.text))).toBe(true);
+ expect(r.wadiumAmount).toBeNull();expect(readNoticeFormalEvidence(r)).toEqual(r);
+ expect(extract(text.replace("Warunki udziału w postępowaniu: Tak","Warunki udziału w postępowaniu: Nie"))?.qualifications).toEqual([]);
+ const ambiguous=text+" 5.4.) Nazwa i opis warunków udziału w postępowaniu. Wartość minimum 200 000 PLN";
+ expect(extract(ambiguous)?.qualifications).toEqual([]);
+});
+it("does not mistake an unrelated financial threshold for a construction experience quote",()=>{
+ const text="5.3.) Warunki udziału w postępowaniu: Tak 5.4.) Nazwa i opis warunków udziału w postępowaniu. Wykonawca posiada środki finansowe o wartości minimum 200 000 PLN. "+("Inne informacje o płynności finansowej. ".repeat(20))+" Wykonawca wykaże doświadczenie i referencje z wykonanych robót. 6.4.) Zamawiający wymaga wadium: Nie";
+ expect(extract(text)?.qualifications[0].text).toContain("referencje");expect(extract(text)?.qualifications[0].text).not.toContain("200 000 PLN");
+});

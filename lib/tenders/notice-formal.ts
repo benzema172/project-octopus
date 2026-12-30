@@ -38,11 +38,11 @@ function yesNo(fields:Map<string,string[]>,key:string,heading:RegExp):NoticeFlag
 }
 const exactNoWadium=/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*Nie[.]?$/iu;
 const privateCoordinates=/(?:@|\b(?:telefon|tel(?:\.|\s|:)|e-mail|email|rachun(?:ek|ku|kiem) bankow|numer rachunku|nr rachunku)|\b\d{2}(?:\s?\d{4}){6}\b|\b\d{3}[- ]\d{3}[- ]\d{3}\b)/iu;
-const quote=(field:NoticeExcerpt["field"],text:string,keyword:RegExp,max=360):NoticeExcerpt|null=>{
+const quote=(field:NoticeExcerpt["field"],text:string,keyword:RegExp,max=360,before=65):NoticeExcerpt|null=>{
  const match=keyword.exec(text);if(!match)return null;
  // Keep the entire matched phrase and a bounded surrounding clause. No
  // assertion that an extracted fragment is the full condition.
- let start=Math.max(0,match.index-65),end=Math.min(text.length,match.index+max-65);
+ let start=Math.max(0,match.index-before),end=Math.min(text.length,match.index+max-before);
  if(start>0){const space=text.indexOf(" ",start);if(space>=0&&space<match.index)start=space+1;}
  if(end<text.length){const space=text.lastIndexOf(" ",end);if(space>match.index+match[0].length)end=space;}
  const excerpt=text.slice(start,end).trim();
@@ -77,9 +77,17 @@ export function extractBzpFormalEvidence(normalizedText:string):NoticeFormalEvid
  const qualifications:NoticeExcerpt[]=[];
  const q=body(f,"5.4",/^Nazwa i opis warunków udziału w postępowaniu\s*[:.]?\s*/iu);
  const proof=body(f,"5.7",/^Wykaz podmiotowych środków dowodowych na potwierdzenie spełniania warunków udziału w postępowaniu\s*[:.]?\s*/iu);
- if(participation!=="no")for(const term of [/referencj|wykaz (?:wykonanych )?robót|zdolności technicznej lub zawodowej|wykonał[ya]? (?:należycie|co najmniej)/iu,/uprawnie[ńn]|uprawnienia budowlane|kierownik[a-ząęłóśżź]* budowy/iu,/ubezpieczeni[ea]|polisa|odpowiedzialności cywilnej/iu]){
-   const candidate=(q&&quote("5.4",q,term))||(proof&&quote("5.7",proof,term));
-   if(candidate&&!qualifications.some(x=>x.text===candidate.text))qualifications.push(candidate);
+ if(participation!=="no"){
+   // In a long condition block generic headings and explicit "no requirement"
+   // often precede decisive technical thresholds. Keep the actual source
+   // clause, including the scope immediately before its minimum value.
+   const threshold=/\bwartoś(?:ci|ć)\s+(?:co najmniej|minimum|min\.)\s*[:–-]?\s*(?:[1-9]\d{0,2}(?:[ .]\d{3}){1,4}|[1-9]\d{0,11})(?:,\d{2})?\s*(?:PLN|zł(?:otych)?)(?:\s+(?:brutto|netto))?\b/iu;
+   const amountClause=q&&quote("5.4",q,threshold,360,240);
+   const experience=amountClause&&/\b(?:robot[ayąę] budowlan|robót budowlan|wykonał|wykonanych|referencj)/iu.test(amountClause.text)?amountClause:null;
+   const reference=experience||(q&&quote("5.4",q,/referencj|wykaz (?:wykonanych )?robót|zdolności technicznej lub zawodowej|wykonał[ya]? (?:należycie|co najmniej)/iu))||(proof&&quote("5.7",proof,/referencj|wykaz (?:wykonanych )?robót|zdolności technicznej lub zawodowej|wykonał[ya]? (?:należycie|co najmniej)/iu));
+   const manager=(q&&quote("5.4",q,/\bkierownik(?:a)?\s+budowy\s*[:–-]\s*(?:osob[ayę]\s+)?(?:posiadaj[aą]\w*|z\s+uprawnieniami)/iu,360,20))||(q&&quote("5.4",q,/uprawnie[ńn]|uprawnienia budowlane|kierownik[a-ząęłóśżź]* budowy/iu))||(proof&&quote("5.7",proof,/uprawnie[ńn]|uprawnienia budowlane|kierownik[a-ząęłóśżź]* budowy/iu));
+   const extra=(q&&experience&&quote("5.4",q,/\bnie dopuszcza(?: się)? (?:możliwości )?sumowania wartości robót budowlanych\b/iu,360,15))||(q&&quote("5.4",q,/ubezpieczeni[ea]|polisa|odpowiedzialności cywilnej/iu))||(proof&&quote("5.7",proof,/ubezpieczeni[ea]|polisa|odpowiedzialności cywilnej/iu));
+   for(const candidate of [reference,manager,extra])if(candidate&&!qualifications.some(x=>x.text===candidate.text))qualifications.push(candidate);
  }
  // Vision mention is a clue requiring confirmation, not a yes/no claim.
  const visitTerm=/wizj[ęaią] (?:lokaln[aąej]|w terenie)/iu;
