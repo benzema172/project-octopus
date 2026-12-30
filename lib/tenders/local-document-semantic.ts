@@ -16,7 +16,8 @@ export type LocalDocumentCoverage={
  truncated:number;documentLimitReached:boolean;duplicateRecords:number;totalPassages:number;selectedPassages:number;passageLimitReached:boolean;
 };
 export type LocalDocumentSelection={passages:LocalDocumentPassage[];coverage:LocalDocumentCoverage};
-const pageMarker=/^\[Strona ([1-9]|1\d|20)\][\t ]*\r?$/gm;
+const pageMarker=/^(?:\[Strona ([1-9]\d{0,2})\][\t ]*\r?$|PDF strona ([1-9]\d{0,2})[\t ]+[–—-][\t ]+)/gm;
+const pageNumber=(m:RegExpMatchArray)=>Number(m[1]??m[2]);
 const nativeHeader=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/;
 const ocrHeader=/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/;
 const localPdfOcr=/^\[Wyciąg OCR: strona ([1-9]\d{0,2})\/([1-9]\d{0,2}) \(z PDF\); SHA-256 PDF: [a-f0-9]{64}; PDFium i Tesseract lokalnie \(pol\+eng\);/;
@@ -28,7 +29,9 @@ function sections(d:ChatDocument,raw:string):Section[]{
  const start=recognizedHeader?firstLineEnd+1:0;
  if(native){
    const markers=[...raw.matchAll(pageMarker)].filter(m=>m.index!>=start);
-   const strictlyIncreasing=markers.every((m,i)=>i===0||Number(m[1])>Number(markers[i-1][1]));
+   // Native imports may contain selected physical pages above 20. Require
+   // a bounded, increasing sequence and retain the exact heading after the marker.
+   const strictlyIncreasing=markers.every((m,i)=>pageNumber(m)<=200&&(i===0||pageNumber(m)>pageNumber(markers[i-1])));
    const result:Section[]=[];let from=start,label:number|undefined;
    for(const marker of markers){
      const idx=marker.index!;
@@ -36,7 +39,7 @@ function sections(d:ChatDocument,raw:string):Section[]{
      // The page marker itself isn't an evidentiary quote. Retain the exact source offset.
      from=idx+marker[0].length;
      if(raw[from]==="\n")from++;
-     label=strictlyIncreasing?Number(marker[1]):undefined;
+     label=strictlyIncreasing?pageNumber(marker):undefined;
    }
    if(from<raw.length)result.push({start:from,end:raw.length,...(label!==undefined?{pageLabel:label}:{})});
    return result;
@@ -44,6 +47,13 @@ function sections(d:ChatDocument,raw:string):Section[]{
  const ocr=ocrHeader.exec(raw)??localPdfOcr.exec(raw);
  const label=ocr&&Number(ocr[1])<=Number(ocr[2])&&Number(ocr[2])<=200?Number(ocr[1]):undefined;
  return [{start,end:raw.length,...(label===undefined?{}:{pageLabel:label})}];
+}
+/** Resolve a quote contained in one recorded page even when it crosses a
+ * semantic chunk boundary. Never guess a page from a title or a partial match. */
+export function localDocumentPageAt(d:ChatDocument,offset:number,quote:string):number|null{
+ const raw=d.content_excerpt?.slice(0,CHAT_MAX_DOCUMENT_CHARS);
+ if(typeof raw!=="string"||!Number.isSafeInteger(offset)||offset<0||!quote||raw.slice(offset,offset+quote.length)!==quote)return null;
+ return sections(d,raw).find(s=>s.start<=offset&&offset+quote.length<=s.end)?.pageLabel??null;
 }
 function passagesForDocument(d:ChatDocument,raw:string):PassageWithoutId[]{
  const result:PassageWithoutId[]=[];

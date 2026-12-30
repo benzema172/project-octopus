@@ -1,7 +1,7 @@
 import {currentFactSeries,FACT_DOCUMENT_SERIES_LIMIT,type FactDocument} from "./document-series";
 import {amountContextLines} from "./amount-context";
 import {scopeDocumentRole} from "./scope-agent";
-import {collectLocalDocumentPassages} from "./local-document-semantic";
+import {collectLocalDocumentPassages,localDocumentPageAt} from "./local-document-semantic";
 import {chatDocumentLink,CHAT_MAX_DOCUMENT_CHARS} from "./document-chat";
 import type {FormalEvidence,FormalKind,TenderFormalAgentResult} from "./formal-agent-types";
 
@@ -48,7 +48,7 @@ export function recognizeTenderFormal(documents:readonly FactDocument[],total:nu
     const key=d.id+"\0"+kind+"\0"+l.quote;if(seen.has(key))continue;seen.add(key);
     if(entries.length>=40){clipped=true;continue;}
     const p=pageMap.get(d.id)?.find(p=>p.offset<=l.offset&&p.offset+p.quote.length>=l.offset+l.quote.length);
-    entries.push({id:d.id+":"+l.offset+":"+kind,documentId:d.id,title:d.title,version:d.version,page:p?.pageLabel??null,offset:l.offset,quote:l.quote,sourceUrl:p?.sourceUrl??chatDocumentLink(d.source_url),kind,requirement});
+    entries.push({id:d.id+":"+l.offset+":"+kind,documentId:d.id,title:d.title,version:d.version,page:p?.pageLabel??localDocumentPageAt(d,l.offset,l.quote),offset:l.offset,quote:l.quote,sourceUrl:p?.sourceUrl??chatDocumentLink(d.source_url),kind,requirement});
    }
   }batches.push(entries);
  }

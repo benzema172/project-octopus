@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {collectLocalDocumentPassages,rankLocalDocumentCitations,LOCAL_DOCUMENT_PASSAGE_LIMIT,LOCAL_DOCUMENT_QUOTE_LIMIT,LOCAL_DOCUMENT_RESULT_LIMIT} from "../lib/tenders/local-document-semantic";
+import {collectLocalDocumentPassages,localDocumentPageAt,rankLocalDocumentCitations,LOCAL_DOCUMENT_PASSAGE_LIMIT,LOCAL_DOCUMENT_QUOTE_LIMIT,LOCAL_DOCUMENT_RESULT_LIMIT} from "../lib/tenders/local-document-semantic";
 import type {ChatDocument} from "../lib/tenders/document-chat";
 const sha="a".repeat(64);
 const native=(body:string)=>`[Wyciąg z lokalnego pliku; SHA-256: ${sha}; odczyt natywny]\r\n${body}`;
@@ -69,4 +69,28 @@ describe("on-device document retrieval",()=>{
    const d={id:"id",title:"p",content_excerpt:"   "};
    expect(collectLocalDocumentPassages([d,d]).coverage).toMatchObject({duplicateRecords:1,readable:0,currentRecords:1,selectedPassages:0});
  });
+});
+
+it("retains explicit selected physical PDF pages above page 20 and exact heading offsets",()=>{
+ const text=native("PDF strona 24 – Warunki udziału\nWymagana polisa OC.\nPDF strona 25 – Personel\n[treść]\n[Strona 30]\nWadium 1000 zł.");
+ const d={id:"p",title:"SWZ.pdf",content_excerpt:text};
+ const rows=collectLocalDocumentPassages([d]).passages;
+ expect(rows.map(p=>p.pageLabel)).toEqual([24,25,30]);
+ expect(rows[0].quote).toContain("Warunki udziału");
+ expect(rows.every(p=>text.slice(p.offset,p.offset+p.quote.length)===p.quote)).toBe(true);
+ for(const body of ["PDF strona 24 – A\nWarunek A.\nPDF strona 23 – B\nWarunek B.","[Strona 24]\nWarunek A.\n[Strona 201]\nWarunek B.","PDF strona 25 – A\nWarunek A.\n[Strona 25]\nWarunek B."]){
+  const invalid=collectLocalDocumentPassages([{...d,content_excerpt:native(body)}]).passages;
+  expect(invalid.every(p=>p.pageLabel===undefined)).toBe(true);
+ }
+ expect(collectLocalDocumentPassages([{...d,title:"Notatka",content_excerpt:text}]).passages.every(p=>p.pageLabel===undefined)).toBe(true);
+});
+
+it("resolves exact contiguous evidence across semantic chunks but not across pages",()=>{
+ const clause="Wykonawca musi wykazać doświadczenie. "+("Bardzo szczegółowy wymóg techniczny. ".repeat(11)).trim();
+ const text=native("PDF strona 24 – Udział\n"+clause+"\n[Strona 30]\nWadium 1000 zł.");
+ const d={id:"x",title:"SWZ.pdf",content_excerpt:text},offset=text.indexOf(clause);
+ expect(localDocumentPageAt(d,offset,clause)).toBe(24);
+ expect(localDocumentPageAt(d,offset+1,clause)).toBeNull();
+ expect(localDocumentPageAt(d,offset,text.slice(offset))).toBeNull();
+ expect(localDocumentPageAt({...d,title:"Notatka"},offset,clause)).toBeNull();
 });
