@@ -57,3 +57,22 @@ it("preserves price scope header and item as one exact citation, without inventi
  const unrelated=raw.replace("Cena ryczałtowa wykonania kanalizacji deszczowej obejmuje między innymi:","Przykładowe roboty:");
  expect(reviewTechnologicalWorks([doc("st","STWiORB.pdf",unrelated)],[],[]).items.find(i=>i.key==="dewatering")?.state).toBe("context_only");
 });
+it("checks source-bound spoil haulage and disposal separately, including bundled positive rows",()=>{
+ const content="[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; wybrane zapisy.]\nPDF strona 14, pkt 9 – Rozliczenie\nCena ryczałtowa wykonania kanalizacji obejmuje między innymi:\n– roboty ziemne, w tym m.in.\n• przekopy kontrolne,\n• transport urobku na składowisko Wykonawcy wraz z utylizacją,\nPDF strona 15 – Inne roboty\nNależy zapewnić transport materiałów i urządzeń.";
+ const docs=[doc("s","STWiORB – kanalizacja.pdf",content)];
+ const both=row("both","Wykopy – transport urobku wraz z utylizacją",{quantity:12,equipment:30,transport:8,disposal:0});
+ const excluded=row("materials","Transport materiałów",{transport:90});
+ const design=row("design","Utylizacja gruntu",{applies_to:["design"],disposal:10});
+ const v=reviewTechnologicalWorks(docs,[both,excluded,design],[line(both,456),line(excluded,100),line(design,100)]);
+ const haul=v.items.find(x=>x.key==="spoil_haul"),dispose=v.items.find(x=>x.key==="spoil_disposal");
+ expect(haul?.state).toBe("candidate");expect(dispose?.state).toBe("pending");expect(dispose?.rows).toMatchObject([{id:"both",state:"component_missing"}]);
+ for(const x of [haul,dispose]){
+  expect(x?.evidence).toHaveLength(1);const e=x!.evidence[0];
+  expect(e).toMatchObject({page:14,strength:"price_scope"});expect(e.quote).toContain("Cena ryczałtowa");expect(e.quote).toContain("transport urobku");
+  expect(content.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+ }
+ const separated=row("d","Utylizacja urobku",{other:15});
+ expect(reviewTechnologicalWorks(docs,[separated],[line(separated,300)]).items.find(x=>x.key==="spoil_disposal")?.state).toBe("candidate");
+ const negative=reviewTechnologicalWorks([doc("x","Projekt","Nie przewiduje się transportu urobku.\nJeśli konieczne, wykonać utylizację gruntu.\nNależy zapewnić transport materiałów.")],[],[]);
+ expect(negative.items.length).toBe(2); expect(negative.items.every(x=>x.state==="context_only")).toBe(true);
+});

@@ -8,7 +8,7 @@ import s from "./TenderEstimate.module.css";
 import {estimateRowAnchor} from "./TenderMissingCostReview";
 const states:Record<TechReview["state"],string>={candidate:"Dodatnia pozycja — potwierdź pokrycie",pending:"Sprawdź pozycje bez dodatniej ceny",no_match:"Brak rozpoznanej pozycji FULL",context_only:"Wzmianka / warunek — nie potwierdzono obowiązku",no_estimate:"Brak pozycji wariantu FULL"};
 const strengths:Record<TechEvidence["strength"],string>={explicit:"Dosłowny zapis o wykonaniu",price_scope:"Zakres ceny – uwzględnij także, gdy warunkowy",conditional:"Warunek / możliwość",negative:"Zapis wyłączający",mention:"Wzmianka"};
-const prices:Record<TechRowClue["state"],string>={priced:"Dodatnia cena",pending:"Do wyceny",zero:"Zero / niedodatnia cena"};
+const prices:Record<TechRowClue["state"],string>={priced:"Dodatnia cena",pending:"Do wyceny",zero:"Zero / niedodatnia cena",component_missing:"Nie wykazano odrębnego składnika kosztów"};
 const money=new Intl.NumberFormat("pl-PL",{style:"currency",currency:"PLN"});
 type Props={documents:readonly ChatDocument[];history?:{total:number|null;partial:boolean};rows:readonly EstimateRow[];priced:readonly EstimateLine[];onDocument?:(id:string)=>void;navigationDisabled?:boolean};
 export default function TenderTechnologyEvidence({documents,history,rows,priced,onDocument,navigationDisabled}:Props){

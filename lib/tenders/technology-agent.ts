@@ -4,9 +4,16 @@ import {collectLocalDocumentPassages,localDocumentPageAt} from "./local-document
 import {chatDocumentLink,type ChatDocument,CHAT_MAX_DOCUMENT_CHARS} from "./document-chat";
 import type {EstimateRow,EstimateLine} from "./estimates";
 const norm=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
+// These are two separate direct-cost components. Do not equate transport
+// of building materials or a generic landfill mention with disposal of spoil.
+const spoilHaul=/\b(?:transport\w*|wywoz\w*|przewoz\w*|zalad\w*)\s+(?:(?:nadmiar\w*|wydobyt\w*)\s+)?(?:urobk\w*|grunt\w*|ziemi\w*|gruz\w*)\b/u;
+const spoilDisposal=/\b(?:utylizac\w*|zagospodarowan\w*|skladowan\w*|odbior\w*)\s+(?:(?:nadmiar\w*|wydobyt\w*)\s+)?(?:urobk\w*|grunt\w*|ziemi\w*|gruz\w*)\b|\b(?:transport\w*|wywoz\w*|przewoz\w*)\s+(?:urobk\w*|grunt\w*|ziemi\w*|gruz\w*)\b[^;.!?]{0,100}\b(?:wraz z|z)\s+(?:utylizac\w*|zagospodarowan\w*)\b/u;
+const excavationRow=/\b(?:wykop\w*|korytowan\w*|robot\w* ziemn\w*)\b/u;
 const rules=[
  ["earth_support","Szalowanie / obudowa wykopów",/\b(?:szalun\w*|obudow\w* systemow\w*|systemow\w* boks\w* (?:do )?wykop\w*|umocnien\w* (?:scian\w* )?wykop\w*|zabezpieczen\w* (?:scian\w* )?wykop\w*|obudow\w* wykop\w*)\b/u,"Zgodnie z głębokością i warunkami gruntu uwzględnij wykonanie, użytkowanie i demontaż."],
  ["dewatering","Odwodnienie tymczasowe",/\b(?:odwodn\w* wykop|odwadn\w* wykop\w*|odwodnieni\w* (?:czasowe|tymczasowe|wykop\w*)|iglofiltr\w*|pompowan\w* wod\w*)\b/u,"Sprawdź warunki wodne, sposób odwodnienia i czas pracy urządzeń."],
+ ["spoil_haul","Załadunek / transport urobku",spoilHaul,"Sprawdź bilans gruntu, załadunek, odległość i liczbę kursów; nie zastępuj kosztu przewozu urobku transportem dostaw."],
+ ["spoil_disposal","Zagospodarowanie / utylizacja urobku",spoilDisposal,"Rozdziel grunt z odzysku od urobku do legalnego odbiorcy; zweryfikuj opłatę za przyjęcie niezależnie od transportu."],
  ["backfill","Podsypka, obsypka i zasypka",/\b(?:podsypk\w*|obsypk\w*|zasypk\w*)\b/u,"Rozdziel materiały, warstwy i wykonanie od właściwych robót instalacyjnych."],
  ["compaction","Zagęszczenie i badania podłoża",/\b(?:badani\w* (?:stopnia |wskaznika )?zageszc\w*|zageszc\w* (?:grunt\w*|zasyp\w*|podloz\w*|warstw\w*)|proba plyta|plyt\w* dynamiczn\w*)\b/u,"Ujmij pracę urządzeń oraz wymagane badania i protokoły."],
  ["pressure","Próby szczelności / ciśnieniowe",/\b(?:prob\w* (?:szczelnosc\w*|cisnieniow\w*|hydraulicz\w*)|badani\w* szczelnosc\w*)\b/u,"Zweryfikuj urządzenia, media, czas i protokoły prób."],
@@ -26,7 +33,7 @@ const conditional=/\b(?:jezeli|jesli|w razie|w przypadku|w miare potrzeb|ewentua
 const negative=/\b(?:nie wymaga\w*|nie (?:jest|sa) wymagane|nie (?:jest|sa) konieczn\w*|nie nalezy|nie wykon\w*|nie przewiduje\w*|nie obejmuje|bez koniecznosci|poza zakresem|nie dotyczy)\b/u;
 const exclude=/\b(?:referencj\w*|wykaz robot|warunki udzialu|przyklad\w*|przed zmiana|dotychczas\w*|historyczn\w*)\b/u;
 export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;strength:"explicit"|"price_scope"|"conditional"|"negative"|"mention"};
-export type TechRowClue={id:string;label:string;state:"priced"|"pending"|"zero";source:EstimateRow["source"];lineCost:number|null;quantity:number;unit:string};
+export type TechRowClue={id:string;label:string;state:"priced"|"pending"|"zero"|"component_missing";source:EstimateRow["source"];lineCost:number|null;quantity:number;unit:string};
 export type TechReview={key:TechKey;label:string;guidance:string;evidence:TechEvidence[];evidenceCount:number;rows:TechRowClue[];rowCount:number;state:"candidate"|"pending"|"no_match"|"context_only"|"no_estimate"};
 export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:readonly EstimateRow[],priced:readonly EstimateLine[],history?:{total:number|null;partial:boolean}){
  const inv=documentInventory(documents,history),selected=inv.packages.flatMap(p=>p.latest&&p.type&&["project","st","opz","clarifications"].includes(p.type)?[{...p.latest,version:p.max!,kind:p.type}]:[]),pass=collectLocalDocumentPassages(selected);
@@ -49,7 +56,13 @@ export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:
   }
  }
  const full=rows.filter(r=>r.applies_to.includes("full")&&!r.historical_deduction),pricedIndex=new Map(priced.map(x=>[x.row.id,x]));
- const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"||e.strength==="price_scope"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost>0?"priced":"zero"};});
+ const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"||e.strength==="price_scope"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;
+   // A bundled excavation or haul+disposal row with positive total does not
+   // prove that both direct-cost components have been priced.
+   const n=norm(r.label),component=key==="spoil_haul"?"transport":key==="spoil_disposal"?"disposal":null;
+   const bundled=component!==null&&(excavationRow.test(n)||(spoilHaul.test(n)&&spoilDisposal.test(n)));
+   const componentMissing=bundled&&component!==null&&!(Number.isFinite(r[component])&&r[component]>0);
+   return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost<=0?"zero":componentMissing?"component_missing":"priced"};});
   const state:TechReview["state"]=!strong?"context_only":!full.length?"no_estimate":clues.some(r=>r.state==="priced")?"candidate":clues.length?"pending":"no_match";
   const sorted=[...evidence].sort((a,b)=>({explicit:0,price_scope:1,conditional:2,negative:3,mention:4}[a.strength]-{explicit:0,price_scope:1,conditional:2,negative:3,mention:4}[b.strength]));
   return [{key,label,guidance,evidence:sorted.slice(0,5),evidenceCount:evidence.length,rows:clues.slice(0,8),rowCount:clues.length,state}];});
