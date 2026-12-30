@@ -25,6 +25,21 @@ const neutralHistory=/\b(?:zwrot\p{L}* wadium|zatrzyman\p{L}* wadium|przepad\p{L
 const headingsOther=/^(?:\d+(?:\.\d+)*[.)]?\s*)?(?:opis przedmiotu|kryteria oceny|termin składania|warunki umowy|sposób obliczenia ceny|informacje ogólne)\b/iu;
 const amendment=/^(?:\d+[.)]\s*)?(?:odpowiedź(?:\s+(?:nr\.?\s*)?\d+)?|wyjaśnienie zamawiającego|stanowisko zamawiającego)\s*[:–-]/iu;
 const amount=/\b\d[\d\s.,]*\s*(?:zł|PLN|%)(?!\p{L})/iu;
+// A structured SWZ row can split a role, its required count and its
+// qualification across three adjacent lines. Keep them as one exact citation;
+// never infer a total from separate roles (one person may combine functions).
+const staffRole=/^(?:[A-Z]\.\d{1,2}\.\s+)?Osoba do kierowania (?:budową|robotami(?: [\p{L}-]+){0,4})(?:,\s*dla Zadania Nr \d{1,2})?\s*\(kierownik (?:budowy|robót)\)$/iu;
+const staffCombination=/^Zamawiający dopuszcza łączenie funkcji(?:\s*\([^()]{1,100}\))? przez osoby posiadające uprawnienia różnych specjalności\.?$/iu;
+const staffCount=/^wymagana liczba osób\s*:\s*[1-9]\d?\s+(?:osoba|osoby|osób)\.?$/iu;
+const staffQualification=/^wymagane uprawnienia\s*:\s*posiada uprawnienia do kierowania robotami budowlanymi(?: w zakresie:[^\r\n]+)?\.?$/iu;
+function staffBlock(raw:string,lines:ReturnType<typeof amountContextLines>,index:number){
+ const a=lines[index],b=lines[index+1],c=lines[index+2];
+ if(!a||!b||!c||![a,b,c].every(x=>x.amountEligible)||!staffRole.test(a.text)||!staffCount.test(b.text)||!staffQualification.test(c.text))return null;
+ const adjacent=(left:typeof a,right:typeof a)=>/^[ \t]*\r?\n[ \t]*$/u.test(raw.slice(left.offset+left.quote.length,right.offset));
+ if(!adjacent(a,b)||!adjacent(b,c))return null;
+ const quote=raw.slice(a.offset,c.offset+c.quote.length);
+ return quote.length<=500&&!sensitive.test(quote)&&!exclude.test(quote)&&!negative.test(quote)?{offset:a.offset,quote}:null;
+}
 function formRole(d:FactDocument){const r=scopeDocumentRole(d.title);if(r!=="other")return r;const h=d.content_excerpt?.slice(0,600).split(/\r?\n/u).map(s=>s.trim()).find(s=>s&&!s.startsWith("["))??"";return /^(?:swz\b|specyfikacja warunków zamówienia|ogłoszenie o zamówieniu|odpowiedzi na pytania|wyjaśnienia)/iu.test(h)?scopeDocumentRole(h):"other";}
 export function recognizeTenderFormal(documents:readonly FactDocument[],total:number|null):TenderFormalAgentResult{
  const selection=currentFactSeries(documents),latest=selection.latest.slice(0,FACT_DOCUMENT_SERIES_LIMIT),passages=collectLocalDocumentPassages(latest),rows:FormalEvidence[]=[];
@@ -32,11 +47,24 @@ export function recognizeTenderFormal(documents:readonly FactDocument[],total:nu
  let clipped=false;const seen=new Set<string>(),batches:FormalEvidence[][]=[];
  for(const d of latest){const raw=d.content_excerpt;if(typeof raw!=="string"||!raw.trim())continue;const role=formRole(d);if(!roleAllowed.has(role))continue;
   const lines=amountContextLines(raw.slice(0,CHAT_MAX_DOCUMENT_CHARS));let context=0,answer=false;const entries:FormalEvidence[]=[];
-  for(const l of lines){if(amendment.test(l.quote))answer=true;if(!l.amountEligible){context=0;answer=false;continue;}
+  for(let i=0;i<lines.length;i++){const l=lines[i];if(amendment.test(l.quote))answer=true;if(!l.amountEligible){context=0;answer=false;continue;}
    if(heading.test(l.text)){context=8;continue;}if(headingsOther.test(l.text))context=0;
    const inContext=context>0;if(context>0)context--;
    if(l.quote.length<8||l.quote.length>500){if(l.quote.length>500)clipped=true;continue;}
    if(exclude.test(l.text)||sensitive.test(l.quote)||neutralHistory.test(l.text)||role==="clarification"&&!answer&&!explicit.test(l.text)&&!negative.test(l.text))continue;
+   const staff=(role==="swz"||role==="notice")?staffBlock(raw,lines,i):null;
+   if(staff){
+    const key=d.id+"\0personnel\0"+staff.quote;if(seen.has(key))continue;seen.add(key);
+    if(entries.length>=40){clipped=true;continue;}
+    entries.push({id:d.id+":"+staff.offset+":personnel",documentId:d.id,title:d.title,version:d.version,page:localDocumentPageAt(d,staff.offset,staff.quote),offset:staff.offset,quote:staff.quote,sourceUrl:chatDocumentLink(d.source_url),kind:"personnel",requirement:"required"});
+    continue;
+   }
+   if((role==="swz"||role==="notice")&&staffCombination.test(l.text)){
+    const key=d.id+"\0personnel\0"+l.quote;if(seen.has(key))continue;seen.add(key);
+    if(entries.length>=40){clipped=true;continue;}
+    entries.push({id:d.id+":"+l.offset+":personnel",documentId:d.id,title:d.title,version:d.version,page:localDocumentPageAt(d,l.offset,l.quote),offset:l.offset,quote:l.quote,sourceUrl:chatDocumentLink(d.source_url),kind:"personnel",requirement:"review"});
+    continue;
+   }
    const matches=rules.filter(([,p])=>p.test(l.text));if(!matches.length)continue;
    const isNegative=negative.test(l.text)||/\bwymaga(?:ne|ny|na)?(?:\s+[^:]{1,80})?\s*:\s*nie\s*\.?$/iu.test(l.text),isExplicit=explicit.test(l.text);
    for(const [kind] of matches){if(role==="contract"&&!["security","insurance","personnel","permissions"].includes(kind))continue;
