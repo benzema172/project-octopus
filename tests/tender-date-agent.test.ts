@@ -26,6 +26,22 @@ describe("source-bound deadline analysis",()=>{
   expect(a.evidence).toHaveLength(2);expect(a.evidence.find(e=>e.kind==="offer")).toMatchObject({comparison:"matches",before:{day:"2027-01-05"}});
   expect(a.evidence.find(e=>e.kind==="opening")?.value.instant).toBe("2027-01-12T08:15:00.000Z");for(const e of a.evidence)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
  });
+ it("keeps an adjacent explicitly labelled hour with a date instead of reporting only the day",()=>{
+  const text="Termin składania ofert: 05.01.2027\r\n  godz. 09:00\nTermin otwarcia ofert:\n05.01.2027\nGodzina: 09:15\nTermin związania ofertą: 10.02.2027\n\nGodz. 18:30\nPytanie nr 1:\nTermin wizji lokalnej: 04.01.2027\n godz. 08:30";
+  const a=recognizeTenderDates([doc("d","SWZ",text)],1,{offer_deadline:"2027-01-05T08:00:00Z"});
+  expect(a.evidence).toHaveLength(3);
+  expect(a.evidence.find(e=>e.kind==="offer")).toMatchObject({comparison:"matches",value:{instant:"2027-01-05T08:00:00.000Z"}});
+  expect(a.evidence.find(e=>e.kind==="opening")?.value.instant).toBe("2027-01-05T08:15:00.000Z");
+  expect(a.evidence.find(e=>e.kind==="binding")?.value.precision).toBe("day");
+  for(const e of a.evidence)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+ });
+ it("does not attach unlabelled, non-adjacent or impossible hours",()=>{
+  const text="Termin składania ofert: 05.01.2027\n09:00\nTermin otwarcia ofert: 05.01.2027\n\nGodzina: 09:15\nTermin wizji lokalnej: 28.03.2027\ngodz. 02:30\nTermin zadawania pytań: 31.10.2027\ngodz. 02:30";
+  const a=recognizeTenderDates([doc("d","SWZ",text)],1,{});
+  expect(a.evidence.map(e=>e.kind)).toEqual(["offer","opening"]);
+  expect(a.evidence.every(e=>e.value.precision==="day")).toBe(true);
+  expect(a.coverage.partial).toBe(true);
+ });
  it("does not choose a change branch, and keeps independent current source conflicts",()=>{
   const a=recognizeTenderDates([doc("one","SWZ 1","Termin składania ofert: 05.01.2027 09:00"),doc("two","Zmiana 1","Zmiana terminu składania ofert z 05.01.2027 09:00 na 12.01.2027 09:00"),doc("three","Zmiana 2","Zmiana terminu składania ofert z 05.01.2027 09:00 na 13.01.2027 09:00")],3,{});
   expect(a.evidence).toHaveLength(3);expect(a.evidence.every(e=>!e.superseded)).toBe(true);expect(a.conflicts).toEqual(["offer"]);

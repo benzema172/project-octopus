@@ -48,6 +48,22 @@ function parseStatements(rawText:string,limit=20){
   if(!found&&heading&&old?.eligible&&/^\s*$/.test(raw.slice(l.offset+l.quote.length,old.offset))){const value=dateValue(old.quote);if(value){found={kind:heading,before:null,value,offset:l.offset,quote:raw.slice(l.offset,old.offset+old.quote.length)};i++;}}
   if(!found){for(const {kind,flattened,change} of labelPatterns){const m=flattened.exec(l.text)??change.exec(l.text);if(!m)continue;const before=dateValue(m[1]),value=dateValue(m[2]);if(before&&value){found={kind,before,value,quote:l.quote,offset:l.offset};break;}}}
   if(!found){const direct=parseDirect(l.text);if(direct)found={...direct,before:null,quote:l.quote,offset:l.offset};}
+  // A PDF/OCR line break can split an explicit local hour from its date.
+  // Bind only the next physical line labelled as an hour, never a blank-gap,
+  // unlabelled number or a different question/answer section.
+  if(found&&!found.before&&found.value.precision==="day"){
+   const hour=lines[i+1],end=found.offset+found.quote.length;
+   if(hour?.eligible&&hour.answerBlock===lines[i].answerBlock&&/^\r?\n[ \t]*$/u.test(raw.slice(end,hour.offset))){
+    const m=/^(?:o\s+)?(?:godz\.?|godzina)\s*:?\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\.?$/iu.exec(hour.quote);
+    if(m){
+     const time=m[1].split(":");time[0]=pad(time[0]);
+     const instant=warsawTime(found.value.day,time.join(":"));
+     i++;
+     if(instant)found={...found,value:{day:found.value.day,instant,precision:"instant"},quote:raw.slice(found.offset,hour.offset+hour.quote.length)};
+     else {found=null;limited=true;}
+    }
+   }
+  }
   if(found){if(rows.length>=limit){limited=true;break;}rows.push(found);}
  }
  return {rows,limited};
