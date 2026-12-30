@@ -94,3 +94,17 @@ it("resolves exact contiguous evidence across semantic chunks but not across pag
  expect(localDocumentPageAt(d,offset,text.slice(offset))).toBeNull();
  expect(localDocumentPageAt({...d,title:"Notatka"},offset,clause)).toBeNull();
 });
+
+it("recognizes native PDF page and numbered specification clause without losing the clause",()=>{
+ const text=native("PDF strona 56, pkt 6.2.1 – Inspekcja\nWymagana inspekcja kamerą.\nPDF strona 57, pkt 6.2.2 – Próby\nWymagana próba szczelności.\nPDF strona 71, pkt 9 – Dezynfekcja\nNależy wykonać płukanie.");
+ const d={id:"spec",title:"STWiORB.pdf",content_excerpt:text};
+ const rows=collectLocalDocumentPassages([d]).passages;
+ expect(rows.map(p=>p.pageLabel)).toEqual([56,57,71]);
+ expect(rows[0].quote).toContain("pkt 6.2.1 – Inspekcja");
+ expect(rows.every(p=>text.slice(p.offset,p.offset+p.quote.length)===p.quote)).toBe(true);
+ expect(localDocumentPageAt(d,text.indexOf("Wymagana próba szczelności."),"Wymagana próba szczelności.")).toBe(57);
+ for(const malformed of ["PDF strona 57, fragment dowolny","PDF strona 0, pkt 6 – B","PDF strona 56, pkt 6 – B","[Strona 201]"]){
+  const invalid=native("PDF strona 56, pkt 6.2.1 – A\nWarunek A.\n"+malformed+"\nWarunek B.");
+  expect(collectLocalDocumentPassages([{...d,content_excerpt:invalid}]).passages.every(p=>p.pageLabel===undefined)).toBe(true);
+ }
+});
