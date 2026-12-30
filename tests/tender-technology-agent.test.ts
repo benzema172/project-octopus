@@ -45,3 +45,15 @@ it("uses actual official numbered answers, never a bidder question or introducto
  expect(r.items.find(x=>x.key==="dewatering")?.state).toBe("context_only");
  expect(r.items.some(x=>["camera","commission","survey"].includes(x.key))).toBe(false);
 });
+it("preserves price scope header and item as one exact citation, without inventing unconditional physical work",()=>{
+ const raw="[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; odczyt natywny]\nPDF strona 58, pkt 9 – Rozliczenie\nCena ryczałtowa wykonania kanalizacji deszczowej obejmuje między innymi:\n– roboty ziemne, w tym m.in.\n• przekopy kontrolne,\n• odwodnienie wykopów,\n• nie obejmuje prób szczelności,\nNowy rozdział\n• inspekcja kamerą,\n[Strona 59]\n• płukanie instalacji.";
+ const r=reviewTechnologicalWorks([doc("st","STWiORB.pdf",raw)],[],[]);
+ const e=r.items.find(i=>i.key==="dewatering")?.evidence[0];
+ expect(e).toMatchObject({strength:"price_scope",page:58});expect(e?.quote).toContain("Cena ryczałtowa wykonania kanalizacji deszczowej");expect(raw.slice(e!.offset,e!.offset+e!.quote.length)).toBe(e!.quote);
+ expect(r.items.find(i=>i.key==="dewatering")?.state).toBe("no_estimate");
+ expect(r.items.find(i=>i.key==="pressure")?.evidence[0].strength).toBe("negative");
+ expect(r.items.find(i=>i.key==="camera")?.state).toBe("context_only");
+ expect(r.items.find(i=>i.key==="flush")?.state).toBe("context_only");
+ const unrelated=raw.replace("Cena ryczałtowa wykonania kanalizacji deszczowej obejmuje między innymi:","Przykładowe roboty:");
+ expect(reviewTechnologicalWorks([doc("st","STWiORB.pdf",unrelated)],[],[]).items.find(i=>i.key==="dewatering")?.state).toBe("context_only");
+});

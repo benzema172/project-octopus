@@ -1,6 +1,6 @@
 import {documentInventory} from "./document-inventory";
 import {amountContextLines} from "./amount-context";
-import {collectLocalDocumentPassages} from "./local-document-semantic";
+import {collectLocalDocumentPassages,localDocumentPageAt} from "./local-document-semantic";
 import {chatDocumentLink,type ChatDocument,CHAT_MAX_DOCUMENT_CHARS} from "./document-chat";
 import type {EstimateRow,EstimateLine} from "./estimates";
 const norm=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
@@ -25,25 +25,33 @@ const action=/\b(?:nalezy|wymaga\w*|musi|musza|powin\w*|wykon\w*|przeprowadz\w*|
 const conditional=/\b(?:jezeli|jesli|w razie|w przypadku|w miare potrzeb|ewentualn\w*|w zaleznosci|o ile|moze|dopuszcza\w*|opcjonaln\w*|lub|albo)\b/u;
 const negative=/\b(?:nie wymaga\w*|nie (?:jest|sa) wymagane|nie (?:jest|sa) konieczn\w*|nie nalezy|nie wykon\w*|nie przewiduje\w*|nie obejmuje|bez koniecznosci|poza zakresem|nie dotyczy)\b/u;
 const exclude=/\b(?:referencj\w*|wykaz robot|warunki udzialu|przyklad\w*|przed zmiana|dotychczas\w*|historyczn\w*)\b/u;
-export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;strength:"explicit"|"conditional"|"negative"|"mention"};
+export type TechEvidence={id:string;documentId:string;title:string;version:number;page:number|null;offset:number;quote:string;sourceUrl:string|null;strength:"explicit"|"price_scope"|"conditional"|"negative"|"mention"};
 export type TechRowClue={id:string;label:string;state:"priced"|"pending"|"zero";source:EstimateRow["source"];lineCost:number|null;quantity:number;unit:string};
 export type TechReview={key:TechKey;label:string;guidance:string;evidence:TechEvidence[];evidenceCount:number;rows:TechRowClue[];rowCount:number;state:"candidate"|"pending"|"no_match"|"context_only"|"no_estimate"};
 export function reviewTechnologicalWorks(documents:readonly ChatDocument[],rows:readonly EstimateRow[],priced:readonly EstimateLine[],history?:{total:number|null;partial:boolean}){
  const inv=documentInventory(documents,history),selected=inv.packages.flatMap(p=>p.latest&&p.type&&["project","st","opz","clarifications"].includes(p.type)?[{...p.latest,version:p.max!,kind:p.type}]:[]),pass=collectLocalDocumentPassages(selected);
- const map=new Map<string,typeof pass.passages>();for(const p of pass.passages){const a=map.get(p.documentId)??[];a.push(p);map.set(p.documentId,a);}
  const found=new Map<TechKey,TechEvidence[]>(rules.map(([k])=>[k,[]])),seen=new Set<string>();let clipped=false;
  for(const d of selected.slice(0,75)){if(!d.content_excerpt?.trim())continue;const raw=d.content_excerpt.slice(0,CHAT_MAX_DOCUMENT_CHARS);
-  for(const l of amountContextLines(raw)){if(!l.amountEligible||(d.kind==="clarifications"&&!l.answerBlock)||l.quote.length>500||l.quote.length<10||l.text.includes("?")){if(l.quote.length>500)clipped=true;continue;}const n=norm(l.text);if(exclude.test(n))continue;
+  let priceHeader:number|null=null,priceLines=0;
+  for(const l of amountContextLines(raw)){if(!l.amountEligible||(d.kind==="clarifications"&&!l.answerBlock)||l.quote.length>500||l.quote.length<10||l.text.includes("?")){if(l.quote.length>500)clipped=true;priceHeader=null;priceLines=0;continue;}const n=norm(l.text);if(exclude.test(n)){priceHeader=null;priceLines=0;continue;}
+   // Explicit specification price-scope lists can require a cost allowance even
+   // when the bullet lacks a verb. Do not equate allowance with unconditional work.
+   if(d.kind==="st"&&/^cena (?:ryczaltowa |jednostkowa )?(?:wykonania|robot) [^:]{1,140} obejmuje(?: miedzy innymi| m\.in\.| w szczegolnosci)?\s*:\s*$/u.test(n)&&!negative.test(n)&&!conditional.test(n)){priceHeader=l.offset;priceLines=0;continue;}
+   const bullet=/^[•–—-]\s+\S/u.test(l.quote);
+   if(!bullet){priceHeader=null;priceLines=0;}else priceLines++;
+   const range=priceHeader!==null&&priceLines<=12?raw.slice(priceHeader,l.offset+l.quote.length):null;
+   const priceScope=range!==null&&range.length<=500&&!negative.test(n)&&!range.includes("\n[Strona")&&!range.includes("\nPDF strona");
+   if(range!==null&&range.length>500)clipped=true;
    for(const [key,,pattern] of rules){if(!pattern.test(n))continue;const old=found.get(key)!;if(old.length>=36){clipped=true;continue;}const k=d.id+":"+key+":"+l.quote;if(seen.has(k))continue;seen.add(k);
-    const p=map.get(d.id)?.find(p=>p.offset<=l.offset&&p.offset+p.quote.length>=l.offset+l.quote.length);
-    old.push({id:d.id+":"+l.offset+":"+key,documentId:d.id,title:d.title,version:d.version,page:p?.pageLabel??null,offset:l.offset,quote:l.quote,sourceUrl:p?.sourceUrl??chatDocumentLink(d.source_url),strength:negative.test(n)?"negative":conditional.test(n)?"conditional":action.test(n)?"explicit":"mention"});
+    const quote=priceScope?range!:l.quote,offset=priceScope?priceHeader!:l.offset;
+    old.push({id:d.id+":"+l.offset+":"+key,documentId:d.id,title:d.title,version:d.version,page:localDocumentPageAt(d,offset,quote),offset,quote,sourceUrl:chatDocumentLink(d.source_url),strength:negative.test(n)?"negative":priceScope?"price_scope":conditional.test(n)?"conditional":action.test(n)?"explicit":"mention"});
    }
   }
  }
  const full=rows.filter(r=>r.applies_to.includes("full")&&!r.historical_deduction),pricedIndex=new Map(priced.map(x=>[x.row.id,x]));
- const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost>0?"priced":"zero"};});
+ const items:TechReview[]=rules.flatMap(([key,label,pattern,guidance])=>{const evidence=found.get(key)!;if(!evidence.length)return [];const strong=evidence.some(e=>e.strength==="explicit"||e.strength==="price_scope"),clues:TechRowClue[]=full.filter(r=>pattern.test(norm(r.label))).map(r=>{const lineCost=pricedIndex.get(r.id)?.lineCost??null;return {id:r.id,label:r.label,source:r.source,quantity:r.quantity,unit:r.unit,lineCost,state:r.pricing_state==="pending"||lineCost===null?"pending":lineCost>0?"priced":"zero"};});
   const state:TechReview["state"]=!strong?"context_only":!full.length?"no_estimate":clues.some(r=>r.state==="priced")?"candidate":clues.length?"pending":"no_match";
-  const sorted=[...evidence].sort((a,b)=>({explicit:0,conditional:1,negative:2,mention:3}[a.strength]-{explicit:0,conditional:1,negative:2,mention:3}[b.strength]));
+  const sorted=[...evidence].sort((a,b)=>({explicit:0,price_scope:1,conditional:2,negative:3,mention:4}[a.strength]-{explicit:0,price_scope:1,conditional:2,negative:3,mention:4}[b.strength]));
   return [{key,label,guidance,evidence:sorted.slice(0,5),evidenceCount:evidence.length,rows:clues.slice(0,8),rowCount:clues.length,state}];});
  items.sort((a,b)=>({no_match:0,pending:1,no_estimate:2,context_only:3,candidate:4}[a.state]-{no_match:0,pending:1,no_estimate:2,context_only:3,candidate:4}[b.state]));
  return {items,readable:selected.filter(d=>d.content_excerpt?.trim()).length,series:selected.length,fullRows:full.length,partial:inv.partial||pass.coverage.truncated>0||pass.coverage.passageLimitReached||pass.coverage.documentLimitReached||selected.length>75||clipped||items.some(x=>x.evidenceCount>x.evidence.length||x.rowCount>x.rows.length)||!selected.length};
