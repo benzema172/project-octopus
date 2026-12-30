@@ -44,3 +44,18 @@ it("cites physical pages of selected native extracts even when a long requiremen
  expect(result.evidence.map(e=>[e.kind,e.page])).toEqual([["references",24],["permissions",25],["wadium",30]]);
  for(const e of result.evidence)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
 });
+
+it("preserves structured role, count and specialty as one exact citation without assuming a total",()=>{
+ const role=(n:number,specialty:string)=>"B."+n+". Osoba do kierowania robotami elektrycznymi, dla Zadania Nr "+n+" (kierownik robót)\nwymagana liczba osób: 1 osoba\nwymagane uprawnienia: posiada uprawnienia do kierowania robotami budowlanymi w zakresie: "+specialty+".";
+ const first=role(1,"instalacje elektryczne"),second=role(2,"sieci sanitarne");
+ const combination="Zamawiający dopuszcza łączenie funkcji (wykonywanie zamówienia) przez osoby posiadające uprawnienia różnych specjalności.";
+ const text="[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; odczyt natywny]\nPDF strona 25 – Personel\n"+first+"\n"+second+"\n"+combination;
+ const result=recognizeTenderFormal([doc("a","SWZ.pdf",text)],1);
+ const staff=result.evidence.filter(e=>e.kind==="personnel");
+ expect(staff.map(e=>[e.requirement,e.page,e.quote])).toEqual([["required",25,first],["required",25,second],["review",25,combination]]);
+ for(const e of staff)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+ for(const invalid of [first.replace("1 osoba","0 osób"),first.replace("wymagana liczba","zalecana liczba"),first.replace("\nwymagane uprawnienia","\nInna sekcja\nwymagane uprawnienia"),"Pytanie nr 1:\n"+first,"Przed zmianą:\n"+first,first.replace("\nwymagana liczba","\n\nwymagana liczba")]){
+  expect(recognizeTenderFormal([doc("x","SWZ.pdf",invalid)],1).evidence.some(e=>e.kind==="personnel"&&e.requirement==="required")).toBe(false);
+ }
+ expect(recognizeTenderFormal([doc("x","Projekt budowlany",first)],1).evidence).toEqual([]);
+});
