@@ -30,8 +30,16 @@ export function extractNoticePlanReference(text:string):NoticePlanReference|null
  if(!text||text.length>512*1024)return null;
  // Only original labelled section II fields. Absent or contradictory fields
  // are unknown, not "no plan". Reject duplicated section fields.
- const section=text.match(/(?:^|\b)SEKCJA II\s*[-–—]\s*INFORMACJE PODSTAWOWE\s*([\s\S]*?)(?=\bSEKCJA III\b|$)/iu)?.[1]??text.slice(0,32000);
- const list=[...section.matchAll(/\b2\.(\d{1,2})\.?\)\s*/gu)];
+ const headings=[...text.matchAll(/\bSEKCJA\s+([IVXLCDM]+)\b/giu)];
+ const second=headings.filter(h=>h[1].toUpperCase()==="II");
+ const third=headings.filter(h=>h[1].toUpperCase()==="III");
+ if(second.length!==1||third.length!==1)return null;
+ const h=second[0],next=headings[headings.indexOf(h)+1];
+ if(!next||next!==third[0]||next.index!-h.index!>32000)return null;
+ const sectionMatch=/^\s*[-–—]\s*INFORMACJE PODSTAWOWE\s*/iu.exec(text.slice(h.index!+h[0].length,next.index));
+ if(!sectionMatch)return null;
+ const section=text.slice(h.index!+h[0].length+sectionMatch[0].length,next.index);
+ const list=[...section.matchAll(/(?<![.\d])\b2\.(\d{1,2})\.?\)\s*/gu)];
  const fields=new Map<string,string[]>();for(let i=0;i<list.length;i++){
   const m=list[i],start=m.index!+m[0].length,end=list[i+1]?.index??section.length;
   const content=section.slice(start,end).trim();

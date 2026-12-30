@@ -12,6 +12,13 @@ describe("original BZP plan links",()=>{
    expect(extractNoticePlanReference(sample.replace("2.10.)","2.9.) Numer planu postępowań w BZP: 2026/BZP 00021261/13/P 2.10.)"))).toBeNull();
    expect(extractNoticePlanReference(sample.replace("1.1.7 Budowa","1.1.7 1.1.8 Budowa"))).toMatchObject({positions:[],positionsIncomplete:true});
  });
+ it("does not accept quoted plan fields outside a unique bounded section II",()=>{
+   const quoted=sample.replace("SEKCJA II – INFORMACJE PODSTAWOWE","SEKCJA IV – PRZEDMIOT ZAMÓWIENIA");
+   expect(extractNoticePlanReference(quoted)).toBeNull();
+   expect(extractNoticePlanReference(sample.replace("SEKCJA III","")+" "+sample)).toBeNull();
+   expect(extractNoticePlanReference(sample.replace("SEKCJA III","SEKCJA IV – PRZEDMIOT ZAMÓWIENIA"))).toBeNull();
+   expect(extractNoticePlanReference(sample.replace("2.8.)","1.2.8.)").replace("2.9.)","1.2.9.)"))).toBeNull();
+ });
  it("accepts only canonical official evidence links and local classification",()=>{
    expect(readNoticePlanHint(hint)).toEqual(hint);
    expect(readNoticePlanHint({...hint,noticeUrl:"https://evil.test/anything"})).toBeNull();
