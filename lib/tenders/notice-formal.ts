@@ -12,7 +12,9 @@ export type NoticeFormalEvidence={
 };
 const obj=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const flag=(v:unknown):NoticeFlag=>v==="yes"||v==="no"?v:"unknown";
-const FIELD=/\b((?:3|4|5|6|7|8)\.\d{1,2}(?:\.\d{1,2})?)\.?\)\s*/gu;
+// A numbered field must start at its first component: 1.5.3.) is
+// the buyer postal-code field, not a second 5.3.) participation field.
+const FIELD=/(?<![.\d])\b((?:3|4|5|6|7|8)\.\d{1,2}(?:\.\d{1,2})?)\.?\)\s*/gu;
 /** Only numbered fields, not free-text occurrences in another section. */
 function blocks(text:string){
  const fields=new Map<string,string[]>(),markers=[...text.matchAll(FIELD)];
