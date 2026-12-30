@@ -1,5 +1,7 @@
 export type DocumentContentSection={start:number;end:number;pageLabel?:number};
-const pageMarker=/^(?:\[Strona ([1-9]\d{0,2})\][\t ]*\r?$|PDF strona ([1-9]\d{0,2})[\t ]+[–—-][\t ]+)/gm;
+const pageMarker=/^(?:\[Strona ([1-9]\d{0,2})\][\t ]*\r?$|PDF strona ([1-9]\d{0,2})(?:[\t ]+[–—-][\t ]+|,[\t ]+(?=pkt[\t ]+[1-9]\d{0,2}(?:\.\d{1,3}){0,4}[\t ]+[–—-][\t ]+)))/gm;
+// A malformed physical-page prefix must not inherit the previous page.
+const possiblePageMarker=/^(?:\[Strona [^\r\n]*|PDF strona [^\r\n]*)/gm;
 const pageNumber=(m:RegExpMatchArray)=>Number(m[1]??m[2]);
 const nativeHeader=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/;
 const ocrHeader=/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/;
@@ -14,7 +16,9 @@ export function documentContentSections(d:{title:string},raw:string):DocumentCon
    const markers=[...raw.matchAll(pageMarker)].filter(m=>m.index!>=start);
    // Native imports may contain selected physical pages above 20. Require
    // a bounded, increasing sequence and retain the exact heading after the marker.
-   const strictlyIncreasing=markers.every((m,i)=>pageNumber(m)<=200&&(i===0||pageNumber(m)>pageNumber(markers[i-1])));
+   const markerOffsets=new Set(markers.map(m=>m.index));
+   const allMarkersRecognized=[...raw.matchAll(possiblePageMarker)].filter(m=>m.index!>=start).every(m=>markerOffsets.has(m.index));
+   const strictlyIncreasing=allMarkersRecognized&&markers.every((m,i)=>pageNumber(m)<=200&&(i===0||pageNumber(m)>pageNumber(markers[i-1])));
    const result:DocumentContentSection[]=[];let from=start,label:number|undefined;
    for(const marker of markers){
      const idx=marker.index!;
