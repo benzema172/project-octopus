@@ -17,6 +17,34 @@ describe("worksite statements: source-bound, never buyer headquarters",()=>{
   expect(r.rows[0].value).toBe("Łekno, gmina Wągrowiec");
   for(const x of r.rows)expect(text.slice(x.offset,x.offset+x.quote.length)).toBe(x.quote);
  });
+ it("reads a bounded literal worksite label and its next physical line, preserving the exact quote",()=>{
+  const text=`Adres zamawiającego: Poznań
+Miejsce wykonania robót:
+Łekno, gmina Wągrowiec
+Lokalizacja inwestycji:
+
+Gniezno
+Miejsce robót:
+Adres do korespondencji: Piła
+Warunki udziału:
+1. Miejsce robót:
+Poznań`;
+  const parsed=parseWorksiteStatements(text);
+  expect(parsed.rows).toHaveLength(1);
+  expect(parsed.rows[0]).toMatchObject({kind:"explicit",value:"Łekno, gmina Wągrowiec"});
+  expect(text.slice(parsed.rows[0].offset,parsed.rows[0].offset+parsed.rows[0].quote.length)).toBe(`Miejsce wykonania robót:
+Łekno, gmina Wągrowiec`);
+  const a=recognizeTenderWorksite([doc("d","SWZ",text)],1,{});
+  expect(a.evidence).toHaveLength(1);
+  expect(a.evidence[0].result).toMatchObject({status:"located",label:"Łekno"});
+ });
+ it("supports CRLF/indentation and does not cross a missing or placeholder value",()=>{
+  const text="  Adres budowy:  \r\n    Łekno, gmina Wągrowiec  \r\nMiejsce robót:\r\nNie ustalono\r\nLokalizacja inwestycji:\r\nPDF strona 25";
+  const parsed=parseWorksiteStatements(text);
+  expect(parsed.rows).toHaveLength(1);
+  expect(parsed.rows[0]).toMatchObject({kind:"explicit",value:"Łekno, gmina Wągrowiec",quote:"Adres budowy:  \r\n    Łekno, gmina Wągrowiec"});
+  expect(text.slice(parsed.rows[0].offset,parsed.rows[0].offset+parsed.rows[0].quote.length)).toBe(parsed.rows[0].quote);
+ });
  it("distinguishes actual narrative, parcel and area without treating municipal qualifier as broad area",()=>{
   const text="Roboty będą realizowane w miejscowości Wysoczka, działka nr 157, gm. Wysoka.\nDziałka nr 157, obręb Wysoczka\nMiejsce realizacji robót: teren gminy Wysoka\nLokalizacja inwestycji: Łekno, na terenie gminy Wągrowiec";
   const r=parseWorksiteStatements(text);
@@ -59,6 +87,10 @@ describe("official scope worksite refinement",()=>{
  expect(extractBzpWorksite("Roboty budowlane",html,undefined,buyer)).toMatchObject({work_location:"Łekno",location_review_status:"located"});
  const reference=html.replace("<p>Miejsce robót: Łekno, gmina Wągrowiec</p>","<p>Warunki udziału:</p><p>Miejsce robót: Łekno, gmina Wągrowiec</p>");
  expect(extractBzpWorksite("Roboty budowlane",reference,undefined,buyer).location_review_status).not.toBe("located");
+ });
+ it("resolves split worksite labels in official scope HTML without reading buyer address",()=>{
+  const html='<h3>1.4.2.) Miejscowość: Poznań</h3><h3>4.2.2.) Krótki opis przedmiotu zamówienia:</h3><p>Miejsce wykonania robót:</p><p>Łekno, gmina Wągrowiec</p><h3>4.2.6.) Główny kod CPV: 45000000-7</h3>';
+  expect(extractBzpWorksite("Roboty budowlane",html,undefined,buyer)).toMatchObject({work_location:"Łekno",location_review_status:"located"});
  });
  it("does not turn a single known lot into a confirmed whole-worksite pin",()=>{
   expect(refineBzpNamedWorksite("Roboty budowlane",["Miejsce robót: Łekno","Zakres części drugiej nie zawiera adresu."],[],unknown,buyer)).toEqual(unknown);
