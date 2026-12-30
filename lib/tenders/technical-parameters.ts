@@ -1,3 +1,4 @@
+import {documentContentSections} from "./document-page-evidence";
 import {chatDocumentLink,chatDocumentVersion,type ChatDocument} from "./document-chat";
 import {TECHNICAL_CHAR_LIMIT,TECHNICAL_DOCUMENT_LIMIT} from "./technical-contradictions";
 
@@ -39,21 +40,15 @@ function contextFor(subject:string):Context|null {
 const isIdentified=(s:string)=>/(?:\b[A-Z]{1,5}[- ]?\d{1,6}[A-Z]?\b|\bnr\s*\d{1,6}\b)/iu.test(s.replace(/\bPE\s*\d+(?:-RC)?\b/giu,"").replace(/\b(?:DN|PN|SDR)\s*\d+/giu,""));
 export type ParameterEvidence={documentId:string;title:string;version:number;sourceUrl:string|null;page?:number;line:number;offset:number;quote:string;segment:string;subject:string;context:Context;parameter:string;label:string;value:string;canonical:number|string|null;unit:string;issue?:string;identified:boolean};
 export type ParameterRow={key:string;subject:string;context:Context;contextLabel:string;label:string;parameter:string;state:"single"|"agreement"|"difference"|"review";evidence:ParameterEvidence[];evidenceCount:number};
-const nativeHeader=/^\[Wyciąg z lokalnego pliku; SHA-256: [a-f0-9]{64};/;
-const ocrHeader=/^\[Wyciąg OCR strony ([1-9]|1\d|20)\/([1-9]|1\d|20); SHA-256(?: oryginału)?: [a-f0-9]{64};/;
-const localOcr=/^\[Wyciąg OCR: strona ([1-9]\d{0,2})\/([1-9]\d{0,2}) \(z PDF\); SHA-256 PDF: [a-f0-9]{64}; PDFium i Tesseract lokalnie \(pol\+eng\);/;
 function extract(d:ChatDocument,v:number){
- const raw=d.content_excerpt??"",native=nativeHeader.test(raw)&&/\.pdf$/i.test(d.title);
- const pages=native?[...raw.matchAll(/^\[Strona ([1-9]|1\d|20)\][\t ]*\r?$/gm)]:[];
- const ordered=pages.every((m,i)=>i===0||Number(m[1])>Number(pages[i-1][1]));
- const header=ocrHeader.exec(raw)??localOcr.exec(raw);
- let page=!native&&header&&Number(header[1])<=Number(header[2])&&Number(header[2])<=200?Number(header[1]):undefined;
+ const raw=d.content_excerpt??"",sections=documentContentSections(d,raw.slice(0,TECHNICAL_CHAR_LIMIT));
  let offset=0,line=0,unreadable=0;const items:ParameterEvidence[]=[];
  for(const rawLine of raw.split("\n")){
   const start=offset;line++;offset+=rawLine.length+1;if(start>=TECHNICAL_CHAR_LIMIT)break;
   if(rawLine.length>320||start+rawLine.length>TECHNICAL_CHAR_LIMIT||(raw.length>=TECHNICAL_CHAR_LIMIT&&start+rawLine.length>=TECHNICAL_CHAR_LIMIT)){unreadable++;continue;}
-  const quote=rawLine.trim(),p=native?quote.match(/^\[Strona ([1-9]|1\d|20)\]$/):null;
-  if(p){page=ordered?Number(p[1]):undefined;continue;}
+  const section=sections.find(x=>x.start<start+rawLine.length&&x.end>=start+rawLine.length);
+  if(!section)continue;
+  const quote=rawLine.slice(Math.max(section.start-start,0)).trim(),page=section.pageLabel;
   // Explicit subject separator only. No context inferred from nearby prose,
   // column positions, file names or drawing geometry.
   const row=quote.match(/^(.{3,110}?)\s*(?:\||[–—]|\s-\s|:)\s*(.+)$/u);

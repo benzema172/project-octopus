@@ -57,3 +57,12 @@ it("partial provider selection keeps the original deterministic citations, no se
  expect(result).toMatchObject({mode:"search",aiUnavailable:true,receipt:{status:"partial",calls:1}});
  expect(result.citations).toHaveLength(2);expect(f).toHaveBeenCalledOnce();
 });
+
+it("retains selected native page numbers, exact headings and offsets, and rejects non-increasing markers",()=>{
+ const sha="a".repeat(64),header=`[Wyciąg z lokalnego pliku; SHA-256: ${sha}; test]`;
+ const d={id:"selected",title:"SWZ.pdf",version:1,content_excerpt:`${header}\nPDF strona 24 – Gwarancja: 36 miesięcy.\nPDF strona 30 – Wadium 1000 zł.\nWadium wpłacane przelewem.`};
+ const c=searchDocumentExcerpts("Gwarancja wadium",[d]).citations;
+ expect(c.map(x=>x.pageLabel).sort()).toEqual([24,30,30]);
+ expect(c.every(x=>d.content_excerpt.slice(x.offset,x.offset+x.quote.length)===x.quote&&!x.quote.startsWith("PDF strona"))).toBe(true);
+ const invalid={...d,content_excerpt:d.content_excerpt.replace("strona 30","strona 23")};expect(searchDocumentExcerpts("Gwarancja wadium",[invalid]).citations.every(x=>x.pageLabel===undefined)).toBe(true);
+});
