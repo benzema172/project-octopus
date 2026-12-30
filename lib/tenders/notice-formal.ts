@@ -34,7 +34,10 @@ function body(fields:Map<string,string[]>,key:string,heading:RegExp):string|null
 }
 function yesNo(fields:Map<string,string[]>,key:string,heading:RegExp):NoticeFlag{
  const x=body(fields,key,heading);
- return /^Tak\b/iu.test(x??"")?"yes":/^Nie\b/iu.test(x??"")&&!/^Nie\s+dotyczy\b/iu.test(x??"")?"no":"unknown";
+ // BZP's fixed-choice fields have a literal response. A prefix is not
+ // evidence: "Także ...", "Nie ustalono", or "Nie, z wyjątkiem ..."
+ // must not determine a whole procedure's qualification or lot scope.
+ return /^Tak[.]?$/iu.test(x??"")?"yes":/^Nie[.]?$/iu.test(x??"")?"no":"unknown";
 }
 const exactNoWadium=/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*Nie[.]?$/iu;
 const privateCoordinates=/(?:@|\b(?:telefon|tel(?:\.|\s|:)|e-mail|email|rachun(?:ek|ku|kiem) bankow|numer rachunku|nr rachunku)|\b\d{2}(?:\s?\d{4}){6}\b|\b\d{3}[- ]\d{3}[- ]\d{3}\b)/iu;
@@ -57,7 +60,10 @@ function money(match:RegExpMatchArray){
 export function extractBzpFormalEvidence(normalizedText:string):NoticeFormalEvidence|null{
  if(normalizedText.length>512*1024)return null;
  const text=normalizedText.replace(/\s+/gu," ").trim(),f=blocks(text);
- const wadium=yesNo(f,"6.4",/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*/iu);
+ const wadiumAnswer=yesNo(f,"6.4",/^Zamawiający wymaga (?:wniesienia )?wadium\s*[:.]?\s*/iu);
+ // A negative fixed-choice answer with a 6.4 child field is not a
+ // trustworthy declaration of no bid bond. Preserve uncertainty.
+ const wadium=wadiumAnswer==="no"&&[...f.keys()].some(k=>k.startsWith("6.4."))?"unknown":wadiumAnswer;
  const security=yesNo(f,"6.5",/^Zamawiający wymaga zabezpieczenia należytego wykonania umowy\s*[:.]?\s*/iu);
  const participation=yesNo(f,"5.3",/^Warunki udziału w postępowaniu\s*[:.]?\s*/iu);
  const lots=yesNo(f,"4.1.8",/^Możliwe jest składanie ofert częściowych\s*[:.]?\s*/iu);

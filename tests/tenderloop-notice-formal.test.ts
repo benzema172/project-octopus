@@ -27,7 +27,8 @@ describe("formal hints from official original BZP fields",()=>{
  it("does not treat absence of a numbered label as a negative or extract body contact co-ordinates",()=>{
   expect(extract("Wadium 10 000 zł, wizja lokalna.")).toBeNull();
   expect(extract(prefix.replace("Wymagana wizja lokalna przed złożeniem oferty.","Wizja lokalna: termin po kontakcie email@example.test.")+suffix)?.visit).toBeNull();
-  expect(extract(prefix+suffix.replace("wadium: Tak","wadium: Nie"))).toMatchObject({wadium:"no",wadiumAmount:null});
+  expect(extract(prefix+"6.4.) Zamawiający wymaga wadium: Nie 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak")).toMatchObject({wadium:"no",wadiumAmount:null});
+  expect(extract(prefix+suffix.replace("wadium: Tak","wadium: Nie"))).toMatchObject({wadium:"unknown",wadiumAmount:null});
  });
  it("fails closed on duplicated formal field, validates read-time excerpts",()=>{
   expect(extract(prefix+suffix+" 6.4.) Zamawiający wymaga wadium: Nie")?.wadium).toBe("unknown");
@@ -70,4 +71,19 @@ it("prefers decisive source clauses over generic negative conditions and never s
 it("does not mistake an unrelated financial threshold for a construction experience quote",()=>{
  const text="5.3.) Warunki udziału w postępowaniu: Tak 5.4.) Nazwa i opis warunków udziału w postępowaniu. Wykonawca posiada środki finansowe o wartości minimum 200 000 PLN. "+("Inne informacje o płynności finansowej. ".repeat(20))+" Wykonawca wykaże doświadczenie i referencje z wykonanych robót. 6.4.) Zamawiający wymaga wadium: Nie";
  expect(extract(text)?.qualifications[0].text).toContain("referencje");expect(extract(text)?.qualifications[0].text).not.toContain("200 000 PLN");
+});
+
+it("does not mistake an incomplete or qualified answer for a definite yes or no",()=>{
+ const text="4.1.8.) Możliwe jest składanie ofert częściowych: Nie, z wyjątkiem części 2. SEKCJA V 5.3.) Warunki udziału w postępowaniu: Nie ustalono 5.4.) Nazwa i opis warunków udziału w postępowaniu: Wykonawca wykaże referencje z wykonanych robót. SEKCJA VI 6.4.) Zamawiający wymaga wadium: Także w przypadku wskazanym w SWZ 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak";
+ const result=extract(text)!;
+ expect(result).toMatchObject({lots:"unknown",participation:"unknown",wadium:"unknown",security:"yes",wadiumAmount:null});
+ expect(result.qualifications.some(q=>q.text.includes("referencje"))).toBe(true);
+ expect(readNoticeFormalEvidence(result)).toEqual(result);
+});
+it("does not display no wadium when the same original contains a contradictory wadium field",()=>{
+ const text="4.1.8.) Możliwe jest składanie ofert częściowych: Nie 6.4.) Zamawiający wymaga wadium: Nie 6.4.1.) Informacje dotyczące wadium: Wadium w wysokości 12 500 zł. 6.5.) Zamawiający wymaga zabezpieczenia należytego wykonania umowy: Tak";
+ const r=extract(text)!;
+ expect(r).toMatchObject({wadium:"unknown",wadiumAmount:null,security:"yes",lots:"no"});
+ expect(r.wadiumNoQuote).toBeUndefined();
+ expect(readNoticeFormalEvidence(r)).toEqual(r);
 });
