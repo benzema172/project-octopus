@@ -36,3 +36,11 @@ describe("source-linked formal evidence",()=>{
   expect(result.evidence).toEqual([]);expect(result.coverage.partial).toBe(true);
  });
 });
+
+it("cites physical pages of selected native extracts even when a long requirement spans chunks",()=>{
+ const long=("Wykonawca musi wykazać doświadczenie i należyte wykonanie prac. "+("Dodatkowe wymagania opisują warunki realizacji. ".repeat(7))).trim();
+ const text="[Wyciąg z lokalnego pliku; SHA-256: "+"a".repeat(64)+"; odczyt natywny]\nPDF strona 24 – Warunki udziału\n"+long+"\nPDF strona 25 – Personel\nwymagane uprawnienia: posiada uprawnienia do kierowania robotami budowlanymi.\nPDF strona 30 – Wadium\nWadium: 15 000 PLN";
+ const result=recognizeTenderFormal([doc("x","SWZ.pdf",text)],1);
+ expect(result.evidence.map(e=>[e.kind,e.page])).toEqual([["references",24],["permissions",25],["wadium",30]]);
+ for(const e of result.evidence)expect(text.slice(e.offset,e.offset+e.quote.length)).toBe(e.quote);
+});
