@@ -1,5 +1,6 @@
 /** Exact worksite statements, never buyer/contact/reference addresses. This
  * parser returns source spans, not coordinates or a guessed locality. */
+import {amountContextLines} from "./amount-context";
 export type WorksiteStatementKind="explicit"|"narrative"|"parcel"|"area";
 export type WorksiteStatement={kind:WorksiteStatementKind;quote:string;value:string;offset:number};
 const fold=(s:string)=>s.toLocaleLowerCase("pl-PL").normalize("NFD").replace(/\p{M}/gu,"").replace(/ł/g,"l");
@@ -20,10 +21,12 @@ function contextBefore(raw:string,offset:number,explicit:boolean){
 }
 export function parseWorksiteStatements(text:string,limit=24):{rows:WorksiteStatement[];limited:boolean}{
  const raw=text.slice(0,24000),rows:WorksiteStatement[]=[];let limited=text.length>raw.length;
+ // Reuse the authority/historical gate also used by monetary evidence.
+ const currentOffsets=new Set(amountContextLines(raw).filter(line=>line.amountEligible).map(line=>line.offset));
  const max=Math.min(60,Math.max(1,Number.isSafeInteger(limit)?limit:24));
  for(const line of raw.matchAll(/[^\r\n]+/gu)){
   const l=line[0];let quote=l.trim();const offset=(line.index??0)+l.indexOf(quote);
-  if(quote.length<5||quote.length>360||bad.test(fold(quote)))continue;
+  if(!currentOffsets.has(offset)||quote.length<5||quote.length>360||bad.test(fold(quote)))continue;
   let kind:WorksiteStatementKind,value:string;
   const explicit=label.exec(quote),spoken=narrative.exec(quote);
   if(contextBefore(raw,offset,!!explicit))continue;
@@ -37,7 +40,8 @@ export function parseWorksiteStatements(text:string,limit=24):{rows:WorksiteStat
     const next=/^[ \t]*\r?\n([^\r\n]*)/u.exec(raw.slice(offset+quote.length));
     if(!next)continue;
     value=next[1].trim();
-    if(value.length<2||value.length>250||/[:?]/u.test(value)||/^(?:\d+(?:\.\d+)*[.)]|[-–•])\s*/u.test(value)||
+    const valueOffset=offset+quote.length+next[0].length-next[1].length+next[1].indexOf(value);
+    if(!currentOffsets.has(valueOffset)||value.length<2||value.length>250||/[:?]/u.test(value)||/^(?:\d+(?:\.\d+)*[.)]|[-–•])\s*/u.test(value)||
       /^(?:nie\b|brak\b|do uzgodnienia\b|nieustalon\p{L}*\b|pdf strona\b|strona \d+|https?:)/u.test(fold(value))||
       bad.test(fold(value))||label.test(value)||narrative.test(value)||parcel.test(value))continue;
     quote=raw.slice(offset,offset+quote.length+next[0].length).trimEnd();
